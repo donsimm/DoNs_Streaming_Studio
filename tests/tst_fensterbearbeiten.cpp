@@ -324,6 +324,51 @@ private:
         return big;
     }
 
+    // P16 A8: Bereich «Chat» der neu hinzugefügten Chat-Quelle (Zeile 0): Standardwerte zeigen,
+    // jede Änderung kommt beim Kern an, die Anordnung ändert sich nicht.
+    void checkChatPage()
+    {
+        auto *platforms = child<QComboBox>("chatPlatforms");
+        auto *size = child<QSpinBox>("chatFontSize");
+        auto *max = child<QSpinBox>("chatMaxMessages");
+        auto *fade = child<QSpinBox>("chatFadeAfter");
+        auto *shadow = child<QCheckBox>("chatShadow");
+        auto *icon = child<QCheckBox>("chatPlatformIcon");
+        auto *now = child<QLabel>("chatNow");
+        QTRY_VERIFY_WITH_TIMEOUT(platforms->isVisible() && platforms->isEnabled(), 3000);
+        QCOMPARE(child<QLabel>("chatFont")->text(), QStringLiteral("Be Vietnam Pro"));
+        QCOMPARE(platforms->currentText(), QStringLiteral("Twitch und YouTube"));
+        QCOMPARE(size->value(), 26);
+        QCOMPARE(size->minimum(), kChatFontSizeMin);
+        QCOMPARE(size->maximum(), kChatFontSizeMax);
+        QCOMPARE(max->text(), QStringLiteral("so viele wie passen"));
+        QCOMPARE(fade->text(), QStringLiteral("60 s"));
+        QVERIFY(shadow->isChecked() && icon->isChecked());
+        QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("keine Nachricht"), 3000);
+        const QRect sizeBefore = size->geometry();
+
+        choose(platforms, platforms->findText(QStringLiteral("Nur Twitch")));
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).chat.platforms, ChatPlatforms::Twitch, 3000);
+        size->setValue(40);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).chat.fontSize, 40, 3000);
+        max->setValue(5);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).chat.maxMessages, 5, 3000);
+        QCOMPARE(max->text(), QStringLiteral("5 Nachrichten"));
+        fade->setValue(0);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).chat.fadeAfterS, 0, 3000);
+        QCOMPARE(fade->text(), QStringLiteral("nie"));
+        QTest::mouseClick(shadow, Qt::LeftButton, {}, QPoint(8, shadow->height() / 2));
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).chat.shadow, false, 3000);
+        QTest::mouseClick(icon, Qt::LeftButton, {}, QPoint(8, icon->height() / 2));
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).chat.platformIcon, false, 3000);
+        QCOMPARE(size->geometry(), sizeBefore);
+        // Der Text der Farbe steht im Knopf (der Farbdialog wird nicht geöffnet)
+        auto *color = size->parentWidget()->findChild<QToolButton *>(QStringLiteral("colorButton"));
+        QVERIFY(color && color->isEnabled());
+        QCOMPARE(color->text(), sourceAtRow(0).chat.textColor);
+        QCOMPARE(color->text(), QStringLiteral("#F4F4F5FF"));
+    }
+
 private slots:
     void initTestCase()
     {
@@ -905,6 +950,7 @@ private slots:
         QCOMPARE(QRect(chat.x, chat.y, chat.width, chat.height), chatSourceDefaultRect(before.width, before.height));
         QTRY_COMPARE_WITH_TIMEOUT(pages->currentIndex(), 4, 3000);
         QVERIFY(hint->text().startsWith(QStringLiteral("Chat")));
+        checkChatPage(); // P16 A8
 
         // Hintergrund: ganz hinten, gewählt, über das ganze Overlay
         actions.at(4)->trigger();

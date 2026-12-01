@@ -593,6 +593,75 @@ private slots:
         QCOMPARE(applySourceChanges(&image, c), QString());
     }
 
+    // P16 A8: Felder des Bereichs «Chat» (changes.chat)
+    void chatChanges()
+    {
+        SourceChanges c;
+        c.chatPlatforms = ChatPlatforms::YouTube;
+        c.chatFontSize = 30;
+        c.chatMaxMessages = 0;
+        c.chatFadeAfterS = 0;
+        c.chatTextColor = QStringLiteral("#AABBCCDD");
+        c.chatShadow = false;
+        c.chatPlatformIcon = true;
+        const QJsonObject o = sourceChangesToJson(c);
+        const QJsonObject chat = o.value(QStringLiteral("chat")).toObject();
+        QCOMPARE(o.size(), 1);
+        QCOMPARE(chat.value(QStringLiteral("platforms")), QJsonValue(QStringLiteral("youtube")));
+        QCOMPARE(chat.value(QStringLiteral("fade_after_s")), QJsonValue(0));
+        QCOMPARE(chat.value(QStringLiteral("text_color")), QJsonValue(QStringLiteral("#AABBCCDD")));
+        QCOMPARE(chat.value(QStringLiteral("platform_icon")), QJsonValue(true));
+        SourceChanges back;
+        QString error;
+        QVERIFY2(sourceChangesFromJson(o, &back, &error), qPrintable(error));
+        QCOMPARE(back, c);
+        // Streng wie bei text und video: unbekannte Felder und Werte sind Fehler
+        const auto bad = [&](const QString &key, const QJsonValue &value) {
+            const QJsonObject m{{QStringLiteral("chat"), QJsonObject{{key, value}}}};
+            return !sourceChangesFromJson(m, &back, &error);
+        };
+        QVERIFY(bad(QStringLiteral("font_file"), QStringLiteral("media/x.ttf")));
+        QVERIFY2(error.contains(QStringLiteral("changes.chat.font_file")), qPrintable(error));
+        QVERIFY(bad(QStringLiteral("platforms"), QStringLiteral("kick")));
+        QVERIFY(bad(QStringLiteral("shadow"), 1));
+        QVERIFY(!sourceChangesFromJson(QJsonObject{{QStringLiteral("chat"), 5}}, &back, &error));
+
+        // Anwenden: nur bei der Art Chat, Grenzen aus dem Modell
+        Source s = textSource();
+        s.kind = SourceKind::Chat;
+        s.text = {};
+        s.chat.fontFile = QStringLiteral("media/") + QString(64, QLatin1Char('a')) + QStringLiteral(".ttf");
+        s.chat.nameFontFile = QStringLiteral("media/") + QString(64, QLatin1Char('b')) + QStringLiteral(".ttf");
+        QCOMPARE(applySourceChanges(&s, c), QString());
+        QCOMPARE(s.chat.platforms, ChatPlatforms::YouTube);
+        QCOMPARE(s.chat.fontSize, 30);
+        QCOMPARE(s.chat.fadeAfterS, 0);
+        QCOMPARE(s.chat.textColor, QStringLiteral("#AABBCCDD"));
+        QVERIFY(!s.chat.shadow);
+        const Source before = s;
+        for (const auto &[field, value] : {std::pair{&SourceChanges::chatFontSize, 7},
+                                           std::pair{&SourceChanges::chatFontSize, 201},
+                                           std::pair{&SourceChanges::chatMaxMessages, 51},
+                                           std::pair{&SourceChanges::chatFadeAfterS, -1},
+                                           std::pair{&SourceChanges::chatFadeAfterS, 3601}}) {
+            SourceChanges wrong;
+            wrong.*field = value;
+            QVERIFY2(!applySourceChanges(&s, wrong).isEmpty(), qPrintable(QString::number(value)));
+        }
+        SourceChanges color;
+        color.chatTextColor = QStringLiteral("#AABBCC");
+        QVERIFY(!applySourceChanges(&s, color).isEmpty());
+        QCOMPARE(s, before);
+        Source text = textSource();
+        SourceChanges shadow;
+        shadow.chatShadow = true;
+        QVERIFY(applySourceChanges(&text, shadow).startsWith(QStringLiteral("Plattform, Höchstzahl")));
+        // Text-Felder gelten beim Chat nicht
+        SourceChanges size;
+        size.fontSize = 30;
+        QVERIFY(applySourceChanges(&s, size).startsWith(QStringLiteral("Inhalt, Schriftgrösse")));
+    }
+
     void moveSourceInModel()
     {
         Overlay o;

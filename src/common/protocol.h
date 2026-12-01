@@ -61,7 +61,7 @@ namespace dss {
 //   cameraprotocol.h; settings und update_settings mit camera_*)
 // 20 seit P16 G2: Overlays im Format 6 (Arten chat und background), add_chat_source und
 //   add_background_source
-// 21 seit P16 A5: Chat-Quelle (overlay_chat)
+// 21 seit P16 A5: Chat-Quelle (overlay_chat); seit A8 changes.chat in update_source
 // (Begründung: docs/08-kern-schnittstelle.md, «Version»).
 inline constexpr int kProtocolVersion = 21;
 // Längste erlaubte Zeile (ohne Zeilenende). Längere Zeilen beenden die Verbindung.

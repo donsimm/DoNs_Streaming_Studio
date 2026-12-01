@@ -1665,6 +1665,11 @@ void MainWindow::refreshProperties()
             d.align->setCurrentIndex(d.align->findData(int(t.align)));
         }
     }
+    // P16 A8: Bereich «Chat» (chatproperties.cpp)
+    if (source && source->kind == dss::SourceKind::Chat) {
+        showChatProperties(d.chat, source->chat, pending);
+        refreshChatNow();
+    }
     refreshActions();
 }
 
@@ -1708,6 +1713,7 @@ void MainWindow::refreshActions()
                                                        d.content, d.family, d.weight,
                                                        d.fontSize, d.color, d.align})
         w->setEnabled(edit && source);
+    setChatPageEnabled(d.chat, edit && source); // P16 A8
     // Transformieren (P09b): Kopieren geht auch ohne Bearbeiten, Einfügen nach dem Kopieren.
     if (m_transformMenu) {
         for (QAction *a : std::as_const(m_transformActions))

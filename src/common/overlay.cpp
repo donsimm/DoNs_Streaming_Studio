@@ -402,6 +402,13 @@ QString applySourceChanges(Source *source, const SourceChanges &changes)
         return QStringLiteral("Am Ende anhalten gibt es nur bei Quellen der Art Video.");
     if ((changes.volume || changes.muted) && source->kind != SourceKind::Video)
         return QStringLiteral("Lautstärke und Stumm gibt es nur bei Quellen der Art Video.");
+    // P16 A8
+    const bool chatOnly = changes.chatPlatforms || changes.chatFontSize || changes.chatMaxMessages
+                          || changes.chatFadeAfterS || changes.chatTextColor || changes.chatShadow
+                          || changes.chatPlatformIcon;
+    if (chatOnly && source->kind != SourceKind::Chat)
+        return QStringLiteral("Plattform, Höchstzahl, Ausblenden, Schatten und Plattform-Symbol gibt "
+                              "es nur bei Quellen der Art Chat.");
     Source changed = *source;
     if (changes.name)
         changed.name = *changes.name;
@@ -437,6 +444,20 @@ QString applySourceChanges(Source *source, const SourceChanges &changes)
         changed.text.color = *changes.color;
     if (changes.align)
         changed.text.align = *changes.align;
+    if (changes.chatPlatforms)
+        changed.chat.platforms = *changes.chatPlatforms;
+    if (changes.chatFontSize)
+        changed.chat.fontSize = *changes.chatFontSize;
+    if (changes.chatMaxMessages)
+        changed.chat.maxMessages = *changes.chatMaxMessages;
+    if (changes.chatFadeAfterS)
+        changed.chat.fadeAfterS = *changes.chatFadeAfterS;
+    if (changes.chatTextColor)
+        changed.chat.textColor = *changes.chatTextColor;
+    if (changes.chatShadow)
+        changed.chat.shadow = *changes.chatShadow;
+    if (changes.chatPlatformIcon)
+        changed.chat.platformIcon = *changes.chatPlatformIcon;
     if (const QString e = validateSource(changed); !e.isEmpty())
         return e;
     *source = changed;

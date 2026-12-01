@@ -225,6 +225,7 @@ void MainWindow::connectEditing()
     connect(d.italic, &QCheckBox::clicked, this, &MainWindow::onFontStyleChosen);
     connect(d.color, &QToolButton::clicked, this, &MainWindow::chooseColor);
     connect(d.replaceImage, &QPushButton::clicked, this, &MainWindow::replaceImage);
+    connectChatProperties(); // P16 A8
 
     connect(m_client, &dss::CoreClient::changeFinished, this, &MainWindow::onChangeFinished);
     connect(m_client, &dss::CoreClient::fontsChanged, this, &MainWindow::refreshFonts);
@@ -859,6 +860,69 @@ void MainWindow::chooseColor()
     dss::SourceChanges c;
     c.color = dss::colorText(color.red(), color.green(), color.blue(), color.alpha());
     updateSelectedSource(c, QStringLiteral("color"));
+}
+
+// --- P16 A8: Bereich «Chat» ---
+
+void MainWindow::connectChatProperties()
+{
+    // Wie die Felder der übrigen Arten: jede Änderung mit eigenem Schlüssel, höchstens eine je Feld
+    // unterwegs; der Kern rechnet den Chat danach neu (overlay_chat).
+    const ChatPropertiesPage &p = m_propertiesDock.chat;
+    connect(p.platforms, &QComboBox::activated, this, [this](int index) {
+        dss::SourceChanges c;
+        c.chatPlatforms = dss::ChatPlatforms(m_propertiesDock.chat.platforms->itemData(index).toInt());
+        updateSelectedSource(c, QStringLiteral("chatPlatforms"));
+    });
+    const auto number = [this](QSpinBox *spin, std::optional<int> dss::SourceChanges::*field,
+                               const QString &key) {
+        connect(spin, &QSpinBox::valueChanged, this, [this, field, key](int value) {
+            dss::SourceChanges c;
+            c.*field = value;
+            updateSelectedSource(c, key);
+        });
+    };
+    number(p.fontSize, &dss::SourceChanges::chatFontSize, QStringLiteral("chatFontSize"));
+    number(p.maxMessages, &dss::SourceChanges::chatMaxMessages, QStringLiteral("chatMaxMessages"));
+    number(p.fadeAfter, &dss::SourceChanges::chatFadeAfterS, QStringLiteral("chatFadeAfterS"));
+    const auto box = [this](QCheckBox *check, std::optional<bool> dss::SourceChanges::*field,
+                            const QString &key) {
+        connect(check, &QCheckBox::clicked, this, [this, field, key](bool checked) {
+            dss::SourceChanges c;
+            c.*field = checked;
+            updateSelectedSource(c, key);
+        });
+    };
+    box(p.shadow, &dss::SourceChanges::chatShadow, QStringLiteral("chatShadow"));
+    box(p.platformIcon, &dss::SourceChanges::chatPlatformIcon, QStringLiteral("chatPlatformIcon"));
+    connect(p.textColor, &QToolButton::clicked, this, &MainWindow::chooseChatColor);
+    // «Jetzt»: jeder neue Stand vom Kern ändert nur den Text
+    connect(m_client, &dss::CoreClient::chatChanged, this, &MainWindow::refreshChatNow);
+    connect(m_client, &dss::CoreClient::connectedChanged, this, &MainWindow::refreshChatNow);
+}
+
+void MainWindow::chooseChatColor()
+{
+    const std::optional<dss::Overlay> overlay = selectedOverlay();
+    const dss::Source *source = overlay ? dss::findSource(*overlay, m_selectedSource) : nullptr;
+    if (!source || source->kind != dss::SourceKind::Chat)
+        return;
+    int r = 255, g = 255, b = 255, a = 255;
+    dss::colorParts(source->chat.textColor, &r, &g, &b, &a);
+    const QColor color = QColorDialog::getColor(QColor(r, g, b, a), this, QStringLiteral("Textfarbe"),
+                                                QColorDialog::ShowAlphaChannel);
+    if (!color.isValid())
+        return;
+    dss::SourceChanges c;
+    c.chatTextColor = dss::colorText(color.red(), color.green(), color.blue(), color.alpha());
+    updateSelectedSource(c, QStringLiteral("chatTextColor"));
+}
+
+void MainWindow::refreshChatNow()
+{
+    const bool connected = m_client && m_client->isConnected();
+    m_propertiesDock.chat.now->setText(
+        dss::chatSourceNowText(connected ? m_client->chat(m_selectedSource) : std::nullopt, connected));
 }
 
 void MainWindow::replaceImage()

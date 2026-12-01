@@ -98,6 +98,18 @@ LiveRow liveRow(const LiveElements &elements, const QUuid &sourceId, bool connec
     return row;
 }
 
+QString chatSourceNowText(const std::optional<ChatSourceInfo> &info, bool connected)
+{
+    if (!connected)
+        return QStringLiteral("–");
+    const qsizetype count = info ? info->messages.size() : 0;
+    if (count == 0)
+        return QStringLiteral("keine Nachricht");
+    if (count == 1)
+        return QStringLiteral("1 Nachricht");
+    return QStringLiteral("%1 Nachrichten").arg(count);
+}
+
 int liveRefreshMs(const LiveElements &elements)
 {
     qint64 next = -1;

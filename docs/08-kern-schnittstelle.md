@@ -6,7 +6,7 @@ Seit P08 kann das Fenster über die Schnittstelle **ändern** (Abschnitt «Ände
 
 ### Version 21 (P16 A5)
 
-Neu ist `overlay_chat` (Kern → Fenster, Abschnitt «Chat-Quelle»): der fertige Stand jeder Chat-Quelle, nach `hello` und bei jeder Änderung an alle. Ein Fenster der Version 20 übergeht die Nachricht und zeigt keinen Chat; die Seite bekommt denselben Stand als `event: chat`. Darum stieg die Version.
+Neu ist `overlay_chat` (Kern → Fenster, Abschnitt «Chat-Quelle»): der fertige Stand jeder Chat-Quelle, nach `hello` und bei jeder Änderung an alle. Ein Fenster der Version 20 übergeht die Nachricht und zeigt keinen Chat; die Seite bekommt denselben Stand als `event: chat`. Darum stieg die Version. Seit P16 A8 kennt `update_source` das Objekt `changes.chat` (ein Kern der Version 20 weist es als unbekannt ab).
 
 ### Version 20 (P16 G2)
 
@@ -712,6 +712,12 @@ Objekt `changes` (nur angegebene Felder ändern sich, mindestens eines; unbekann
 | `text.font_size` | ganze Zahl | nur Text: Schriftgrösse in Pixeln, ab 1 |
 | `text.color` | Text | nur Text: `#RRGGBBAA` |
 | `text.align` | Text | nur Text: `left`, `center`, `right` |
+| `chat.platforms` | Text | nur Chat, seit Version 21 (P16 A8): `twitch`, `youtube`, `both` |
+| `chat.font_size` | ganze Zahl | nur Chat: Schriftgrösse in Pixeln, 8 bis 200 |
+| `chat.max_messages` | ganze Zahl | nur Chat: höchstens so viele Nachrichten, 0 bis 50, 0 = so viele wie passen |
+| `chat.fade_after_s` | ganze Zahl | nur Chat: Ausblenden nach Sekunden, 0 bis 3600, 0 = nie |
+| `chat.text_color` | Text | nur Chat: `#RRGGBBAA` |
+| `chat.shadow`, `chat.platform_icon` | true/false | nur Chat: Schatten, Symbol der Plattform vor dem Namen |
 
 Grenzen und Meldungen kommen aus dem Modell (`docs/06-overlay-format.md`). Eine Eigenschaft, die es bei der Art der Quelle nicht gibt, wird abgewiesen («Wiederholen gibt es nur bei Quellen der Art Video.»).
 
@@ -724,6 +730,7 @@ Grenzen und Meldungen kommen aus dem Modell (`docs/06-overlay-format.md`). Eine 
 {"type":"set_overlay_size","request_id":9,"overlay_id":"9adf79a8-1420-4d18-94b1-d780afba49d8","width":1280,"height":720}
 {"type":"update_source","request_id":10,"overlay_id":"9adf79a8-1420-4d18-94b1-d780afba49d8","source_id":"b814d820-5d53-42a8-9683-ef3419cf4d7e","changes":{"video":{"hold_at_end":true}}}
 {"type":"update_source","request_id":11,"overlay_id":"9adf79a8-1420-4d18-94b1-d780afba49d8","source_id":"b814d820-5d53-42a8-9683-ef3419cf4d7e","changes":{"video":{"volume":35,"muted":true}}}
+{"type":"update_source","request_id":12,"overlay_id":"9adf79a8-1420-4d18-94b1-d780afba49d8","source_id":"5f0c1d2e-8a7b-4c3d-9e6f-1a2b3c4d5e6f","changes":{"chat":{"platforms":"twitch","fade_after_s":0}}}
 {"type":"set_overlay_output","request_id":1,"overlay_id":"58de1c10-461d-43b7-bbeb-80532319b618","output":false}
 {"type":"new_token","request_id":3,"overlay_id":"58de1c10-461d-43b7-bbeb-80532319b618"}
 {"type":"set_text_font","request_id":8,"overlay_id":"9adf79a8-1420-4d18-94b1-d780afba49d8","source_id":"c520a200-5230-438f-8a5e-72685bc804aa","file":"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf","weight":700,"italic":false}

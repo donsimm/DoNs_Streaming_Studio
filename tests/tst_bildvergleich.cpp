@@ -789,7 +789,6 @@ private:
     QRect m_liveHiddenBox;   // Bild, das live versteckt wird
     // P16 A7, Overlay «Chat»: Quellen (0 mit Schatten, 1 ohne), Datei, Emote-Stub, Bilder des Editors
     QList<QUuid> m_chatSources;
-    QString m_chatFile;
     QTemporaryDir m_cache; // XDG_CACHE_HOME des Kerns (Zwischenspeicher emotes-kern)
     std::unique_ptr<emotestub::HttpStub> m_emotes;
     ChatImages m_chatImages;
@@ -1010,8 +1009,8 @@ private:
             QVERIFY2(store.setSourceVisible(o->id, m_liveSources.at(1), false, &error), qPrintable(error));
         }
 
-        // P16 A7, Chat: zwei Quellen nebeneinander, hoch genug für alle drei Nachrichten; Schatten und
-        // Ausblenden setzt initTestCase in der Datei (chatFileProperties)
+        // P16 A7, Chat: zwei Quellen nebeneinander, hoch genug für alle drei Nachrichten; nie ausblenden
+        // (festes Bild), die zweite ohne Schatten (seit A8 über update_source)
         create(QStringLiteral("Chat"), QSize(960, 720));
         o->chat = true;
         for (const auto &[box, region] : {std::pair{QRect(10, 10, 460, 700), QStringLiteral("mit Schatten")},
@@ -1019,10 +1018,13 @@ private:
             const QUuid s = store.addChatSource(o->id, kVietnam + QStringLiteral("/BeVietnamPro-Regular.ttf"),
                                                 kVietnam + QStringLiteral("/BeVietnamPro-SemiBold.ttf"), &error);
             place(s, box);
+            SourceChanges c;
+            c.chatFadeAfterS = 0;
+            c.chatShadow = m_chatSources.isEmpty();
+            QVERIFY2(store.updateSource(o->id, s, c, &error), qPrintable(error));
             m_chatSources.append(s);
             o->regions.append({region, QStringLiteral("Chat"), box});
         }
-        m_chatFile = store.overlayFilePath(o->id);
 
         // Weitere Formate (nur notieren): HEVC in MP4, zur Laufzeit erzeugt, dazu die Vorlage als PNG,
         // damit das Bild nie einfarbig ist, auch wenn kein Zeichner HEVC abspielt. ProRes gibt es nur in
@@ -1056,34 +1058,6 @@ private:
             QVERIFY2(prores.isNull(), "ProRes (.mov) wird vom Studio angenommen; Overlay «Weitere Formate» nachführen");
             qInfo("ProRes: vom Studio nicht angenommen (nur webm, mp4): %s", qPrintable(error));
         }
-    }
-
-    // P16 A7: Eigenschaften der Chat-Quellen, die das Fenster noch nicht ändern kann (A8), direkt in
-    // der Overlay-Datei vor dem Start des Kerns: nie ausblenden (festes Bild), die zweite ohne Schatten.
-    bool chatFileProperties()
-    {
-        QFile f(m_chatFile);
-        if (!f.open(QIODevice::ReadOnly))
-            return false;
-        QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
-        f.close();
-        QJsonArray sources = root.value(QStringLiteral("sources")).toArray();
-        int changed = 0;
-        for (qsizetype i = 0; i < sources.size(); ++i) {
-            QJsonObject s = sources.at(i).toObject();
-            const qsizetype which = m_chatSources.indexOf(QUuid::fromString(s.value(QStringLiteral("id")).toString()));
-            if (which < 0)
-                continue;
-            QJsonObject chat = s.value(QStringLiteral("chat")).toObject();
-            chat.insert(QStringLiteral("fade_after_s"), 0);
-            chat.insert(QStringLiteral("shadow"), which == 0);
-            s.insert(QStringLiteral("chat"), chat);
-            sources.replace(i, s);
-            ++changed;
-        }
-        root.insert(QStringLiteral("sources"), sources);
-        return changed == 2 && f.open(QIODevice::WriteOnly | QIODevice::Truncate)
-               && f.write(QJsonDocument(root).toJson()) > 0;
     }
 
     // P16 A7: Editor mit dem Chat-Stand des Kerns und fester Uhr (alle Nachrichten eingeblendet)
@@ -1215,9 +1189,8 @@ private slots:
         buildOverlays();
         if (QTest::currentTestFailed())
             return;
-        // P16 A7: Chat-Eigenschaften, leeres Aktionssystem (test_event), Testsymbole als Symbole des
-        // Nutzers (der Kern liefert zuerst diese), Emote-Stub mit Emote und GIF (Listen: 404)
-        QVERIFY(chatFileProperties());
+        // P16 A7: leeres Aktionssystem (test_event), Testsymbole als Symbole des Nutzers (der Kern
+        // liefert zuerst diese), Emote-Stub mit Emote und GIF (Listen: 404)
         QVERIFY(writeEmptyActions(m_data.path()));
         const QString symbols = m_config.path() + QStringLiteral("/dons-streaming-studio/symbole");
         QVERIFY(QDir().mkpath(symbols));

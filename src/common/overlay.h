@@ -203,6 +203,14 @@ struct SourceChanges
     std::optional<int> fontSize;     // nur Text
     std::optional<QString> color;    // nur Text, #RRGGBBAA
     std::optional<TextAlign> align;  // nur Text
+    // P16 A8: nur Chat (Dock «Eigenschaften», Bereich «Chat»); die Schriften ändern sich nicht
+    std::optional<ChatPlatforms> chatPlatforms;
+    std::optional<int> chatFontSize;
+    std::optional<int> chatMaxMessages;
+    std::optional<int> chatFadeAfterS;
+    std::optional<QString> chatTextColor; // #RRGGBBAA
+    std::optional<bool> chatShadow;
+    std::optional<bool> chatPlatformIcon;
 
     bool isEmpty() const;
     bool operator==(const SourceChanges &) const = default;

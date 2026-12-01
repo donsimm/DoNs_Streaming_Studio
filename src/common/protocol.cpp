@@ -668,6 +668,24 @@ QJsonObject sourceChangesToJson(const SourceChanges &c)
         t.insert(QStringLiteral("align"), textAlignName(*c.align));
     if (!t.isEmpty())
         o.insert(QStringLiteral("text"), t);
+    // P16 A8: Felder wie in der Overlay-Datei (docs/06, «Art chat»)
+    QJsonObject ch;
+    if (c.chatPlatforms)
+        ch.insert(QStringLiteral("platforms"), chatPlatformsName(*c.chatPlatforms));
+    if (c.chatFontSize)
+        ch.insert(QStringLiteral("font_size"), *c.chatFontSize);
+    if (c.chatMaxMessages)
+        ch.insert(QStringLiteral("max_messages"), *c.chatMaxMessages);
+    if (c.chatFadeAfterS)
+        ch.insert(QStringLiteral("fade_after_s"), *c.chatFadeAfterS);
+    if (c.chatTextColor)
+        ch.insert(QStringLiteral("text_color"), *c.chatTextColor);
+    if (c.chatShadow)
+        ch.insert(QStringLiteral("shadow"), *c.chatShadow);
+    if (c.chatPlatformIcon)
+        ch.insert(QStringLiteral("platform_icon"), *c.chatPlatformIcon);
+    if (!ch.isEmpty())
+        o.insert(QStringLiteral("chat"), ch);
     return o;
 }
 
@@ -734,7 +752,7 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
                            QStringLiteral("width"), QStringLiteral("height"),
                            QStringLiteral("rotation"), QStringLiteral("flip_horizontal"),
                            QStringLiteral("flip_vertical"), QStringLiteral("visible"),
-                           QStringLiteral("video"), QStringLiteral("text")},
+                           QStringLiteral("video"), QStringLiteral("text"), QStringLiteral("chat")},
                        QStringLiteral("changes."), error)
         || !optionalStringChange(o, QStringLiteral("name"), &c.name, error)
         || !optionalIntChange(o, QStringLiteral("x"), &c.x, error)
@@ -783,6 +801,36 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
                 return false;
             }
             c.align = a;
+        }
+    }
+    // P16 A8
+    if (o.contains(QStringLiteral("chat"))) {
+        if (!o.value(QStringLiteral("chat")).isObject()) {
+            *error = QStringLiteral("Feld changes.chat muss ein Objekt sein");
+            return false;
+        }
+        const QJsonObject ch = o.value(QStringLiteral("chat")).toObject();
+        std::optional<QString> platforms;
+        if (!onlyKnownKeys(ch, {QStringLiteral("platforms"), QStringLiteral("font_size"),
+                                QStringLiteral("max_messages"), QStringLiteral("fade_after_s"),
+                                QStringLiteral("text_color"), QStringLiteral("shadow"),
+                                QStringLiteral("platform_icon")},
+                           QStringLiteral("changes.chat."), error)
+            || !optionalStringChange(ch, QStringLiteral("platforms"), &platforms, error)
+            || !optionalIntChange(ch, QStringLiteral("font_size"), &c.chatFontSize, error)
+            || !optionalIntChange(ch, QStringLiteral("max_messages"), &c.chatMaxMessages, error)
+            || !optionalIntChange(ch, QStringLiteral("fade_after_s"), &c.chatFadeAfterS, error)
+            || !optionalStringChange(ch, QStringLiteral("text_color"), &c.chatTextColor, error)
+            || !optionalBoolChange(ch, QStringLiteral("shadow"), &c.chatShadow, error)
+            || !optionalBoolChange(ch, QStringLiteral("platform_icon"), &c.chatPlatformIcon, error))
+            return false;
+        if (platforms) {
+            ChatPlatforms p = ChatPlatforms::Both;
+            if (!chatPlatformsFromName(*platforms, &p)) {
+                *error = QStringLiteral("Feld changes.chat.platforms muss twitch, youtube oder both sein");
+                return false;
+            }
+            c.chatPlatforms = p;
         }
     }
     *changes = c;

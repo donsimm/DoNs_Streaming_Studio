@@ -278,6 +278,10 @@ private:
     void onFamilyChosen(int index);
     void onFontStyleChosen();
     void chooseColor();
+    // P16 A8: Bereich «Chat» (mainwindowedit.cpp)
+    void connectChatProperties();
+    void chooseChatColor();
+    void refreshChatNow();
     void replaceImage();
     QString askMediaFile(const QString &title, const QString &filter);
     // Dock «Medien» (P10b, E-28, mainwindowmedia.cpp, Schalter DSS_APP_MEDIA_DOCK)

@@ -72,6 +72,10 @@ LiveRow liveRow(const LiveElements &elements, const QUuid &sourceId, bool connec
 // 50 ms); -1, wenn kein Element eine Dauer hat.
 int liveRefreshMs(const LiveElements &elements);
 
+// P16 A8: Zeile «Jetzt» im Bereich «Chat» (Stand aus overlay_chat): «12 Nachrichten»,
+// «1 Nachricht», «keine Nachricht»; ohne Verbindung «–».
+QString chatSourceNowText(const std::optional<ChatSourceInfo> &info, bool connected);
+
 // Quelle mit der Kennung, nullptr wenn es sie nicht gibt.
 const Source *findSource(const Overlay &overlay, const QUuid &sourceId);
 

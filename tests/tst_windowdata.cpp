@@ -48,6 +48,21 @@ private slots:
         QCOMPARE(liveRefreshMs({}), -1);
     }
 
+    // P16 A8: Zeile «Jetzt» im Bereich «Chat»
+    void chatNowTexts()
+    {
+        ChatSourceInfo info;
+        QCOMPARE(chatSourceNowText(info, false), QStringLiteral("–"));
+        QCOMPARE(chatSourceNowText(std::nullopt, false), QStringLiteral("–"));
+        QCOMPARE(chatSourceNowText(std::nullopt, true), QStringLiteral("keine Nachricht"));
+        QCOMPARE(chatSourceNowText(info, true), QStringLiteral("keine Nachricht"));
+        info.messages.append(ChatMessageInfo());
+        QCOMPARE(chatSourceNowText(info, true), QStringLiteral("1 Nachricht"));
+        for (int i = 0; i < 11; ++i)
+            info.messages.append(ChatMessageInfo());
+        QCOMPARE(chatSourceNowText(info, true), QStringLiteral("12 Nachrichten"));
+    }
+
     void gaugeTexts()
     {
         QCOMPARE(cpuText(std::nullopt), QStringLiteral("–"));
