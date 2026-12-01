@@ -7,6 +7,7 @@ class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QScrollArea;
 class QSpinBox;
 class QStackedWidget;
 class QTimer;
@@ -86,6 +87,8 @@ private:
     qint64 m_twitchRequest = 0;      // twitch_login_* oder twitch_logout unterwegs
     bool m_deleteTwitchSecret = false; // «Secret löschen» gedrückt, gilt erst mit «OK»
     QLabel *m_problem = nullptr;
+    QScrollArea *m_scroll = nullptr;
+    void fitToScreen();
     QPushButton *m_ok = nullptr;
     QPushButton *m_reset = nullptr; // nur bei ungültiger kern.ini frei
     QString m_stateProblem;      // zuletzt gezeigte Meldung aus updateState

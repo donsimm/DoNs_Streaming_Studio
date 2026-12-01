@@ -360,7 +360,7 @@ QPlainTextEdit { background-color: @input@; border-radius: 4px; padding: 2px 4px
                  border: 1px solid @input@; }
 QPlainTextEdit:hover { background-color: @inputHover@; border-color: @inputBorderHover@; }
 QPlainTextEdit:focus { background-color: @inputHover@; border-color: @primary@; }
-#propertiesScroll, #propertiesForm, #cameraLeftScroll, #cameraLeftColumn, #cameraImageScroll, #cameraImageForm,
+#propertiesScroll, #propertiesForm, #settingsScroll, #settingsForm, #cameraLeftScroll, #cameraLeftColumn, #cameraImageScroll, #cameraImageForm,
 #cameraLightScroll, #cameraLightColumn { background: transparent; border: none; }
 #dockButtons QToolButton::menu-indicator { image: none; width: 0px; }
 

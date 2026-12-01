@@ -64,6 +64,7 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -1948,6 +1949,52 @@ private slots:
     }
 
     // P10c: Bereich «OBS» im Dialog, OBS-Knopf und Tooltip, gegen den Testserver auf 127.0.0.1
+    // P16 G3: Der Dialog ist nicht höher als der Bildschirm, und alle Felder sind über den
+    // Bildlauf erreichbar (auch bei kleiner Höhe).
+    void settingsDialogScroll()
+    {
+        m_window->findChild<QAction *>(QStringLiteral("settingsAction"))->trigger();
+        QDialog *dialog = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((dialog = m_window->findChild<QDialog *>(QStringLiteral("settingsDialog")))
+                                     && dialog->isVisible(), 3000);
+        auto *scroll = dialog->findChild<QScrollArea *>(QStringLiteral("settingsScroll"));
+        QVERIFY(scroll);
+        auto *ok = dialog->findChild<QPushButton *>(QStringLiteral("settingsOk"));
+        QVERIFY(ok);
+        QVERIFY(dialog->screen());
+        const int available = dialog->screen()->availableGeometry().height();
+        QVERIFY2(dialog->frameGeometry().height() <= available,
+                 qPrintable(QStringLiteral("Dialog %1 px, Bildschirm %2 px")
+                                .arg(dialog->frameGeometry().height()).arg(available)));
+        qInfo() << "Einstellungen: Inhalt" << scroll->widget()->sizeHint().height() << "px, Dialog"
+                << dialog->height() << "px, verfügbar" << available << "px";
+
+        // Kleine Höhe erzwingen: der Bildlauf muss nötig werden, die Knöpfe bleiben sichtbar.
+        dialog->resize(dialog->width(), 300);
+        QTRY_VERIFY_WITH_TIMEOUT(scroll->verticalScrollBar()->maximum() > 0, 3000);
+        QVERIFY(ok->isVisible());
+        QVERIFY(ok->mapTo(dialog, QPoint(0, ok->height() - 1)).y() < dialog->height());
+        const QList<QWidget *> fields = scroll->widget()->findChildren<QWidget *>();
+        int checked = 0;
+        for (QWidget *w : fields) {
+            if (!qobject_cast<QLineEdit *>(w) && !qobject_cast<QSpinBox *>(w)
+                && !qobject_cast<QCheckBox *>(w) && !qobject_cast<QPushButton *>(w))
+                continue;
+            if (!w->isVisibleTo(scroll->widget()) || w->parentWidget() == nullptr
+                || qobject_cast<QSpinBox *>(w->parentWidget())) // Zeilenfeld im Drehfeld
+                continue;
+            // Feld an den oberen Rand scrollen (Wert wird vom Bildlauf auf den Bereich begrenzt)
+            scroll->verticalScrollBar()->setValue(w->mapTo(scroll->widget(), QPoint(0, 0)).y());
+            const QRect r(w->mapTo(scroll->viewport(), QPoint(0, 0)), w->size());
+            QVERIFY2(scroll->viewport()->rect().contains(r.topLeft())
+                         && scroll->viewport()->rect().contains(r.bottomLeft()),
+                     qPrintable(w->objectName()));
+            ++checked;
+        }
+        QVERIFY(checked >= 10);
+        dialog->reject();
+    }
+
     void settingsDialogObs()
     {
         QToolButton *obsButton = nullptr;

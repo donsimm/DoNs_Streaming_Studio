@@ -14,9 +14,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTimer>
+#include <QStyle>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -27,7 +30,18 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
     setObjectName(QStringLiteral("settingsDialog"));
     setWindowTitle(QStringLiteral("Einstellungen"));
     auto *column = new QVBoxLayout(this);
-    auto *form = new QFormLayout;
+    // P16 G3: Alle Bereiche liegen in einem Bildlauf wie im Dock «Eigenschaften»; Meldung und
+    // Knöpfe bleiben darunter fest sichtbar.
+    m_scroll = new QScrollArea(this);
+    m_scroll->setObjectName(QStringLiteral("settingsScroll"));
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *formPage = new QWidget(m_scroll);
+    formPage->setObjectName(QStringLiteral("settingsForm"));
+    m_scroll->setWidget(formPage);
+    auto *form = new QFormLayout(formPage);
+    form->setContentsMargins(0, 0, 0, 0);
     m_port = new QSpinBox(this);
     m_port->setObjectName(QStringLiteral("settingsPort"));
     // Bereich aus der Nachricht des Kerns (port_min, port_max); bis dahin der ganze Bereich.
@@ -144,7 +158,7 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
     form->addRow(QString(), m_cameraEnabled);
     form->addRow(QStringLiteral("Adresse des Kamera-Dienstes"), m_cameraHost);
     form->addRow(QStringLiteral("Port des Kamera-Dienstes"), m_cameraPort);
-    column->addLayout(form);
+    column->addWidget(m_scroll, 1);
 
     connect(m_obsDeletePassword, &QPushButton::clicked, this, [this] {
         m_deleteObsPassword = true;
@@ -340,7 +354,24 @@ void SettingsDialog::showFromCore()
     onSettingsChanged();
     onTwitchStatusChanged();
     m_twitchTimer->start();
+    fitToScreen();
     open();
+}
+
+// P16 G3: Höhe höchstens die verfügbare Höhe des Bildschirms (abzüglich Fensterrahmen und
+// Titelleiste); passt der Inhalt nicht, läuft er im Bildlauf.
+void SettingsDialog::fitToScreen()
+{
+    const QScreen *screen = parentWidget() ? parentWidget()->screen() : QGuiApplication::primaryScreen();
+    if (!screen)
+        return;
+    constexpr int kFrameReserve = 80;
+    const int maxHeight = qMax(200, screen->availableGeometry().height() - kFrameReserve);
+    setMaximumHeight(maxHeight);
+    const int extra = sizeHint().height() - m_scroll->sizeHint().height();
+    const int wantHeight = m_scroll->widget()->sizeHint().height() + extra;
+    const int scrollbar = style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, this);
+    resize(qMax(width(), sizeHint().width() + scrollbar), qMin(wantHeight, maxHeight));
 }
 
 void SettingsDialog::focusTwitchSection()
