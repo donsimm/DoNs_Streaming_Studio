@@ -96,7 +96,7 @@ Beispiel: «Überblick Start» oben, darunter der Ordner «Szenen» mit einem Ov
 
 | Feld | Typ | Bereich | Bedeutung |
 |---|---|---|---|
-| `format_version` | ganze Zahl | `1` bis `5` | Version des Formats. Geschrieben wird immer `5`. Eine höhere Zahl wird abgewiesen, nicht geraten. Versionen 1 (P04 bis P08), 2 (P09), 3 (P09b bis P10-vor) und 4 (P10 bis P12b b4) werden weiter gelesen, siehe «Versionen». |
+| `format_version` | ganze Zahl | `1` bis `6` | Version des Formats. Geschrieben wird immer `6`. Eine höhere Zahl wird abgewiesen, nicht geraten. Versionen 1 (P04 bis P08), 2 (P09), 3 (P09b bis P10-vor), 4 (P10 bis P12b b4) und 5 (P12b bis P15) werden weiter gelesen, siehe «Versionen». |
 | `id` | Text | UUID, Kleinbuchstaben, ohne Klammern | Kennung, ändert sich nie. Bestimmt den Dateinamen. |
 | `name` | Text | nicht leer (nicht nur Leerzeichen) | frei wählbarer Name |
 | `address` | Text | `a-z`, `0-9`, einzelne `-` dazwischen | Adresse für die Browserquelle, siehe «Adresse» |
@@ -112,7 +112,7 @@ Gemeinsame Felder aller Arten:
 | Feld | Typ | Bereich | Bedeutung |
 |---|---|---|---|
 | `id` | Text | UUID wie oben, eindeutig im Overlay | Kennung, ändert sich nie |
-| `kind` | Text | `text`, `image`, `video` | Art der Quelle; `video` umfasst WebM mit Alpha |
+| `kind` | Text | `text`, `image`, `video`, `chat`, `background` | Art der Quelle; `video` umfasst WebM mit Alpha; `chat` und `background` seit Version 6 (P16) |
 | `name` | Text | nicht leer | Anzeigename in der Liste «Quellen» |
 | `x`, `y` | ganze Zahl | beliebig (auch negativ) | linke obere Ecke der ungedrehten Quelle in Pixeln der Leinwand; negativ = teilweise ausserhalb |
 | `width`, `height` | ganze Zahl | ab 1 | Grösse in Pixeln |
@@ -120,7 +120,7 @@ Gemeinsame Felder aller Arten:
 | `flip_horizontal` | true/false | | seit Version 3 (P09b): Inhalt waagrecht gespiegelt (links ↔ rechts); beim Hinzufügen `false` |
 | `flip_vertical` | true/false | | seit Version 3 (P09b): Inhalt senkrecht gespiegelt (oben ↔ unten); beim Hinzufügen `false` |
 | `visible` | true/false | | eingeblendet |
-| `text` / `image` / `video` | Objekt | genau das zur Art passende | Eigenschaften der Art |
+| `text` / `image` / `video` / `chat` / `background` | Objekt | genau das zur Art passende | Eigenschaften der Art |
 
 Drehrichtung: Ein positiver Winkel dreht im Uhrzeigersinn um die Mitte der Quelle (entschieden 2026-11-02, `docs/01-festlegungen.md`). Das Format speichert nur den Winkel.
 
@@ -159,6 +159,37 @@ EXIF-Ausrichtung (Entscheid 7, P09b): Ein Bild wird so gezeigt, wie seine EXIF-A
 `loop`, `hold_at_end`, `volume` und `muted` gibt es nur bei `video`; bei `image` sind sie unbekannte Felder. Am Ende eines Videos (Entscheid 9, P09): mit `loop` wieder von vorne, sonst mit `hold_at_end` das letzte Bild, sonst wird die Quelle leer (durchsichtig). Mit `loop` hat `hold_at_end` keine Wirkung, der Wert bleibt aber gespeichert (im Editor ist «Am Ende anhalten» dann ausgegraut). Ein Video läuft im Editor ab der Wahl des Overlays (Entscheid 10).
 
 Ton (P12b, `docs/01-festlegungen.md`, Abschnitt «Overlay-Daten»): Den Ton spielt nur der Kern über den Ausgang aus `kern.ini` (`[ton-video]`, `docs/08-kern-schnittstelle.md`, «Einstellungen»), mit `volume` linear als Faktor (`volume` / 100, nach Gehör nicht geprüft) und `muted`. Die Browserquelle und der Editor bleiben immer stumm. K-07 gilt hier nicht: Am Bild ändern die beiden Felder nichts.
+
+### Art `chat` (P16, seit Version 6)
+
+| Feld | Typ | Bereich | Bedeutung |
+|---|---|---|---|
+| `platforms` | Text | `twitch`, `youtube`, `both` | welche Chats; beim Hinzufügen `both` |
+| `font_file` | Text | Verweis `media/<SHA-256>.<Endung>` | Schrift des Textes der Nachricht; beim Hinzufügen Be Vietnam Pro Regular |
+| `name_font_file` | Text | Verweis `media/<SHA-256>.<Endung>` | Schrift des Namens; beim Hinzufügen Be Vietnam Pro SemiBold. Darf derselbe Verweis sein wie `font_file` |
+| `font_size` | ganze Zahl | 8 bis 200 | Schriftgrösse in Pixeln; beim Hinzufügen `26` |
+| `max_messages` | ganze Zahl | 0 bis 50 | höchstens so viele Nachrichten; `0` = so viele, wie in den Kasten passen; beim Hinzufügen `0` |
+| `fade_after_s` | ganze Zahl | 0 bis 3600 | nach so vielen Sekunden weich ausblenden; `0` = nie; beim Hinzufügen `60` |
+| `text_color` | Text | `#RRGGBBAA`, Hexadezimal | Farbe des Textes; beim Hinzufügen `#F4F4F5FF` |
+| `shadow` | true/false | | feiner Schatten; beim Hinzufügen `true` |
+| `platform_icon` | true/false | | Symbol der Plattform vor dem Namen; beim Hinzufügen `true` |
+
+Der Kasten der Quelle bestimmt, wie viel Platz die Nachrichten haben; `max_messages` begrenzt zusätzlich. Die Nachrichten selbst sind Laufdaten und stehen nie in der Overlay-Datei (`docs/08-kern-schnittstelle.md`). Fehlt eine der beiden Schriften unter `media/`, wird das wie bei `text` je Datei gemeldet.
+
+### Art `background` (P16, seit Version 6)
+
+| Feld | Typ | Bereich | Bedeutung |
+|---|---|---|---|
+| `hue_mode` | Text | `vote`, `fixed` | Farbe aus der Kanalpunkte-Abstimmung (`vote`) oder fest (`fixed`); beim Hinzufügen `vote` |
+| `hue` | ganze Zahl | 0 bis 359 | fester Farbton in Grad; bei `vote` der Farbton, solange es keine Stimme gibt; beim Hinzufügen `195` (Türkis) |
+| `saturation` | ganze Zahl | 0 bis 200 | Stärke der Einfärbung in Prozent (`0` = Originalbild); beim Hinzufügen `50` |
+| `glow` | ganze Zahl | 0 bis 100 | Stärke des Glows in Prozent; beim Hinzufügen `20` |
+| `bar` | true/false | | Farbleiste mit Regler unten über die ganze Breite zeigen; beim Hinzufügen `true` |
+| `bar_height` | ganze Zahl | 4 bis 100 | Höhe der Leiste in Pixeln; beim Hinzufügen `12` |
+
+Die Bilder des Hintergrunds stehen nicht im Format; Stand und Verlauf der Abstimmung sind Laufdaten. Die Standardwerte von `saturation` und `glow` stammen aus der Vorlage des Lotse-Tools (`--bild-bunt .5`, `--bild-glow .2`).
+
+`chat` und `background` haben keine Datei mit eigener Grösse; die Originalgrösse (Zurücksetzen, Seitenverhältnis an den Ecken) gibt es bei ihnen wie bei `text` nicht.
 
 Bild und Video füllen ihren Kasten gestreckt (Entscheid 6, P09). Neue Bild- und Videoquellen bekommen beim Hinzufügen die Grösse der Datei (Bild: Pixel des Bildes; Video: Grösse des ersten Bildes), Lage (0, 0), Drehung 0. Lässt sich die Grösse nicht lesen, bekommt die Quelle die Grösse des Overlays, und Kern bzw. dss-cli melden das als Warnung. Text wird ab der oberen Kante gesetzt, Zeilen nur an den Zeilenwechseln des Inhalts; was über den Kasten hinausgeht, wird im Editor abgeschnitten (Annahme P09, nicht entschieden).
 
@@ -322,8 +353,9 @@ Seit P15. Die Dateien des Kamera-Dienstes liegen **auf dem Streaming-PC**, nicht
 | 3 | P09b | neue Pflichtfelder `flip_horizontal` und `flip_vertical` je Quelle. Neue Version, weil es auf dem Studio-PC eine echte Overlay-Datei mit `format_version` 2 gibt (geprüft 2026-11-03, Bericht P09b) |
 | 4 | P10 | neues Pflichtfeld `output` (Ausgabe ein/aus, E-24). Neue Version, weil es im Einsatz eine echte Overlay-Datei gibt (Installation des Nutzers 2026-11-03, P10a); `scripts/installieren.sh` wandelt sie beim nächsten Installieren um (mit Sicherung). Begründung des Orts im Bericht P10 |
 | 5 | P12b | neue Pflichtfelder `video.volume` und `video.muted` (Ton der Videos, E-20). Neue Version aus demselben Grund wie 4: Im Einsatz gibt es Dateien in Version 4; `scripts/installieren.sh` wandelt sie beim nächsten Installieren um (`dss-core --umwandeln`, mit Sicherung). Testdaten `tests/daten/formate/` (Fall «format-fuenf») |
+| 6 | P16 | neue Arten `chat` und `background`. Neue Version, weil ein Programm mit Version 5 eine Datei mit einer unbekannten Art als ungültig verwerfen würde; mit Version 6 meldet es «neueres Format» (`dss-core --format-pruefen`, Exit-Code 5). Für `text`, `image`, `video` ändert sich nichts; `dss-core --umwandeln` hebt bei Version 5 nur die Nummer. Testdaten `tests/daten/formate/` (Fall «format-sechs») |
 
-Eine Datei mit Version 1 wird gelesen wie bisher, `hold_at_end` ist dann `false`; in Version 1 ist `hold_at_end` ein unbekanntes Feld, ab Version 2 Pflicht. In Version 1 und 2 sind `flip_horizontal` und `flip_vertical` unbekannte Felder, die Quellen sind dann nicht gespiegelt; ab Version 3 sind sie Pflicht. In Version 1 bis 3 ist `output` ein unbekanntes Feld, die Ausgabe ist dann ein; ab Version 4 ist es Pflicht. In Version 1 bis 4 sind `volume` und `muted` unbekannte Felder, Videos haben dann 100 % und sind nicht stumm; ab Version 5 sind sie Pflicht. Beim nächsten Speichern wird die Datei als Version 5 geschrieben. Seit P10a wandelt `scripts/installieren.sh` beim Installieren alle Dateien in älterem Format um (`dss-core --umwandeln`, nach einer Sicherung des ganzen Datenordners); eine Datei in neuerem Format, als die neue Version lesen kann, bricht die Installation ab (`dss-core --format-pruefen`, Exit-Code 5).
+Eine Datei mit Version 1 wird gelesen wie bisher, `hold_at_end` ist dann `false`; in Version 1 ist `hold_at_end` ein unbekanntes Feld, ab Version 2 Pflicht. In Version 1 und 2 sind `flip_horizontal` und `flip_vertical` unbekannte Felder, die Quellen sind dann nicht gespiegelt; ab Version 3 sind sie Pflicht. In Version 1 bis 3 ist `output` ein unbekanntes Feld, die Ausgabe ist dann ein; ab Version 4 ist es Pflicht. In Version 1 bis 4 sind `volume` und `muted` unbekannte Felder, Videos haben dann 100 % und sind nicht stumm; ab Version 5 sind sie Pflicht. In Version 1 bis 5 sind die Arten `chat` und `background` unbekannt (die Datei ist ungültig). Beim nächsten Speichern wird die Datei als Version 6 geschrieben. Seit P10a wandelt `scripts/installieren.sh` beim Installieren alle Dateien in älterem Format um (`dss-core --umwandeln`, nach einer Sicherung des ganzen Datenordners); eine Datei in neuerem Format, als die neue Version lesen kann, bricht die Installation ab (`dss-core --format-pruefen`, Exit-Code 5).
 
 ## Regeln beim Lesen
 
@@ -352,12 +384,12 @@ Beim Umbenennen bleibt die Adresse gleich, ausser der Aufrufer verlangt ausdrüc
 
 ## Vollständiges Beispiel
 
-Overlay «Überblick Start» mit je einer Quelle `image` (hinten), `video` und `text` (vorne). Die Prüfsummen in den Verweisen sind die der Testdateien `bild1.png`, `alpha.webm` (beide aus `prototypes/messung/media_erzeugen.sh`) und `DejaVuSans.ttf` (Paket `fonts-dejavu-core`) im Arbeitsordner des Studio-PCs. `media_erzeugen.sh` erzeugt `alpha.webm` nicht jedes Mal mit demselben Inhalt; der Test legt deshalb die Testdateien unter genau den Namen aus dem Beispiel ab und hängt nicht von den Prüfsummen ab (Punkt 33, P07).
+Overlay «Überblick Start» mit je einer Quelle `background` (hinten), `image`, `video`, `text` und `chat` (vorne). Die Chat-Quelle nutzt im Beispiel für Text und Name dieselbe Schrift wie die Textquelle (im Einsatz Be Vietnam Pro Regular und SemiBold). Die Prüfsummen in den Verweisen sind die der Testdateien `bild1.png`, `alpha.webm` (beide aus `prototypes/messung/media_erzeugen.sh`) und `DejaVuSans.ttf` (Paket `fonts-dejavu-core`) im Arbeitsordner des Studio-PCs. `media_erzeugen.sh` erzeugt `alpha.webm` nicht jedes Mal mit demselben Inhalt; der Test legt deshalb die Testdateien unter genau den Namen aus dem Beispiel ab und hängt nicht von den Prüfsummen ab (Punkt 33, P07).
 
 <!-- beispiel-anfang -->
 ```json
 {
-    "format_version": 5,
+    "format_version": 6,
     "id": "db7f47a9-dee3-4de5-b056-40b5b3507607",
     "name": "Überblick Start",
     "address": "ueberblick-start",
@@ -365,6 +397,27 @@ Overlay «Überblick Start» mit je einer Quelle `image` (hinten), `video` und `
     "height": 1080,
     "output": true,
     "sources": [
+        {
+            "id": "5b0e6f3c-2d8a-4c71-9e4b-a1f07c3d2e95",
+            "kind": "background",
+            "name": "Hintergrund",
+            "x": 0,
+            "y": 0,
+            "width": 1920,
+            "height": 1080,
+            "rotation": 0,
+            "flip_horizontal": false,
+            "flip_vertical": false,
+            "visible": true,
+            "background": {
+                "hue_mode": "vote",
+                "hue": 195,
+                "saturation": 50,
+                "glow": 20,
+                "bar": true,
+                "bar_height": 12
+            }
+        },
         {
             "id": "e7992e97-e48e-42dc-a15b-0438e7c19f50",
             "kind": "image",
@@ -421,6 +474,30 @@ Overlay «Überblick Start» mit je einer Quelle `image` (hinten), `video` und `
                 "font_size": 56,
                 "color": "#FFFFFFFF",
                 "align": "center"
+            }
+        },
+        {
+            "id": "c3a19d52-7e04-4b6f-8a2d-f95e1b07c468",
+            "kind": "chat",
+            "name": "Chat",
+            "x": 1400,
+            "y": 440,
+            "width": 520,
+            "height": 640,
+            "rotation": 0,
+            "flip_horizontal": false,
+            "flip_vertical": false,
+            "visible": true,
+            "chat": {
+                "platforms": "both",
+                "font_file": "media/57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e.ttf",
+                "name_font_file": "media/57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e.ttf",
+                "font_size": 26,
+                "max_messages": 0,
+                "fade_after_s": 60,
+                "text_color": "#F4F4F5FF",
+                "shadow": true,
+                "platform_icon": true
             }
         }
     ]

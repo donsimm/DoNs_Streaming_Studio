@@ -1,5 +1,5 @@
 // Prüft das Prüfen und Umwandeln der Datenformate ohne Qt Gui (P10a, Teil B 4), mit den
-// Testdaten tests/daten/formate (Overlay-Dateien im Format 1 bis 5) in einer Kopie je Fall,
+// Testdaten tests/daten/formate (Overlay-Dateien im Format 1 bis 6) in einer Kopie je Fall,
 // und die Optionen --format-pruefen und --umwandeln von dss-core.
 
 #include "dataformat.h"
@@ -34,8 +34,10 @@ const QString kFormatTwo = QStringLiteral("overlays/cbf17458-229b-4bd1-8449-f554
 const QString kFormatThree = QStringLiteral("overlays/f3ab0d90-c6d2-40d3-87a3-4251c27d5d51.json");
 // P10: Format 4 mit Ausgabe aus (E-24)
 const QString kFormatFour = QStringLiteral("overlays/02b9d140-0573-4e87-9958-0a74ee955363.json");
-// P12b b5: Format 5 mit Lautstärke 35 und stumm, schon aktuell
+// P12b b5: Format 5 mit Lautstärke 35 und stumm (seit P16 älter, wird umgewandelt)
 const QString kFormatFive = QStringLiteral("overlays/7c3e9a14-5b2d-4f8e-a6c1-3d9e0b7f2a58.json");
+// P16 G1: Format 6 mit Hintergrund und Chat, schon aktuell
+const QString kFormatSix = QStringLiteral("overlays/9d4f2a61-3b7e-4c58-a0e9-6c2d81f5b347.json");
 // P10b: Die Testdaten stammen von vor P10b; medien.json fehlt, media/ hat 3 Dateien.
 const QString kMediaLine = QStringLiteral("medien.json (fehlt, 3 Datei(en) in media/ bekommen Ersatznamen)");
 const QString kMediaJson = QStringLiteral("medien.json");
@@ -148,6 +150,7 @@ private slots:
         const DataFormatStatus s = checkDataFormat(dataDir());
         QVERIFY(s.error.isEmpty());
         QCOMPARE(s.older, (QStringList{kFormatFour + QStringLiteral(" (Format 4)"),
+                                       kFormatFive + QStringLiteral(" (Format 5)"),
                                        kFormatTwo + QStringLiteral(" (Format 2)"),
                                        kFormatThree + QStringLiteral(" (Format 3)"),
                                        kFormatOne + QStringLiteral(" (Format 1)"), kMediaLine}));
@@ -160,7 +163,7 @@ private slots:
     {
         // Was das Programm aus den alten Dateien liest, muss nach dem Umwandeln gleich sein.
         QMap<QString, QByteArray> before;
-        for (const QString &f : {kFormatOne, kFormatTwo, kFormatThree, kFormatFour, kFormatFive}) {
+        for (const QString &f : {kFormatOne, kFormatTwo, kFormatThree, kFormatFour, kFormatFive, kFormatSix}) {
             Overlay o;
             QString error;
             QVERIFY2(parseOverlay(readAll(dataDir() + QLatin1Char('/') + f), &o, &error), qPrintable(error));
@@ -171,14 +174,18 @@ private slots:
         QStringList converted;
         QString error;
         QVERIFY2(convertDataFormat(dataDir(), &converted, &error), qPrintable(error));
-        QCOMPARE(converted.size(), 5);
+        QCOMPARE(converted.size(), 6);
         QCOMPARE(converted.last(), kMediaLine);
-        for (const QString &f : {kFormatOne, kFormatTwo, kFormatThree, kFormatFour, kFormatFive}) {
+        for (const QString &f : {kFormatOne, kFormatTwo, kFormatThree, kFormatFour, kFormatFive, kFormatSix}) {
             QCOMPARE(readAll(dataDir() + QLatin1Char('/') + f), before.value(f));
-            QCOMPARE(formatVersion(dataDir() + QLatin1Char('/') + f), 5);
+            QCOMPARE(formatVersion(dataDir() + QLatin1Char('/') + f), 6);
         }
-        // Ausgabe (P10): Format 1 bis 3 ein, Format 4 wie gespeichert (aus), Format 5 ein
-        for (const QString &f : {kFormatOne, kFormatTwo, kFormatThree, kFormatFour, kFormatFive}) {
+        // Format 5 (P16): nur die Nummer ändert sich, sonst Feld für Feld gleich
+        QJsonObject five = QJsonDocument::fromJson(readAll(kSource + QLatin1Char('/') + kFormatFive)).object();
+        five.insert(QStringLiteral("format_version"), 6);
+        QCOMPARE(QJsonDocument::fromJson(readAll(dataDir() + QLatin1Char('/') + kFormatFive)).object(), five);
+        // Ausgabe (P10): Format 1 bis 3 ein, Format 4 wie gespeichert (aus), Format 5 und 6 ein
+        for (const QString &f : {kFormatOne, kFormatTwo, kFormatThree, kFormatFour, kFormatFive, kFormatSix}) {
             const QJsonObject o = QJsonDocument::fromJson(readAll(dataDir() + QLatin1Char('/') + f)).object();
             QCOMPARE(o.value(QStringLiteral("output")), QJsonValue(f != kFormatFour));
         }
@@ -198,16 +205,18 @@ private slots:
             }
             QVERIFY2(videos > 0, qPrintable(f));
         }
-        // Alles andere unverändert: Format 5, Liste, Token, Medien; dazu medien.json (P10b)
+        // Alles andere unverändert: Format 6, Liste, Token, Medien; dazu medien.json (P10b)
         const QMap<QString, QByteArray> filesAfter = snapshot(dataDir());
         QStringList expectedKeys = filesBefore.keys();
         expectedKeys.append(kMediaJson);
         expectedKeys.sort();
         QCOMPARE(filesAfter.keys(), expectedKeys);
         for (const QString &f : filesBefore.keys()) {
-            if (f != kFormatOne && f != kFormatTwo && f != kFormatThree && f != kFormatFour)
+            if (f != kFormatOne && f != kFormatTwo && f != kFormatThree && f != kFormatFour
+                && f != kFormatFive)
                 QVERIFY2(filesAfter.value(f) == filesBefore.value(f), qPrintable(f));
         }
+        QVERIFY(filesAfter.contains(kFormatSix));
         QVERIFY(!checkDataFormat(dataDir()).needsConversion());
         // medien.json: alle drei Dateien mit Ersatznamen aus Typ und Datum der Datei (Teil A 1)
         MediaLibrary library;
@@ -235,12 +244,28 @@ private slots:
         }
 
         // Das Programm lädt alles ohne Fehler (nur die absichtlich fehlende Schrift als Warnung,
-        // je eine in format-drei und format-vier)
+        // je eine in format-drei, format-vier und format-sechs)
         OverlayStore store(dataDir());
         QVERIFY2(store.load(&error, OverlayStore::LoadMode::ReadOnly), qPrintable(error));
-        QCOMPARE(store.overlays().size(), 5);
+        QCOMPARE(store.overlays().size(), 6);
         QVERIFY2(store.loadErrors().isEmpty(), qPrintable(store.loadErrors().join(QLatin1Char('\n'))));
-        QCOMPARE(store.loadWarnings().size(), 2);
+        QCOMPARE(store.loadWarnings().size(), 3);
+        // format-sechs (P16): Hintergrund und Chat wie in der Datei
+        const Overlay *six = store.overlay(QUuid::fromString(QStringLiteral("9d4f2a61-3b7e-4c58-a0e9-6c2d81f5b347")));
+        QVERIFY(six);
+        QCOMPARE(six->sources.size(), 2);
+        QCOMPARE(six->sources[0].kind, SourceKind::Background);
+        QCOMPARE(six->sources[0].background.hueMode, HueMode::Fixed);
+        QCOMPARE(six->sources[0].background.hue, 30);
+        QCOMPARE(six->sources[0].background.saturation, 120);
+        QCOMPARE(six->sources[0].background.glow, 35);
+        QCOMPARE(six->sources[0].background.barHeight, 16);
+        QCOMPARE(six->sources[1].kind, SourceKind::Chat);
+        QCOMPARE(six->sources[1].chat.platforms, ChatPlatforms::Twitch);
+        QCOMPARE(six->sources[1].chat.fontSize, 30);
+        QCOMPARE(six->sources[1].chat.maxMessages, 12);
+        QCOMPARE(six->sources[1].chat.fadeAfterS, 0);
+        QCOMPARE(six->sources[1].chat.platformIcon, false);
 
         // Ein zweites Mal: nichts zu tun
         QVERIFY(convertDataFormat(dataDir(), &converted, &error));
@@ -250,14 +275,14 @@ private slots:
 
     void newerFormatChangesNothing()
     {
-        QString path = dataDir() + QLatin1Char('/') + kFormatFive;
+        QString path = dataDir() + QLatin1Char('/') + kFormatSix;
         QByteArray data = readAll(path);
-        data.replace("\"format_version\": 5", "\"format_version\": 6");
+        data.replace("\"format_version\": 6", "\"format_version\": 7");
         QFile f(path);
         QVERIFY(f.open(QIODevice::WriteOnly) && f.write(data) == data.size());
         f.close();
         const DataFormatStatus s = checkDataFormat(dataDir());
-        QCOMPARE(s.newer, QStringList{kFormatFive + QStringLiteral(" (Format 6)")});
+        QCOMPARE(s.newer, QStringList{kFormatSix + QStringLiteral(" (Format 7)")});
         const QMap<QString, QByteArray> before = snapshot(dataDir());
         QStringList converted;
         QString error;
@@ -291,7 +316,7 @@ private slots:
         QStringList converted;
         QString error;
         QVERIFY2(convertDataFormat(dataDir(), &converted, &error), qPrintable(error));
-        QCOMPARE(converted.size(), 5);
+        QCOMPARE(converted.size(), 6);
         QCOMPARE(readAll(broken), QByteArray("{ kaputt"));
     }
 
@@ -302,14 +327,14 @@ private slots:
         QTest::addColumn<int>("failAt");
         QTest::newRow("erste Datei") << 1;
         QTest::newRow("zweite Datei") << 2;
-        QTest::newRow("medien.json") << 5; // P10b: zuletzt; die Overlays werden zurückgeschrieben
+        QTest::newRow("medien.json") << 6; // P10b: zuletzt; die Overlays werden zurückgeschrieben
     }
 
     void failedWriteRestoresFiles()
     {
         QFETCH(int, failAt);
         const QMap<QString, QByteArray> before = contents(dataDir());
-        QCOMPARE(checkDataFormat(dataDir()).older.size(), 5);
+        QCOMPARE(checkDataFormat(dataDir()).older.size(), 6);
         // Erste umzuwandelnde Datei (older ist nach Name sortiert: Format 4 vor Format 2 und 1)
         const QString first = dataDir() + QLatin1Char('/') + kFormatFour;
         const ino_t firstInode = inode(first);
@@ -335,7 +360,7 @@ private slots:
         // Gegenprobe: Beim zweiten Mal (ohne Testfehler) wurde die erste Datei wirklich
         // geschrieben und danach zurückgeschrieben; ohne Testmöglichkeit gelingt das Umwandeln.
         QVERIFY2(convertDataFormat(dataDir(), &converted, &error), qPrintable(error));
-        QCOMPARE(converted.size(), 5);
+        QCOMPARE(converted.size(), 6);
         QVERIFY(contents(dataDir()) != before);
     }
 
@@ -350,7 +375,7 @@ private slots:
             QVERIFY(media.remove(f));
         DataFormatStatus s = checkDataFormat(dataDir());
         QVERIFY(!s.older.contains(kMediaLine));
-        QCOMPARE(s.older.size(), 4);
+        QCOMPARE(s.older.size(), 5);
         QVERIFY2(convertDataFormat(dataDir(), &converted, &error), qPrintable(error));
         QVERIFY(!QFile::exists(dataDir() + QStringLiteral("/medien.json")));
         QVERIFY(!checkDataFormat(dataDir()).needsConversion());
@@ -401,21 +426,21 @@ private slots:
         }
         r = runCore(dir + QStringList{QStringLiteral("--umwandeln")});
         QCOMPARE(r.exitCode, 0);
-        QVERIFY2(r.out.contains(QStringLiteral("5 Dateien umgewandelt")), qPrintable(r.out));
+        QVERIFY2(r.out.contains(QStringLiteral("6 Dateien umgewandelt")), qPrintable(r.out));
         QVERIFY2(r.out.contains(kMediaLine), qPrintable(r.out));
         r = runCore(dir + QStringList{QStringLiteral("--format-pruefen")});
         QCOMPARE(r.exitCode, 0);
         QVERIFY2(r.out.startsWith(QStringLiteral("Format aktuell")), qPrintable(r.out));
 
-        const QString path = dataDir() + QLatin1Char('/') + kFormatFive;
+        const QString path = dataDir() + QLatin1Char('/') + kFormatSix;
         QByteArray data = readAll(path);
-        data.replace("\"format_version\": 5", "\"format_version\": 9");
+        data.replace("\"format_version\": 6", "\"format_version\": 9");
         QFile f(path);
         QVERIFY(f.open(QIODevice::WriteOnly) && f.write(data) == data.size());
         f.close();
         r = runCore(dir + QStringList{QStringLiteral("--format-pruefen")});
         QCOMPARE(r.exitCode, 5);
-        QVERIFY2(r.err.contains(kFormatFive + QStringLiteral(" (Format 9)")), qPrintable(r.err));
+        QVERIFY2(r.err.contains(kFormatSix + QStringLiteral(" (Format 9)")), qPrintable(r.err));
 
         r = runCore({QStringLiteral("--datenordner"), m_temp->path() + QStringLiteral("/fehlt"),
                      QStringLiteral("--format-pruefen")});

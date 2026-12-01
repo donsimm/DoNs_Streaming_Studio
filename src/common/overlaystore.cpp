@@ -117,13 +117,13 @@ bool OverlayStore::load(QString *error, LoadMode mode)
             continue;
         }
         for (const Source &source : std::as_const(overlay.sources)) {
-            const QString reference =
-                source.kind == SourceKind::Text ? source.text.fontFile : source.file;
-            if (!QFileInfo::exists(mediaFilePath(reference)))
-                m_loadWarnings.append(QStringLiteral("%1: Quelle «%2» (%3): Datei %4 fehlt")
-                                          .arg(name, source.name,
-                                               source.id.toString(QUuid::WithoutBraces),
-                                               reference));
+            for (const QString &reference : sourceMediaReferences(source)) {
+                if (!QFileInfo::exists(mediaFilePath(reference)))
+                    m_loadWarnings.append(QStringLiteral("%1: Quelle «%2» (%3): Datei %4 fehlt")
+                                              .arg(name, source.name,
+                                                   source.id.toString(QUuid::WithoutBraces),
+                                                   reference));
+            }
         }
         if (!m_tokens.contains(overlay.id) && readOnly) {
             m_loadWarnings.append(QStringLiteral("%1: kein Token vorhanden (nur gelesen, keiner erzeugt)").arg(name));
@@ -617,10 +617,11 @@ bool OverlayStore::addOverlay(const Overlay &overlay, QString *error)
         return false;
     }
     for (const Source &source : std::as_const(added.sources)) {
-        const QString file = source.kind == SourceKind::Text ? source.text.fontFile : source.file;
-        if (!QFileInfo(mediaFilePath(file)).isFile()) {
-            *error = QStringLiteral("Datei %1 fehlt im Datenordner.").arg(file);
-            return false;
+        for (const QString &file : sourceMediaReferences(source)) {
+            if (!QFileInfo(mediaFilePath(file)).isFile()) {
+                *error = QStringLiteral("Datei %1 fehlt im Datenordner.").arg(file);
+                return false;
+            }
         }
     }
     if (!addNewOverlay(added, error))
@@ -834,7 +835,8 @@ MediaSizes OverlayStore::mediaSizes(const Overlay &overlay) const
     if (!m_mediaSizeReader)
         return sizes;
     for (const Source &source : overlay.sources) {
-        if (source.kind == SourceKind::Text || sizes.contains(source.file))
+        if ((source.kind != SourceKind::Image && source.kind != SourceKind::Video)
+            || sizes.contains(source.file))
             continue;
         if (const std::optional<QSize> size = mediaSize(source.file, nullptr))
             sizes.insert(source.file, *size);

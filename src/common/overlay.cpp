@@ -14,13 +14,18 @@ QString sourceKindName(SourceKind kind)
         return QStringLiteral("image");
     case SourceKind::Video:
         return QStringLiteral("video");
+    case SourceKind::Chat:
+        return QStringLiteral("chat");
+    case SourceKind::Background:
+        return QStringLiteral("background");
     }
     return {};
 }
 
 bool sourceKindFromName(const QString &name, SourceKind *kind)
 {
-    for (SourceKind k : {SourceKind::Text, SourceKind::Image, SourceKind::Video}) {
+    for (SourceKind k : {SourceKind::Text, SourceKind::Image, SourceKind::Video, SourceKind::Chat,
+                         SourceKind::Background}) {
         if (name == sourceKindName(k)) {
             *kind = k;
             return true;
@@ -47,6 +52,52 @@ bool textAlignFromName(const QString &name, TextAlign *align)
     for (TextAlign a : {TextAlign::Left, TextAlign::Center, TextAlign::Right}) {
         if (name == textAlignName(a)) {
             *align = a;
+            return true;
+        }
+    }
+    return false;
+}
+
+QString chatPlatformsName(ChatPlatforms platforms)
+{
+    switch (platforms) {
+    case ChatPlatforms::Twitch:
+        return QStringLiteral("twitch");
+    case ChatPlatforms::YouTube:
+        return QStringLiteral("youtube");
+    case ChatPlatforms::Both:
+        return QStringLiteral("both");
+    }
+    return {};
+}
+
+bool chatPlatformsFromName(const QString &name, ChatPlatforms *platforms)
+{
+    for (ChatPlatforms p : {ChatPlatforms::Twitch, ChatPlatforms::YouTube, ChatPlatforms::Both}) {
+        if (name == chatPlatformsName(p)) {
+            *platforms = p;
+            return true;
+        }
+    }
+    return false;
+}
+
+QString hueModeName(HueMode mode)
+{
+    switch (mode) {
+    case HueMode::Vote:
+        return QStringLiteral("vote");
+    case HueMode::Fixed:
+        return QStringLiteral("fixed");
+    }
+    return {};
+}
+
+bool hueModeFromName(const QString &name, HueMode *mode)
+{
+    for (HueMode m : {HueMode::Vote, HueMode::Fixed}) {
+        if (name == hueModeName(m)) {
+            *mode = m;
             return true;
         }
     }
@@ -126,6 +177,53 @@ QString validateTextProperties(const TextProperties &text)
     return {};
 }
 
+// Wert innerhalb [min, max], sonst eine Meldung «<was> <wert> ungültig, erlaubt sind …»
+static QString checkRange(const QString &what, int value, int min, int max, const QString &unit = {})
+{
+    if (value >= min && value <= max)
+        return {};
+    return QStringLiteral("%1 %2 ungültig, erlaubt sind %3 bis %4%5.")
+        .arg(what).arg(value).arg(min).arg(max).arg(unit);
+}
+
+QString validateChatProperties(const ChatProperties &chat)
+{
+    if (const QString e = validateMediaReference(chat.fontFile); !e.isEmpty())
+        return QStringLiteral("Schriftdatei: ") + e;
+    if (const QString e = validateMediaReference(chat.nameFontFile); !e.isEmpty())
+        return QStringLiteral("Schriftdatei des Namens: ") + e;
+    if (const QString e = checkRange(QStringLiteral("Schriftgrösse"), chat.fontSize,
+                                     kChatFontSizeMin, kChatFontSizeMax, QStringLiteral(" Pixel"));
+        !e.isEmpty())
+        return e;
+    if (const QString e = checkRange(QStringLiteral("Anzahl Nachrichten"), chat.maxMessages, 0,
+                                     kChatMaxMessagesMax);
+        !e.isEmpty())
+        return e;
+    if (const QString e = checkRange(QStringLiteral("Ausblenden nach"), chat.fadeAfterS, 0,
+                                     kChatFadeAfterMax, QStringLiteral(" Sekunden"));
+        !e.isEmpty())
+        return e;
+    return validateColor(chat.textColor);
+}
+
+QString validateBackgroundProperties(const BackgroundProperties &background)
+{
+    if (const QString e = checkRange(QStringLiteral("Farbton"), background.hue, 0, kHueMax);
+        !e.isEmpty())
+        return e;
+    if (const QString e = checkRange(QStringLiteral("Sättigung"), background.saturation, 0,
+                                     kSaturationMax, QStringLiteral(" %"));
+        !e.isEmpty())
+        return e;
+    if (const QString e = checkRange(QStringLiteral("Glow"), background.glow, 0, kGlowMax,
+                                     QStringLiteral(" %"));
+        !e.isEmpty())
+        return e;
+    return checkRange(QStringLiteral("Höhe der Leiste"), background.barHeight, kBarHeightMin,
+                      kBarHeightMax, QStringLiteral(" Pixel"));
+}
+
 QString validateSource(const Source &source)
 {
     if (source.id.isNull())
@@ -151,6 +249,10 @@ QString validateSource(const Source &source)
     case SourceKind::Image:
     case SourceKind::Video:
         return validateMediaReference(source.file);
+    case SourceKind::Chat:
+        return validateChatProperties(source.chat);
+    case SourceKind::Background:
+        return validateBackgroundProperties(source.background);
     }
     return QStringLiteral("Unbekannte Art der Quelle.");
 }
@@ -356,12 +458,30 @@ QString rotationDisplay(int tenthDegrees)
 
 std::optional<QSize> originalSize(const Source &source, const MediaSizes &sizes)
 {
-    if (source.kind == SourceKind::Text)
+    if (source.kind != SourceKind::Image && source.kind != SourceKind::Video)
         return std::nullopt;
     const auto it = sizes.constFind(source.file);
     if (it == sizes.constEnd() || it->width() < kSourceMinSize || it->height() < kSourceMinSize)
         return std::nullopt;
     return *it;
+}
+
+QStringList sourceMediaReferences(const Source &source)
+{
+    switch (source.kind) {
+    case SourceKind::Text:
+        return {source.text.fontFile};
+    case SourceKind::Image:
+    case SourceKind::Video:
+        return {source.file};
+    case SourceKind::Chat:
+        if (source.chat.nameFontFile == source.chat.fontFile)
+            return {source.chat.fontFile};
+        return {source.chat.fontFile, source.chat.nameFontFile};
+    case SourceKind::Background:
+        return {};
+    }
+    return {};
 }
 
 } // namespace dss

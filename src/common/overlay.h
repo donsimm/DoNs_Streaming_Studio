@@ -4,6 +4,7 @@
 #include <QList>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 #include <QUuid>
 
 #include <optional>
@@ -27,15 +28,33 @@ inline constexpr int kFontWeightMax = 900;
 inline constexpr int kFontSizeMin = 1;
 inline constexpr int kVolumeMin = 0;   // Prozent
 inline constexpr int kVolumeMax = 100; // Prozent
+// Art "chat" (P16, Plan Abschnitt 2)
+inline constexpr int kChatFontSizeMin = 8;
+inline constexpr int kChatFontSizeMax = 200;
+inline constexpr int kChatMaxMessagesMax = 50; // 0 = so viele, wie in den Kasten passen
+inline constexpr int kChatFadeAfterMax = 3600; // Sekunden, 0 = nie ausblenden
+// Art "background" (P16, Plan Abschnitt 2)
+inline constexpr int kHueMax = 359;
+inline constexpr int kSaturationMax = 200; // Prozent
+inline constexpr int kGlowMax = 100;       // Prozent
+inline constexpr int kBarHeightMin = 4;
+inline constexpr int kBarHeightMax = 100;
 
-enum class SourceKind { Text, Image, Video };
+enum class SourceKind { Text, Image, Video, Chat, Background };
 enum class TextAlign { Left, Center, Right };
+enum class ChatPlatforms { Twitch, YouTube, Both };
+enum class HueMode { Vote, Fixed };
 
-// Namen wie in der Datei: "text", "image", "video" bzw. "left", "center", "right"
+// Namen wie in der Datei: "text", "image", "video", "chat", "background" bzw. "left", "center",
+// "right" bzw. "twitch", "youtube", "both" bzw. "vote", "fixed"
 QString sourceKindName(SourceKind kind);
 bool sourceKindFromName(const QString &name, SourceKind *kind);
 QString textAlignName(TextAlign align);
 bool textAlignFromName(const QString &name, TextAlign *align);
+QString chatPlatformsName(ChatPlatforms platforms);
+bool chatPlatformsFromName(const QString &name, ChatPlatforms *platforms);
+QString hueModeName(HueMode mode);
+bool hueModeFromName(const QString &name, HueMode *mode);
 
 // Eigenschaften der Art "text" (TX-01 bis TX-05)
 struct TextProperties
@@ -49,6 +68,37 @@ struct TextProperties
     TextAlign align = TextAlign::Left;
 
     bool operator==(const TextProperties &) const = default;
+};
+
+// Eigenschaften der Art "chat" (P16, Plan Abschnitt 2). Die Werte sind die Standardwerte beim
+// Hinzufügen; die Schriften setzt, wer die Quelle anlegt (Be Vietnam Pro in media/).
+// Nachrichten sind Laufdaten und stehen nie in der Overlay-Datei.
+struct ChatProperties
+{
+    ChatPlatforms platforms = ChatPlatforms::Both;
+    QString fontFile;     // Text der Nachricht, Verweis "media/<sha256>.<endung>"
+    QString nameFontFile; // Name, Verweis "media/<sha256>.<endung>"
+    int fontSize = 26;    // Pixel, 8 bis 200
+    int maxMessages = 0;  // 0 bis 50, 0 = so viele, wie in den Kasten passen
+    int fadeAfterS = 60;  // Sekunden, 0 bis 3600, 0 = nie
+    QString textColor = QStringLiteral("#F4F4F5FF"); // #RRGGBBAA
+    bool shadow = true;
+    bool platformIcon = true;
+
+    bool operator==(const ChatProperties &) const = default;
+};
+
+// Eigenschaften der Art "background" (P16, Plan Abschnitt 2). Die Bilder stehen nicht im Format.
+struct BackgroundProperties
+{
+    HueMode hueMode = HueMode::Vote;
+    int hue = 195;        // Farbton 0 bis 359; bei Vote der Farbton, solange es keine Stimme gibt
+    int saturation = 50;  // Prozent, 0 bis 200 (0 = Originalbild)
+    int glow = 20;        // Prozent, 0 bis 100
+    bool bar = true;      // Farbleiste mit Regler zeigen
+    int barHeight = 12;   // Pixel, 4 bis 100
+
+    bool operator==(const BackgroundProperties &) const = default;
 };
 
 struct Source
@@ -68,7 +118,9 @@ struct Source
     bool flipVertical = false;
     bool visible = true;
     TextProperties text; // nur bei SourceKind::Text
-    QString file;        // nur bei Image und Video: Verweis "media/<sha256>.<endung>"
+    ChatProperties chat;             // nur bei SourceKind::Chat (P16)
+    BackgroundProperties background; // nur bei SourceKind::Background (P16)
+    QString file;       // nur bei Image und Video: Verweis "media/<sha256>.<endung>"
     bool loop = false;   // nur bei Video: am Ende wieder von vorne, Standard nicht wiederholen
     // Nur bei Video (P09, Entscheid 9): am Ende das letzte Bild stehen lassen. Ohne beides wird
     // die Quelle am Ende leer (durchsichtig). Mit loop hat holdAtEnd keine Wirkung.
@@ -105,6 +157,8 @@ QString validateSourceGeometry(int width, int height, int rotation);
 QString validateMediaReference(const QString &reference);
 QString validateColor(const QString &color);
 QString validateTextProperties(const TextProperties &text);
+QString validateChatProperties(const ChatProperties &chat);
+QString validateBackgroundProperties(const BackgroundProperties &background);
 QString validateSource(const Source &source);
 // Prüft das ganze Overlay einschliesslich aller Quellen und eindeutiger Kennungen.
 QString validateOverlay(const Overlay &overlay);
@@ -164,7 +218,12 @@ QString rotationDisplay(int tenthDegrees);
 // die Datei angezeigt wird (Bild mit EXIF-Ausrichtung). Liest der Kern und schickt sie mit dem
 // Overlay mit (docs/08-kern-schnittstelle.md); nicht Teil der Overlay-Datei.
 using MediaSizes = QHash<QString, QSize>;
-// Originalgrösse einer Quelle: Bild und Video aus sizes, Text und unbekannte Dateien nullopt.
+// Originalgrösse einer Quelle: Bild und Video aus sizes, Text, Chat, Hintergrund und unbekannte
+// Dateien nullopt.
 std::optional<QSize> originalSize(const Source &source, const MediaSizes &sizes);
+
+// Dateien in media/, auf die eine Quelle verweist (P16): Text die Schrift, Bild und Video die
+// Datei, Chat beide Schriften (ohne doppelte), Hintergrund keine.
+QStringList sourceMediaReferences(const Source &source);
 
 } // namespace dss

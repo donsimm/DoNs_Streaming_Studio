@@ -163,11 +163,11 @@ private slots:
         QCOMPARE(*reloaded->overlay(second), *store->overlay(second));
         QCOMPARE(reloaded->token(id), store->token(id));
 
-        // Datei heisst overlays/<Kennung>.json und enthält format_version 5 (seit P12b)
+        // Datei heisst overlays/<Kennung>.json und enthält format_version 6 (seit P16)
         const QJsonObject json = QJsonDocument::fromJson(readFile(store->overlayFilePath(id))).object();
         QVERIFY(store->overlayFilePath(id).endsWith(
             QStringLiteral("/overlays/") + id.toString(QUuid::WithoutBraces) + QStringLiteral(".json")));
-        QCOMPARE(json.value(QStringLiteral("format_version")).toInt(), 5);
+        QCOMPARE(json.value(QStringLiteral("format_version")).toInt(), 6);
     }
 
     void addressFromNameTwice()
@@ -372,7 +372,7 @@ private slots:
         const QUuid id = create(store.get(), QStringLiteral("Zukunft"));
         const QUuid other = create(store.get(), QStringLiteral("Heute"));
         QJsonObject json = QJsonDocument::fromJson(readFile(store->overlayFilePath(id))).object();
-        json.insert(QStringLiteral("format_version"), 6);
+        json.insert(QStringLiteral("format_version"), kOverlayFormatVersion + 1);
         const QByteArray content = QJsonDocument(json).toJson();
         QVERIFY(writeFile(store->overlayFilePath(id), content));
 
@@ -519,15 +519,22 @@ private slots:
             {QStringLiteral("ttf"), kFont},
         };
         QVERIFY(QDir().mkpath(dataDir() + QStringLiteral("/media")));
+        // Die Chat-Quelle (P16) verweist auf dieselbe Schrift wie die Textquelle: 5 Verweise,
+        // 3 verschiedene Dateien.
         int references = 0;
+        QSet<QString> files;
         for (const QRegularExpressionMatch &m : reference.globalMatch(block)) {
             const QString source = testFileFor.value(m.captured(2));
             QVERIFY2(!source.isEmpty(), qPrintable(m.captured(1)));
+            ++references;
+            if (files.contains(m.captured(1)))
+                continue;
+            files.insert(m.captured(1));
             QVERIFY2(QFile::copy(source, dataDir() + QLatin1Char('/') + m.captured(1)),
                      qPrintable(m.captured(1)));
-            ++references;
         }
-        QCOMPARE(references, 3);
+        QCOMPARE(references, 5);
+        QCOMPARE(files.size(), 3);
         // Ohne Token in tokens.json bekommt das Overlay beim ersten Laden einen neuen (Warnung).
         {
             auto store = openStore();
@@ -540,15 +547,24 @@ private slots:
         QVERIFY(o);
         QCOMPARE(o->name, QStringLiteral("Überblick Start"));
         QCOMPARE(o->address, QStringLiteral("ueberblick-start"));
-        QCOMPARE(o->sources.size(), 3);
-        QCOMPARE(o->sources[0].kind, SourceKind::Image);
-        QCOMPARE(o->sources[0].rotation, 125);
-        QCOMPARE(o->sources[1].kind, SourceKind::Video);
-        QCOMPARE(o->sources[1].visible, false);
-        QCOMPARE(o->sources[1].loop, false);
-        QCOMPARE(o->sources[2].kind, SourceKind::Text);
-        QCOMPARE(o->sources[2].text.content, QStringLiteral("Willkommen\nZweite Zeile"));
-        QCOMPARE(o->sources[2].text.align, TextAlign::Center);
+        QCOMPARE(o->sources.size(), 5);
+        QCOMPARE(o->sources[0].kind, SourceKind::Background);
+        QCOMPARE(o->sources[0].background, BackgroundProperties()); // Standardwerte
+        QCOMPARE(o->sources[1].kind, SourceKind::Image);
+        QCOMPARE(o->sources[1].rotation, 125);
+        QCOMPARE(o->sources[2].kind, SourceKind::Video);
+        QCOMPARE(o->sources[2].visible, false);
+        QCOMPARE(o->sources[2].loop, false);
+        QCOMPARE(o->sources[3].kind, SourceKind::Text);
+        QCOMPARE(o->sources[3].text.content, QStringLiteral("Willkommen\nZweite Zeile"));
+        QCOMPARE(o->sources[3].text.align, TextAlign::Center);
+        QCOMPARE(o->sources[4].kind, SourceKind::Chat);
+        ChatProperties chat; // Standardwerte, Schriften wie im Beispiel
+        chat.fontFile = o->sources[3].text.fontFile;
+        chat.nameFontFile = chat.fontFile;
+        QCOMPARE(o->sources[4].chat, chat);
+        // Die Schrift zählt in der Medienliste für Text und Chat (P16).
+        QCOMPARE(mediaUsages(store->overlays()).value(chat.fontFile).size(), 2);
         // Keine Warnung: Die Dateien zu den Verweisen liegen unter media/, der Token ist da.
         QCOMPARE(store->loadWarnings(), QStringList());
         QVERIFY(!store->token(o->id).isEmpty());

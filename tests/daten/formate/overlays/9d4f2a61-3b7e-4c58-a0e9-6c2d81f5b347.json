@@ -1,0 +1,56 @@
+{
+    "address": "format-sechs",
+    "format_version": 6,
+    "height": 1080,
+    "id": "9d4f2a61-3b7e-4c58-a0e9-6c2d81f5b347",
+    "name": "Format sechs",
+    "output": true,
+    "sources": [
+        {
+            "background": {
+                "bar": true,
+                "bar_height": 16,
+                "glow": 35,
+                "hue": 30,
+                "hue_mode": "fixed",
+                "saturation": 120
+            },
+            "flip_horizontal": false,
+            "flip_vertical": false,
+            "height": 1080,
+            "id": "4a8c2e71-9b3d-4f06-8e15-d27a60c4b9f3",
+            "kind": "background",
+            "name": "Hintergrund",
+            "rotation": 0,
+            "visible": true,
+            "width": 1920,
+            "x": 0,
+            "y": 0
+        },
+        {
+            "chat": {
+                "fade_after_s": 0,
+                "font_file": "media/57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e.ttf",
+                "font_size": 30,
+                "max_messages": 12,
+                "name_font_file": "media/57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e.ttf",
+                "platform_icon": false,
+                "platforms": "twitch",
+                "shadow": true,
+                "text_color": "#FFFFFFFF"
+            },
+            "flip_horizontal": false,
+            "flip_vertical": false,
+            "height": 640,
+            "id": "e5f3b8d2-1c47-4a9e-b06d-83f2a5c71e40",
+            "kind": "chat",
+            "name": "Chat",
+            "rotation": 0,
+            "visible": true,
+            "width": 520,
+            "x": 1400,
+            "y": 440
+        }
+    ],
+    "width": 1920
+}

@@ -57,6 +57,31 @@ QJsonObject sourceToJson(const Source &source)
         o.insert(sourceKindName(source.kind), f);
         break;
     }
+    case SourceKind::Chat: {
+        const ChatProperties &c = source.chat;
+        o.insert(QStringLiteral("chat"),
+                 QJsonObject{{QStringLiteral("platforms"), chatPlatformsName(c.platforms)},
+                             {QStringLiteral("font_file"), c.fontFile},
+                             {QStringLiteral("name_font_file"), c.nameFontFile},
+                             {QStringLiteral("font_size"), c.fontSize},
+                             {QStringLiteral("max_messages"), c.maxMessages},
+                             {QStringLiteral("fade_after_s"), c.fadeAfterS},
+                             {QStringLiteral("text_color"), c.textColor},
+                             {QStringLiteral("shadow"), c.shadow},
+                             {QStringLiteral("platform_icon"), c.platformIcon}});
+        break;
+    }
+    case SourceKind::Background: {
+        const BackgroundProperties &b = source.background;
+        o.insert(QStringLiteral("background"),
+                 QJsonObject{{QStringLiteral("hue_mode"), hueModeName(b.hueMode)},
+                             {QStringLiteral("hue"), b.hue},
+                             {QStringLiteral("saturation"), b.saturation},
+                             {QStringLiteral("glow"), b.glow},
+                             {QStringLiteral("bar"), b.bar},
+                             {QStringLiteral("bar_height"), b.barHeight}});
+        break;
+    }
     }
     return o;
 }
@@ -183,9 +208,14 @@ bool sourceFromJson(const QJsonObject &object, const QString &path, int version,
     const QString kindName = r.string(QStringLiteral("kind"));
     if (!r.ok())
         return false;
-    if (!sourceKindFromName(kindName, &source->kind)) {
+    // chat und background gibt es erst ab Version 6 (P16); vorher sind sie unbekannt.
+    if (!sourceKindFromName(kindName, &source->kind)
+        || (version < 6
+            && (source->kind == SourceKind::Chat || source->kind == SourceKind::Background))) {
         r.fail(QStringLiteral("kind"),
-               QStringLiteral("unbekannte Art «%1», erlaubt sind text, image, video").arg(kindName));
+               QStringLiteral("unbekannte Art «%1», erlaubt sind %2")
+                   .arg(kindName, version >= 6 ? QStringLiteral("text, image, video, chat, background")
+                                               : QStringLiteral("text, image, video")));
         return false;
     }
     const QString kindKey = sourceKindName(source->kind);
@@ -256,6 +286,42 @@ bool sourceFromJson(const QJsonObject &object, const QString &path, int version,
         }
         if (p.ok())
             p.check(QStringLiteral("file"), validateMediaReference(source->file));
+    } else if (source->kind == SourceKind::Chat) {
+        ChatProperties &c = source->chat;
+        p.allowOnly({QStringLiteral("platforms"), QStringLiteral("font_file"),
+                     QStringLiteral("name_font_file"), QStringLiteral("font_size"),
+                     QStringLiteral("max_messages"), QStringLiteral("fade_after_s"),
+                     QStringLiteral("text_color"), QStringLiteral("shadow"),
+                     QStringLiteral("platform_icon")});
+        const QString platforms = p.string(QStringLiteral("platforms"));
+        if (p.ok() && !chatPlatformsFromName(platforms, &c.platforms))
+            p.fail(QStringLiteral("platforms"),
+                   QStringLiteral("unbekannt «%1», erlaubt sind twitch, youtube, both").arg(platforms));
+        c.fontFile = p.string(QStringLiteral("font_file"));
+        c.nameFontFile = p.string(QStringLiteral("name_font_file"));
+        c.fontSize = p.integer(QStringLiteral("font_size"));
+        c.maxMessages = p.integer(QStringLiteral("max_messages"));
+        c.fadeAfterS = p.integer(QStringLiteral("fade_after_s"));
+        c.textColor = p.string(QStringLiteral("text_color"));
+        c.shadow = p.boolean(QStringLiteral("shadow"));
+        c.platformIcon = p.boolean(QStringLiteral("platform_icon"));
+        if (p.ok())
+            p.check(QString(), validateChatProperties(c));
+    } else if (source->kind == SourceKind::Background) {
+        BackgroundProperties &b = source->background;
+        p.allowOnly({QStringLiteral("hue_mode"), QStringLiteral("hue"), QStringLiteral("saturation"),
+                     QStringLiteral("glow"), QStringLiteral("bar"), QStringLiteral("bar_height")});
+        const QString mode = p.string(QStringLiteral("hue_mode"));
+        if (p.ok() && !hueModeFromName(mode, &b.hueMode))
+            p.fail(QStringLiteral("hue_mode"),
+                   QStringLiteral("unbekannt «%1», erlaubt sind vote, fixed").arg(mode));
+        b.hue = p.integer(QStringLiteral("hue"));
+        b.saturation = p.integer(QStringLiteral("saturation"));
+        b.glow = p.integer(QStringLiteral("glow"));
+        b.bar = p.boolean(QStringLiteral("bar"));
+        b.barHeight = p.integer(QStringLiteral("bar_height"));
+        if (p.ok())
+            p.check(QString(), validateBackgroundProperties(b));
     } else {
         p.allowOnly({QStringLiteral("file")});
         source->file = p.string(QStringLiteral("file"));

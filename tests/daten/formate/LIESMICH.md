@@ -1,4 +1,4 @@
-# Testdaten: Datenordner mit Overlay-Dateien im Format 1 bis 5 (P10a, P10, P12b)
+# Testdaten: Datenordner mit Overlay-Dateien im Format 1 bis 6 (P10a, P10, P12b, P16)
 
 Für `tst_datenformat` und die Prüfung von `scripts/installieren.sh` (Umwandeln mit Sicherung).
 Angelegt am 2026-11-03 mit `dss-cli` (Format 3), danach von Hand zurückgestuft nach
@@ -12,7 +12,11 @@ Angelegt am 2026-11-03 mit `dss-cli` (Format 3), danach von Hand zurückgestuft 
 - `format-fuenf` (Video wie `format-zwei`, wiederholt, Lautstärke 35 %, stumm): Format 5 mit
   `video.volume` und `video.muted`, von Hand angelegt am 2026-11-14 (P12b b5) mit neuen Kennungen
   und eigenem Test-Token
+- `format-sechs` (Hintergrund mit festem Farbton und Chat nur Twitch, ohne Ausblenden):
+  Format 6 mit den Arten `background` und `chat`, von Hand angelegt am 2026-12-01 (P16 G1) mit
+  neuen Kennungen und eigenem Test-Token; schon aktuell, Umwandeln lässt die Datei unverändert
 
 Bild und Videos kommen aus `tests/daten/exif` und `tests/daten/video-drehung`. Die Schriftdatei
-der Textquelle fehlt absichtlich (das Programm meldet das als Warnung). `tokens.json` enthält nur
+der Textquelle fehlt absichtlich (das Programm meldet das als Warnung); die Chat-Quelle nutzt
+dieselbe fehlende Schrift für Text und Name (eine Warnung). `tokens.json` enthält nur
 Token dieser Testdaten, keine echten.

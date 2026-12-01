@@ -654,8 +654,8 @@ MediaUsages mediaUsages(const QList<Overlay> &overlays)
     MediaUsages usages;
     for (const Overlay &o : overlays) {
         for (const Source &s : o.sources) {
-            const QString file = s.kind == SourceKind::Text ? s.text.fontFile : s.file;
-            usages[file].append({o.id, o.name, s.id, s.name});
+            for (const QString &file : sourceMediaReferences(s))
+                usages[file].append({o.id, o.name, s.id, s.name});
         }
     }
     return usages;
