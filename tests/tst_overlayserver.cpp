@@ -176,6 +176,8 @@ private:
     QUuid m_id;
     QUuid m_textId;
     QList<QHostAddress> m_local = {QHostAddress(QHostAddress::LocalHost), QHostAddress(QStringLiteral("127.0.0.2"))};
+    QHash<std::pair<QUuid, QString>, OverlayServer::ChatImage> m_chatImages; // P16 A3
+    QTemporaryDir m_symbols;
 
     QByteArray base() const
     {
@@ -224,6 +226,12 @@ private:
         o.invalidHintMs = 1000;
         o.localAddresses = local;
         o.videoOrientation = readVideoOrientation; // wie im Kern (dss_media)
+        // P16 A3: Bilder des Chats aus m_chatImages (Schlüssel → Bild, je Overlay), Symbole aus m_symbols
+        o.chatImage = [this](const QUuid &overlayId, const QString &key) -> std::optional<OverlayServer::ChatImage> {
+            const auto it = m_chatImages.constFind({overlayId, key});
+            return it == m_chatImages.cend() ? std::nullopt : std::optional(*it);
+        };
+        o.symbolDirs = {m_symbols.path() + QStringLiteral("/fehlt"), m_symbols.path()};
         return std::make_unique<OverlayServer>(m_store.get(), o);
     }
 
@@ -533,6 +541,53 @@ private slots:
         // Schriften des Chats gehören nicht zum ersten Overlay
         QCOMPARE(request(m_port, "GET", base() + chat.chat.nameFontFile.toUtf8()).status, 404);
         QCOMPARE(d.value(QStringLiteral("overlay")).toObject().value(QStringLiteral("sources")).toArray().size(), 2);
+        QVERIFY(m_store->removeOverlay(id, &error));
+    }
+
+    // P16 A3: …/chat-bild/<key> vom Kern (Typ, Zwischenspeichern nur bei Emotes) und …/symbol/
+    // (nur die zwei Namen, erster Ordner mit der Datei), beides nur für Overlays mit Chat-Quelle
+    void chatImagesAndSymbols()
+    {
+        QString error;
+        const QUuid id = m_store->createOverlay(QStringLiteral("Chat Bilder"), 1920, 1080, &error);
+        QVERIFY2(!id.isNull(), qPrintable(error));
+        QVERIFY(!m_store->addChatSource(id, defaultTextFontFile(), defaultChatNameFontFile(), &error).isNull());
+        const QByteArray page = browserSourcePath(m_store->overlay(id)->address, m_store->token(id)).toUtf8();
+        const QString emote = QString(64, QLatin1Char('a'));
+        const QString gif = QString(64, QLatin1Char('b'));
+        m_chatImages.insert({id, emote}, {"\x89PNG-emote", "image/png", true});
+        m_chatImages.insert({id, gif}, {"GIF89a-gif", "image/gif", false});
+        // Auch wenn der Kern es fürs erste Overlay hätte: ohne Chat-Quelle nichts
+        m_chatImages.insert({m_id, emote}, {"\x89PNG-emote", "image/png", true});
+        const QByteArray svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+        for (const char *name : {"twitch-farbig.svg", "obs.svg"}) {
+            QFile f(m_symbols.path() + QLatin1Char('/') + QLatin1String(name));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(svg) > 0);
+        }
+
+        Response r = request(m_port, "GET", page + "chat-bild/" + emote.toUtf8());
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.body, QByteArray("\x89PNG-emote"));
+        QCOMPARE(r.headers.value("content-type"), QByteArray("image/png"));
+        QCOMPARE(r.headers.value("cache-control"), QByteArray("max-age=86400"));
+        r = request(m_port, "GET", page + "chat-bild/" + gif.toUtf8());
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.headers.value("cache-control"), QByteArray("no-store"));
+        r = request(m_port, "HEAD", page + "chat-bild/" + gif.toUtf8());
+        QCOMPARE(r.status, 200);
+        QVERIFY(r.body.isEmpty());
+        QCOMPARE(request(m_port, "GET", page + "chat-bild/" + QByteArray(64, 'c')).status, 404);
+        QCOMPARE(request(m_port, "GET", base() + "chat-bild/" + emote.toUtf8()).status, 404);
+
+        r = request(m_port, "GET", page + "symbol/twitch-farbig.svg");
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.body, svg);
+        QCOMPARE(r.headers.value("content-type"), QByteArray("image/svg+xml"));
+        QCOMPARE(request(m_port, "GET", page + "symbol/youtube-farbig.svg").status, 404); // fehlt
+        QCOMPARE(request(m_port, "GET", page + "symbol/obs.svg").status, 404);             // anderer Name
+        QCOMPARE(request(m_port, "GET", page + "symbol/%2E%2E%2Ftwitch-farbig.svg").status, 404);
+        QCOMPARE(request(m_port, "GET", base() + "symbol/twitch-farbig.svg").status, 404);
+        m_chatImages.clear();
         QVERIFY(m_store->removeOverlay(id, &error));
     }
 

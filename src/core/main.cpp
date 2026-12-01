@@ -4,6 +4,7 @@
 // direkt starten. Schnittstelle: docs/08-kern-schnittstelle.md
 
 #include "actionservice.h"
+#include "chatcore.h"
 #include "configpaths.h"
 #include "coreservice.h"
 #include "coresettings.h"
@@ -87,6 +88,18 @@ int checkFormat(const QString &dataDir)
         return kExitConversionNeeded;
     out << "Format aktuell: " << dataDir << '\n';
     return kExitOk;
+}
+
+// Adresse eines Testservers (--twitch-testserver, --emote-testserver): nur http://127.0.0.1:PORT,
+// damit die Option nichts an einen fremden Rechner schicken kann; sonst nullopt.
+std::optional<QUrl> testServerUrl(const QString &text)
+{
+    const QUrl url(text, QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != QLatin1String("http") || url.host() != QLatin1String("127.0.0.1")
+        || url.port() <= 0 || !url.userInfo().isEmpty() || (!url.path().isEmpty() && url.path() != QLatin1String("/"))
+        || url.hasQuery() || url.hasFragment())
+        return std::nullopt;
+    return url.adjusted(QUrl::StripTrailingSlash);
 }
 
 int convertFormat(const QString &dataDir)
@@ -186,6 +199,13 @@ int main(int argc, char *argv[])
         QStringLiteral("ADRESSE"));
     parser.addOption(twitchTestServerOption);
 #endif
+    // P16 A3: Testserver statt aller Emote- und GIF-Server (EmoteEndpoints::testServer)
+    const QCommandLineOption emoteTestServerOption(
+        QStringLiteral("emote-testserver"),
+        QStringLiteral("Server der Emotes und GIFs durch einen Testserver ersetzen, nur http://127.0.0.1:PORT "
+                       "(für Tests und die Vorführung)."),
+        QStringLiteral("ADRESSE"));
+    parser.addOption(emoteTestServerOption);
     parser.addOption(versionOption);
     parser.addOption(defaultPortOption);
     parser.addOption(dataDirOption);
@@ -210,18 +230,28 @@ int main(int argc, char *argv[])
 #if DSS_CORE_TWITCH
     std::optional<QUrl> twitchTestServer;
     if (parser.isSet(twitchTestServerOption)) {
-        const QUrl url(parser.value(twitchTestServerOption), QUrl::StrictMode);
-        if (!url.isValid() || url.scheme() != QLatin1String("http") || url.host() != QLatin1String("127.0.0.1")
-            || url.port() <= 0 || !url.userInfo().isEmpty() || (!url.path().isEmpty() && url.path() != QLatin1String("/"))
-            || url.hasQuery() || url.hasFragment()) {
+        twitchTestServer = testServerUrl(parser.value(twitchTestServerOption));
+        if (!twitchTestServer) {
             qCritical("Kern startet nicht: --twitch-testserver %s ungültig, erlaubt ist nur http://127.0.0.1:PORT",
                       qPrintable(parser.value(twitchTestServerOption)));
             return kExitError;
         }
-        twitchTestServer = url.adjusted(QUrl::StripTrailingSlash);
         qWarning("Twitch: Testserver %s statt Twitch (--twitch-testserver)", qPrintable(twitchTestServer->toString()));
     }
 #endif
+    // P16 A3: Emote- und GIF-Server des Chats (Plan P16, 4.5)
+    dss::EmoteEndpoints emoteEndpoints = dss::EmoteEndpoints::standard();
+    if (parser.isSet(emoteTestServerOption)) {
+        const std::optional<QUrl> url = testServerUrl(parser.value(emoteTestServerOption));
+        if (!url) {
+            qCritical("Kern startet nicht: --emote-testserver %s ungültig, erlaubt ist nur http://127.0.0.1:PORT",
+                      qPrintable(parser.value(emoteTestServerOption)));
+            return kExitError;
+        }
+        emoteEndpoints = dss::EmoteEndpoints::testServer(*url);
+        qWarning("Emotes: Testserver %s statt BTTV, 7TV, FFZ, Twitch und Giphy (--emote-testserver)",
+                 qPrintable(url->toString()));
+    }
 
     const QString dataDir = parser.isSet(dataDirOption) ? parser.value(dataDirOption)
                                                         : dss::defaultDataDir();
@@ -316,9 +346,25 @@ int main(int argc, char *argv[])
         return kExitError;
     }
 
+    // Chat-Quellen (P16 A3): Nachrichten, Emotes und GIFs; eigener Zwischenspeicher des Kerns
+    ChatCore::Options chatOptions;
+    chatOptions.cacheDir = dss::emoteCoreCacheDir();
+    chatOptions.endpoints = emoteEndpoints;
+    ChatCore chatCore(service.eventBus(), &store, chatOptions);
+
 #if DSS_CORE_OVERLAY_SERVER
     // Overlay-Server für die Browserquelle (P10, Teil A)
     dss::OverlayServer::Options serverOptions;
+    // P16 A3: Bilder des Chats aus dem Arbeitsspeicher, Plattform-Symbole zuerst aus dem Ordner
+    // des Nutzers, dann die mitgelieferten (wie symbolPath im Fenster)
+    serverOptions.chatImage = [&chatCore](const QUuid &overlayId, const QString &key)
+        -> std::optional<dss::OverlayServer::ChatImage> {
+        const std::optional<ChatCore::Image> image = chatCore.image(overlayId, key);
+        if (!image)
+            return std::nullopt;
+        return dss::OverlayServer::ChatImage{image->bytes, image->contentType, !image->gif};
+    };
+    serverOptions.symbolDirs = {dss::userSymbolDir(), QStringLiteral(DSS_SYMBOL_DIR)};
     serverOptions.webDir = QStringLiteral(DSS_WEB_DIR);
     // Ort der Version im Einsatz (scripts/installieren.sh), für die Meldung «Port belegt»
     serverOptions.installedDir = QDir::homePath() + QStringLiteral("/.local/opt/dons-streaming-studio");
@@ -349,6 +395,11 @@ int main(int argc, char *argv[])
         twitchOptions.endpoints = dss::twitch::Endpoints::testServer(*twitchTestServer);
     dss::twitch::TwitchService twitch(service.eventBus(), twitchOptions);
     service.setTwitchService(&twitch);
+    // P16 A3: Kanal-Listen der Emotes mit der Twitch-ID des angemeldeten Kanals
+    QObject::connect(&twitch, &dss::twitch::TwitchService::stateChanged, &chatCore, [&twitch, &chatCore] {
+        const bool ok = twitch.isActive() && twitch.channel()->state() == dss::twitch::TwitchAuth::State::Ok;
+        chatCore.setChannelId(ok ? std::optional<QString>(twitch.channel()->userId()) : std::nullopt);
+    });
 #endif
 
 #if DSS_CORE_CAMERA

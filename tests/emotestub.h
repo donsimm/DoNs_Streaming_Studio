@@ -59,13 +59,9 @@ public:
     {
         return QUrl(QStringLiteral("http://127.0.0.1:%1/%2").arg(m_port).arg(host));
     }
-    dss::EmoteEndpoints endpoints() const
-    {
-        dss::EmoteEndpoints endpoints;
-        for (const dss::EmoteEndpoint &e : dss::EmoteEndpoints::standard().list)
-            endpoints.list.append({e.host, base(e.host)});
-        return endpoints;
-    }
+    // Dieselben Adressen wie dss-core --emote-testserver <url()> (P16 A3)
+    QUrl url() const { return QUrl(QStringLiteral("http://127.0.0.1:%1").arg(m_port)); }
+    dss::EmoteEndpoints endpoints() const { return dss::EmoteEndpoints::testServer(url()); }
     void close() { m_server.close(); }
     // Nach close() wieder an (derselbe Port, die Adressen von endpoints() bleiben gültig)
     bool listen() { return m_server.listen(QHostAddress::LocalHost, m_port); }

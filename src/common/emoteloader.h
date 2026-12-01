@@ -49,6 +49,9 @@ struct EmoteEndpoints
     // cdn.frankerfacez.com, static-cdn.jtvnw.net, je über https; *.giphy.com (GIFs, em-9) über
     // https mit der unveränderten Adresse
     static EmoteEndpoints standard();
+    // P16 A3: alle Server von standard() durch einen Testserver ersetzt, je unter
+    // <base>/<host> (auch «*.giphy.com»), wie tests/emotestub.h (dss-core --emote-testserver)
+    static EmoteEndpoints testServer(const QUrl &base);
     // Echte Adresse → Adresse der Anfrage; leer, wenn ihr Host nicht in der Liste steht
     QUrl map(const QUrl &real) const;
     // Liegt die Adresse unter einer base (gleiches Schema, Host, Port, Pfad darunter)?

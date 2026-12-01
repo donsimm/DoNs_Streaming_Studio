@@ -70,6 +70,17 @@ EmoteEndpoints EmoteEndpoints::standard()
     return endpoints;
 }
 
+EmoteEndpoints EmoteEndpoints::testServer(const QUrl &base)
+{
+    EmoteEndpoints endpoints;
+    for (const EmoteEndpoint &e : standard().list) {
+        QUrl url = base;
+        url.setPath(basePath(base) + QLatin1Char('/') + e.host);
+        endpoints.list.append({e.host, url});
+    }
+    return endpoints;
+}
+
 QUrl EmoteEndpoints::map(const QUrl &real) const
 {
     for (const EmoteEndpoint &endpoint : list) {

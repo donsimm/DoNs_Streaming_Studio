@@ -590,3 +590,14 @@ endif()
 dss_add_test(tst_chatfeed)
 target_link_libraries(tst_chatfeed PRIVATE dss_twitch)
 target_compile_definitions(tst_chatfeed PRIVATE DSS_TEST_TWITCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/twitch")
+# A3: Emotes, GIFs und Symbole des Chats im Kern (Kern als Prozess, --emote-testserver gegen den
+# Emote-Stub, Nachrichten über test_event), ohne Qt Gui
+if(DSS_CORE_OVERLAY_SERVER AND DSS_CORE_ACTIONS)
+  qt_add_executable(tst_kernchat tst_kernchat.cpp emotestub.h prozesshilfe.h)
+  target_link_libraries(tst_kernchat PRIVATE dss_common dss_warnings Qt6::Test Qt6::Network)
+  target_compile_definitions(tst_kernchat PRIVATE DSS_CORE_BIN="$<TARGET_FILE:dss-core>"
+    DSS_TEST_EMOTES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/emotes"
+    DSS_SYMBOL_DIR="${PROJECT_SOURCE_DIR}/src/app/symbole")
+  add_dependencies(tst_kernchat dss-core)
+  add_test(NAME tst_kernchat COMMAND tst_kernchat)
+endif()

@@ -16,6 +16,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 class QFile;
 class QTcpServer;
@@ -49,12 +50,22 @@ struct HttpRequest;
 // Rückfall nach M3: «obs_active» ({"active": true|false}) an eine Seite, sendPageEvent.
 // P14 d: Laufzustand (overlaylivestate.h) als «event: live» an die Seiten des Overlays und
 // …/live/<sha256>.<endung> (geladene Profilbilder, nur an Overlays, deren Laufzustand sie zeigt).
+// P16 A3: …/chat-bild/<key> (Emotes und GIFs des Chats) und …/symbol/<name> (Plattform-Symbole).
 // Server-Sent Events: https://html.spec.whatwg.org/multipage/server-sent-events.html
 class OverlayServer : public QObject
 {
     Q_OBJECT
 
 public:
+    // P16 A3: Bild des Chats im Arbeitsspeicher. store = false: die Seite darf es nicht
+    // zwischenspeichern (GIFs, Giphy: «Do not … cache or store copies»).
+    struct ChatImage
+    {
+        QByteArray bytes;
+        QByteArray contentType;
+        bool store = true;
+    };
+
     struct Options
     {
         QString webDir;       // Ordner mit overlay.html und overlay.js
@@ -67,6 +78,11 @@ public:
         std::function<QList<QHostAddress>()> localAddresses;
         // Ausrichtung eines Videos aus der Display-Matrix (1 bis 8, dss_media); leer = 1.
         std::function<int(const QString &path)> videoOrientation;
+        // P16 A3: Bilder des Chats (…/chat-bild/<key>, key = SHA-256 der echten Adresse, hex) vom
+        // Kern; leer = 404. Symbole (…/symbol/twitch-farbig.svg, …/symbol/youtube-farbig.svg) aus
+        // dem ersten Ordner von symbolDirs, der sie hat. Beides nur für Overlays mit Chat-Quelle.
+        std::function<std::optional<ChatImage>(const QUuid &overlayId, const QString &key)> chatImage;
+        QStringList symbolDirs;
     };
 
     struct Status

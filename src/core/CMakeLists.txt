@@ -2,7 +2,8 @@
 # P13: obsevents (Adapter OBS → Ereignisfluss)
 # P14 b3: actionservice (Aktionssystem im Kern); angelegt nur mit DSS_CORE_ACTIONS
 qt_add_executable(dss-core main.cpp coreservice.h coreservice.cpp obsevents.h obsevents.cpp
-  actionservice.h actionservice.cpp)
+  actionservice.h actionservice.cpp
+  chatcore.h chatcore.cpp) # P16 A3: Chat-Quellen, Emotes und GIFs im Kern
 target_link_libraries(dss-core PRIVATE dss_common dss_obs dss_events dss_actions dss_warnings Qt6::Network)
 target_compile_definitions(dss-core PRIVATE DSS_CORE_ACTIONS=$<BOOL:${DSS_CORE_ACTIONS}>)
 # Watchdog von systemd (P10a, Punkt 41, Schalter DSS_CORE_WATCHDOG)
@@ -36,7 +37,14 @@ if(DSS_CORE_OVERLAY_SERVER)
   else()
     set(DSS_WEB_DIR "${PROJECT_SOURCE_DIR}/web")
   endif()
-  target_compile_definitions(dss-core PRIVATE DSS_CORE_OVERLAY_SERVER=1 DSS_WEB_DIR="${DSS_WEB_DIR}")
+  # P16 A3: mitgelieferte Symbole (…/symbol/ der Seite), derselbe Ort wie in src/app/CMakeLists.txt
+  if(DSS_INSTALLED_EDITION)
+    set(DSS_CORE_SYMBOL_DIR "${DSS_INSTALL_FULL_SHARE_DIR}/symbole")
+  else()
+    set(DSS_CORE_SYMBOL_DIR "${PROJECT_SOURCE_DIR}/src/app/symbole")
+  endif()
+  target_compile_definitions(dss-core PRIVATE DSS_CORE_OVERLAY_SERVER=1 DSS_WEB_DIR="${DSS_WEB_DIR}"
+    DSS_SYMBOL_DIR="${DSS_CORE_SYMBOL_DIR}")
 else()
   target_compile_definitions(dss-core PRIVATE DSS_CORE_OVERLAY_SERVER=0)
 endif()

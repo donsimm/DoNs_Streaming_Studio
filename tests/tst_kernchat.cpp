@@ -1,0 +1,400 @@
+// P16 A3: Emotes, GIFs und Symbole des Chats im Kern (Plan P16, 4.5), Kern als eigener Prozess
+// mit --emote-testserver gegen den Emote-Stub (tests/emotestub.h, nie echtes Netz) und
+// Nachrichten über test_event (--testereignisse). Geprüft: …/chat-bild/<key> liefert Emotes und
+// GIFs nur, solange eine Nachricht sie zeigt, und nur an Overlays mit Chat-Quelle; GIFs nie in
+// einem Zwischenspeicher; eigener Zwischenspeicher emotes-kern; ohne Chat-Quelle kein Abruf;
+// Symbole nur mit den zwei Namen; ungültiger Testserver: Exit-Code 1. Nur erfundene Namen.
+
+#include "emotestub.h"
+#include "prozesshilfe.h"
+
+#include "actionprotocol.h"
+#include "browsersource.h"
+#include "fontcatalog.h"
+#include "overlaystore.h"
+#include "protocol.h"
+
+#include <QCryptographicHash>
+#include <QDirIterator>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace dss;
+using namespace testhelp;
+
+namespace {
+
+// Bild-Bytes mit den richtigen ersten Bytes; der Kern dekodiert nicht
+const QByteArray kPng = QByteArray("\x89PNG\r\n\x1a\n", 8) + "dsstest-twitch";
+const QByteArray kWebp = QByteArray("RIFF\x10\0\0\0WEBP", 12) + "dsstest-bttv";
+const QByteArray kGif = "GIF89a-dsstest-gif";
+
+const QString kTwitchEmoteUrl = QStringLiteral("https://static-cdn.jtvnw.net/emoticons/v2/25/static/dark/1.0");
+// CiGrip aus tests/daten/emotes/bttv-global.json (animated false)
+const QString kBttvEmoteUrl = QStringLiteral("https://cdn.betterttv.net/emote/54fa8fce01e468494b85b53c/1x.webp");
+const QString kGifUrl = QStringLiteral("https://media4.giphy.com/media/dsstest/giphy.gif?cid=a&ct=g");
+
+QString key(const QString &url)
+{
+    return QString::fromLatin1(QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha256).toHex());
+}
+
+// Pfad der Anfrage beim Stub für eine echte Adresse
+QByteArray route(const emotestub::HttpStub &stub, const QUrl &real)
+{
+    const QUrl mapped = stub.endpoints().map(real);
+    return mapped.toEncoded(QUrl::RemoveScheme | QUrl::RemoveAuthority);
+}
+
+struct Response
+{
+    int status = 0;
+    QHash<QByteArray, QByteArray> headers;
+    QByteArray body;
+};
+
+// GET an den Overlay-Server des Kerns (eigener Prozess, die Ereignisschleife läuft hier weiter)
+Response get(int port, const QByteArray &path)
+{
+    QTcpSocket s;
+    s.connectToHost(QStringLiteral("127.0.0.1"), quint16(port));
+    Response r;
+    if (!QTest::qWaitFor([&] { return s.state() == QAbstractSocket::ConnectedState; }, 3000))
+        return r;
+    s.write("GET " + path + " HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
+    QByteArray all;
+    static_cast<void>(QTest::qWaitFor([&] {
+        all += s.readAll();
+        return s.state() == QAbstractSocket::UnconnectedState;
+    }, 5000));
+    all += s.readAll();
+    const qsizetype end = all.indexOf("\r\n\r\n");
+    if (end < 0)
+        return r;
+    const QList<QByteArray> lines = all.left(end).split('\n');
+    r.status = lines.first().split(' ').value(1).toInt();
+    for (qsizetype i = 1; i < lines.size(); ++i) {
+        const qsizetype colon = lines.at(i).indexOf(':');
+        r.headers.insert(lines.at(i).left(colon).trimmed().toLower(), lines.at(i).mid(colon + 1).trimmed());
+    }
+    r.body = all.mid(end + 4);
+    return r;
+}
+
+// Ereignis mit Kennung und Zeit (eventFromJson)
+QJsonObject event(const QString &type, const QJsonObject &data)
+{
+    return {{QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+            {QStringLiteral("type"), type},
+            {QStringLiteral("origin"), QStringLiteral("twitch")},
+            {QStringLiteral("time"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+            {QStringLiteral("origin_id"), QString()},
+            {QStringLiteral("data"), data}};
+}
+
+QJsonObject fragment(const QString &type, const QString &text, const QJsonObject &extra = {})
+{
+    QJsonObject o{{QStringLiteral("type"), type}, {QStringLiteral("text"), text}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        o.insert(it.key(), it.value());
+    return o;
+}
+
+// twitch.chat_message mit allen Feldern der Typenliste (eventtypes.h): Twitch-Emote, BTTV-Wort, GIF
+QJsonObject chatEvent(const QString &messageId)
+{
+    const QJsonArray fragments{
+        fragment(QStringLiteral("text"), QStringLiteral("Hallo ")),
+        fragment(QStringLiteral("emote"), QStringLiteral("Kappa"),
+                 {{QStringLiteral("emote_id"), QStringLiteral("25")},
+                  {QStringLiteral("emote_format"), QJsonArray{QStringLiteral("static")}}}),
+        fragment(QStringLiteral("text"), QStringLiteral(" CiGrip ")),
+        fragment(QStringLiteral("gif"), QStringLiteral("dsstest"),
+                 {{QStringLiteral("gif_id"), QStringLiteral("dsstest")}, {QStringLiteral("gif_url"), kGifUrl}})};
+    const QJsonObject data{{QStringLiteral("message_id"), messageId},
+                           {QStringLiteral("user_id"), QStringLiteral("900000001")},
+                           {QStringLiteral("user_login"), QStringLiteral("zuschauer_dsstest")},
+                           {QStringLiteral("user_name"), QStringLiteral("Zuschauer_DSSTest")},
+                           {QStringLiteral("text"), QStringLiteral("Hallo Kappa CiGrip dsstest")},
+                           {QStringLiteral("fragments"), fragments},
+                           {QStringLiteral("color"), QStringLiteral("#1E90FF")},
+                           {QStringLiteral("badges"), QJsonArray()},
+                           {QStringLiteral("role"), 1},
+                           {QStringLiteral("is_subscriber"), false},
+                           {QStringLiteral("is_vip"), false},
+                           {QStringLiteral("is_moderator"), false},
+                           {QStringLiteral("is_broadcaster"), false},
+                           {QStringLiteral("is_bot_account"), false},
+                           {QStringLiteral("bits"), 0},
+                           {QStringLiteral("reply_to"), QJsonValue::Null},
+                           {QStringLiteral("reward_id"), QJsonValue::Null},
+                           {QStringLiteral("message_type"), QStringLiteral("text")},
+                           {QStringLiteral("is_highlight"), false},
+                           {QStringLiteral("source_broadcaster_id"), QJsonValue::Null}};
+    return event(QStringLiteral("twitch.chat_message"), data);
+}
+
+QJsonObject deletedEvent(const QString &messageId)
+{
+    return event(QStringLiteral("twitch.chat_message_deleted"),
+                 {{QStringLiteral("message_id"), messageId}, {QStringLiteral("user_id"), QStringLiteral("900000001")}});
+}
+
+// Verbindung zum Kern nur für test_event
+class CoreLink
+{
+public:
+    explicit CoreLink(const QString &path)
+    {
+        m_socket.connectToServer(path);
+        if (m_socket.waitForConnected(3000)) {
+            m_socket.write(encodeMessage(helloMessage({QStringLiteral("tst_kernchat"), QStringLiteral("0"), kProtocolVersion})));
+            m_socket.waitForBytesWritten(1000);
+        }
+    }
+    // test_event schicken; true, wenn der Kern es auf den Fluss gelegt hat
+    bool publish(const QJsonObject &event)
+    {
+        const qint64 id = m_next++;
+        m_socket.write(encodeMessage(actionsRequestMessage({id, QStringLiteral("test_event"), {{QStringLiteral("event"), event}}})));
+        m_socket.waitForBytesWritten(1000);
+        const QDeadlineTimer deadline(5000);
+        while (!deadline.hasExpired() && m_socket.state() == QLocalSocket::ConnectedState) {
+            QByteArray line;
+            while (m_lines.next(&line) == LineSplitter::Result::Line) {
+                QJsonObject o;
+                QString error;
+                if (decodeMessage(line, &o, &error) && messageRequestId(o) == id
+                    && messageType(o) == QLatin1String(msg::kChangeResult)) {
+                    if (!o.value(QStringLiteral("ok")).toBool())
+                        qWarning("test_event abgewiesen: %s", QJsonDocument(o).toJson(QJsonDocument::Compact).constData());
+                    return o.value(QStringLiteral("ok")).toBool();
+                }
+            }
+            if (m_socket.bytesAvailable() > 0 || m_socket.waitForReadyRead(100))
+                m_lines.append(m_socket.readAll());
+        }
+        return false;
+    }
+
+private:
+    QLocalSocket m_socket;
+    LineSplitter m_lines;
+    qint64 m_next = 1;
+};
+
+} // namespace
+
+class TestKernChat : public QObject
+{
+    Q_OBJECT
+
+private:
+    QTemporaryDir m_cache; // XDG_CACHE_HOME der Kerne
+    std::unique_ptr<QTemporaryDir> m_run;
+
+    struct Core
+    {
+        std::unique_ptr<QProcess> process;
+        QString socket;
+        QString configHome;
+        QString log;
+        int port = 0;
+    };
+
+    Core start(const QString &dataDir, const QStringList &extra, const QString &configHome = testConfigHome())
+    {
+        Core c;
+        c.configHome = configHome;
+        c.port = testPort(configHome);
+        c.socket = m_run->path() + QStringLiteral("/kern-%1.sock").arg(c.port);
+        writeEmptyActions(dataDir);
+        c.process = startCore(dataDir, c.socket, configHome,
+                              QStringList{QStringLiteral("--einsatz-verbindung"), m_run->path() + QStringLiteral("/einsatz.sock"),
+                                          QStringLiteral("--testereignisse")}
+                                  + extra);
+        if (!waitForLog(c.process.get(), QStringLiteral("Verbindung offen"), &c.log))
+            qWarning("Kern startet nicht: %s", qPrintable(c.log));
+        return c;
+    }
+
+    static void stop(Core &c)
+    {
+        c.process->terminate();
+        QVERIFY(c.process->waitForFinished(10000));
+        c.log += QString::fromUtf8(c.process->readAllStandardError());
+        QCOMPARE(c.process->exitStatus(), QProcess::NormalExit);
+        QCOMPARE(c.process->exitCode(), 0);
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_cache.isValid());
+        // Zwischenspeicher der Kerne nie unter ~/.cache
+        qputenv("XDG_CACHE_HOME", m_cache.path().toUtf8());
+        m_run = runtimeDir();
+        QVERIFY(m_run->isValid());
+    }
+
+    void invalidTestServer_data()
+    {
+        QTest::addColumn<QString>("url");
+        QTest::newRow("fremder Rechner") << "http://192.0.2.1:8080";
+        QTest::newRow("https") << "https://127.0.0.1:8080";
+        QTest::newRow("ohne Port") << "http://127.0.0.1";
+        QTest::newRow("mit Pfad") << "http://127.0.0.1:8080/x";
+    }
+
+    // Jede andere Adresse als http://127.0.0.1:PORT: Exit-Code 1 (Plan P16, 4.5)
+    void invalidTestServer()
+    {
+        QFETCH(QString, url);
+        QTemporaryDir data;
+        auto p = startCore(data.path(), m_run->path() + QStringLiteral("/falsch.sock"), testConfigHome(),
+                           {QStringLiteral("--emote-testserver"), url});
+        QVERIFY(p->waitForFinished(10000));
+        QCOMPARE(p->exitCode(), 1);
+        QVERIFY(QString::fromUtf8(p->readAllStandardError()).contains(QStringLiteral("--emote-testserver")));
+    }
+
+    // Ohne Chat-Quelle lädt der Kern weder Listen noch Bilder, auch bei Nachrichten mit Emotes
+    void noChatSourceNoRequests()
+    {
+        emotestub::HttpStub stub;
+        QTemporaryDir data;
+        {
+            OverlayStore store(data.path());
+            QString error;
+            QVERIFY(store.load(&error));
+            QVERIFY(!store.createOverlay(QStringLiteral("Ohne Chat"), 640, 360, &error).isNull());
+        }
+        Core core = start(data.path(), {QStringLiteral("--emote-testserver"), stub.url().toString()});
+        CoreLink link(core.socket);
+        QVERIFY(link.publish(chatEvent(QStringLiteral("nachricht-ohne-chat"))));
+        QTest::qWait(500);
+        QCOMPARE(stub.requests.size(), 0);
+        stop(core);
+    }
+
+    void imagesOfMessages()
+    {
+        emotestub::HttpStub stub;
+        stub.routes.insert(route(stub, emoteListUrl(EmoteProvider::Bttv, std::nullopt)),
+                           {200, emotestub::readFile("bttv-global.json"), "Content-Type: application/json\r\n"});
+        stub.routes.insert(route(stub, QUrl(kTwitchEmoteUrl)), {200, kPng, "Content-Type: image/png\r\nCache-Control: max-age=86400\r\n"});
+        stub.routes.insert(route(stub, QUrl(kBttvEmoteUrl)), {200, kWebp, "Content-Type: image/webp\r\nCache-Control: max-age=86400\r\n"});
+        stub.routes.insert(route(stub, QUrl(kGifUrl)), {200, kGif, "Content-Type: image/gif\r\nCache-Control: public, max-age=86400\r\n"});
+
+        QTemporaryDir data;
+        QByteArray page;
+        QByteArray otherPage;
+        {
+            OverlayStore store(data.path());
+            QString error;
+            QVERIFY(store.load(&error));
+            const QUuid id = store.createOverlay(QStringLiteral("Chat"), 1920, 1080, &error);
+            QVERIFY2(!store.addChatSource(id, defaultTextFontFile(), defaultChatNameFontFile(), &error).isNull(),
+                     qPrintable(error));
+            const QUuid other = store.createOverlay(QStringLiteral("Ohne Chat"), 640, 360, &error);
+            QVERIFY(!other.isNull());
+            page = browserSourcePath(store.overlay(id)->address, store.token(id)).toUtf8();
+            otherPage = browserSourcePath(store.overlay(other)->address, store.token(other)).toUtf8();
+        }
+        const QString configHome = testConfigHome();
+        // Eigenes Symbol des Nutzers (erfunden, kein Markenlogo); twitch-farbig.svg kommt mitgeliefert
+        const QString userSymbols = configHome + QStringLiteral("/dons-streaming-studio/symbole");
+        QVERIFY(QDir().mkpath(userSymbols));
+        const QByteArray ownSymbol = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>";
+        {
+            QFile f(userSymbols + QStringLiteral("/youtube-farbig.svg"));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(ownSymbol) > 0);
+        }
+
+        Core core = start(data.path(), {QStringLiteral("--emote-testserver"), stub.url().toString()}, configHome);
+        QVERIFY(core.log.contains(QStringLiteral("--emote-testserver")));
+        QVERIFY(QTest::qWaitFor([&] { return get(core.port, page).status == 200; }, 5000));
+        const auto image = [&](const QByteArray &p, const QString &url) { return get(core.port, p + "chat-bild/" + key(url).toUtf8()); };
+
+        // Vor der Nachricht: nichts
+        QCOMPARE(image(page, kTwitchEmoteUrl).status, 404);
+        CoreLink link(core.socket);
+        QVERIFY(link.publish(chatEvent(QStringLiteral("nachricht-1"))));
+
+        // Twitch-Emote (Fragment), BTTV-Wort (nach den Listen) und GIF
+        Response r;
+        QVERIFY(QTest::qWaitFor([&] { return (r = image(page, kTwitchEmoteUrl)).status == 200; }, 5000));
+        QCOMPARE(r.body, kPng);
+        QCOMPARE(r.headers.value("content-type"), QByteArray("image/png"));
+        QCOMPARE(r.headers.value("cache-control"), QByteArray("max-age=86400"));
+        QVERIFY(QTest::qWaitFor([&] { return (r = image(page, kBttvEmoteUrl)).status == 200; }, 5000));
+        QCOMPARE(r.body, kWebp);
+        QCOMPARE(r.headers.value("content-type"), QByteArray("image/webp"));
+        QVERIFY(QTest::qWaitFor([&] { return (r = image(page, kGifUrl)).status == 200; }, 5000));
+        QCOMPARE(r.body, kGif);
+        QCOMPARE(r.headers.value("content-type"), QByteArray("image/gif"));
+        QCOMPARE(r.headers.value("cache-control"), QByteArray("no-store"));
+        // GIF-Adresse unverändert an den Server, ohne Token
+        QCOMPARE(stub.count(route(stub, QUrl(kGifUrl))), 1);
+        for (const emotestub::HttpStub::Request &request : std::as_const(stub.requests))
+            QVERIFY(!request.head.toLower().contains("authorization"));
+
+        // Nur an Overlays mit Chat-Quelle, nur bekannte Schlüssel
+        QCOMPARE(image(otherPage, kTwitchEmoteUrl).status, 404);
+        QCOMPARE(image(page, QStringLiteral("https://static-cdn.jtvnw.net/emoticons/v2/26/static/dark/1.0")).status, 404);
+        QCOMPARE(get(core.port, page + "chat-bild/" + key(kGifUrl).toUpper().toUtf8()).status, 404);
+        QCOMPARE(get(core.port, page + "chat-bild/../media").status, 404);
+
+        // Symbole: nur die zwei Namen, zuerst aus dem Ordner des Nutzers
+        r = get(core.port, page + "symbol/youtube-farbig.svg");
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.body, ownSymbol);
+        QCOMPARE(r.headers.value("content-type"), QByteArray("image/svg+xml"));
+        r = get(core.port, page + "symbol/twitch-farbig.svg");
+        QCOMPARE(r.status, 200);
+        QFile shipped(QStringLiteral(DSS_SYMBOL_DIR "/twitch-farbig.svg"));
+        QVERIFY(shipped.open(QIODevice::ReadOnly));
+        QCOMPARE(r.body, shipped.readAll());
+        QCOMPARE(get(core.port, page + "symbol/obs.svg").status, 404);
+        QCOMPARE(get(core.port, page + "symbol/../kern.ini").status, 404);
+        QCOMPARE(get(core.port, otherPage + "symbol/twitch-farbig.svg").status, 404);
+
+        // Gelöscht: kein Bild mehr, das GIF ist aus dem Arbeitsspeicher
+        QVERIFY(link.publish(deletedEvent(QStringLiteral("nachricht-1"))));
+        QVERIFY(QTest::qWaitFor([&] { return image(page, kGifUrl).status == 404; }, 3000));
+        QCOMPARE(image(page, kTwitchEmoteUrl).status, 404);
+
+        // Dieselbe Nachricht noch einmal: das GIF kommt wieder vom Server (kein Zwischenspeicher),
+        // das Emote aus dem Zwischenspeicher des Kerns
+        const int twitchBefore = stub.count(route(stub, QUrl(kTwitchEmoteUrl)));
+        QVERIFY(link.publish(chatEvent(QStringLiteral("nachricht-2"))));
+        QVERIFY(QTest::qWaitFor([&] { return image(page, kGifUrl).status == 200; }, 5000));
+        QVERIFY(QTest::qWaitFor([&] { return image(page, kTwitchEmoteUrl).status == 200; }, 5000));
+        QCOMPARE(stub.count(route(stub, QUrl(kGifUrl))), 2);
+        QCOMPARE(stub.count(route(stub, QUrl(kTwitchEmoteUrl))), twitchBefore);
+        stop(core);
+
+        // Eigener Zwischenspeicher des Kerns, nicht der des Fensters; kein GIF darin
+        const QString base = m_cache.path() + QStringLiteral("/dons-streaming-studio-entwicklung");
+        QVERIFY(QFileInfo(base + QStringLiteral("/emotes-kern")).isDir());
+        QVERIFY(!QFileInfo::exists(base + QStringLiteral("/emotes")));
+        QDirIterator it(base + QStringLiteral("/emotes-kern"), QDir::Files, QDirIterator::Subdirectories);
+        int files = 0;
+        while (it.hasNext()) {
+            QFile f(it.next());
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QVERIFY(!f.readAll().contains(kGif));
+            ++files;
+        }
+        QVERIFY(files > 0);
+        // Protokoll ohne Adressen der Bilder
+        QVERIFY(!core.log.contains(QStringLiteral("dsstest/giphy.gif")));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestKernChat)
+#include "tst_kernchat.moc"

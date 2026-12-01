@@ -33,6 +33,9 @@ QString configDir(Edition edition = buildEdition());
 // (bzw. $XDG_CACHE_HOME/…), getrennt je Version, nicht im Datenordner (Regel 18).
 // https://doc.qt.io/qt-6.8/qstandardpaths.html (GenericCacheLocation)
 QString emoteCacheDir(Edition edition = buildEdition());
+// P16 A3: eigener Zwischenspeicher des Kerns: ~/.cache/<appDirName>/emotes-kern; zwei Prozesse
+// dürfen keinen QNetworkDiskCache teilen (Plan P16, 4.5).
+QString emoteCoreCacheDir(Edition edition = buildEdition());
 
 // Eigene Symbole des Nutzers: ~/.config/dons-streaming-studio/symbole für beide Versionen
 // (nur lesen, P10a). Liegt ausserhalb des Repos, weil das Repo öffentlich ist

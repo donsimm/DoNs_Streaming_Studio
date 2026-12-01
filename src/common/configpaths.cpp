@@ -38,6 +38,11 @@ QString emoteCacheDir(Edition edition)
            + QLatin1Char('/') + appDirName(edition) + QStringLiteral("/emotes");
 }
 
+QString emoteCoreCacheDir(Edition edition)
+{
+    return emoteCacheDir(edition) + QStringLiteral("-kern");
+}
+
 QString userSymbolDir()
 {
     return configDir(Edition::Installed) + QStringLiteral("/symbole");

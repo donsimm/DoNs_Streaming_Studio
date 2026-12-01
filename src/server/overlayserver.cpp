@@ -1,6 +1,7 @@
 #include "overlayserver.h"
 
 #include "browsersource.h"
+#include "configpaths.h"
 #include "httpmessage.h"
 #include "imageorientation.h"
 #include "overlayjson.h"
@@ -388,8 +389,8 @@ void OverlayServer::handleOverlay(QTcpSocket *socket, Connection &c, const HttpR
         return;
     }
     // Dateien der Seite (P16 G2: chat.js und hintergrund.js für die Arten chat und background).
-    // Eigene Pfade der Spuren P16 A (chat-bild/, symbol/) und P16 B (hintergrund/) kommen als je
-    // ein eigener Block nach media/ dazu.
+    // Eigene Pfade der Spuren P16 A (chat-bild/, symbol/) und P16 B (hintergrund/) stehen als je
+    // ein eigener Block nach media/.
     static const QStringList pageFiles = {QStringLiteral("overlay.js"), QStringLiteral("chat.js"),
                                           QStringLiteral("hintergrund.js")};
     if (rest.isEmpty() || pageFiles.contains(rest)) {
@@ -430,6 +431,30 @@ void OverlayServer::handleOverlay(QTcpSocket *socket, Connection &c, const HttpR
         if (m_live && plausibleLiveImage(name) && m_live->usesImage(overlayId, reference)) {
             sendFile(socket, c, request, mediaPath(reference), patchesOf(reference), true);
             return;
+        }
+    }
+    // P16 A3: Bilder und Symbole des Chats, nur für Overlays mit Chat-Quelle (Plan P16, 4.5)
+    if (rest.startsWith(QLatin1String("chat-bild/")) || rest.startsWith(QLatin1String("symbol/"))) {
+        const Overlay *o = m_store->overlay(overlayId);
+        const bool hasChat = std::any_of(o->sources.cbegin(), o->sources.cend(),
+                                         [](const Source &s) { return s.kind == SourceKind::Chat; });
+        if (hasChat && rest.startsWith(QLatin1String("chat-bild/")) && m_options.chatImage) {
+            if (const std::optional<ChatImage> image = m_options.chatImage(overlayId, rest.mid(10))) {
+                // Der Schlüssel ist die Adresse; ein Emote ändert sich darunter kaum, ein GIF bleibt
+                // nur im Arbeitsspeicher
+                respond(socket, c, request, 200, image->contentType, image->bytes,
+                        {{"Cache-Control", image->store ? "max-age=86400" : "no-store"}});
+                return;
+            }
+        }
+        static const QStringList symbols = {QStringLiteral("twitch-farbig.svg"), QStringLiteral("youtube-farbig.svg")};
+        const QString name = rest.mid(7);
+        if (hasChat && rest.startsWith(QLatin1String("symbol/")) && symbols.contains(name)) {
+            const QString path = findSymbolFile(name, m_options.symbolDirs);
+            if (!path.isEmpty()) {
+                sendFile(socket, c, request, path, {}, false);
+                return;
+            }
         }
     }
     respond(socket, c, request, 404, "text/plain; charset=utf-8", "", kNoStore);

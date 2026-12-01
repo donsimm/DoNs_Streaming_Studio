@@ -125,6 +125,7 @@ QByteArray contentTypeForSuffix(const QString &suffix)
         {QStringLiteral("jpeg"), "image/jpeg"},
         {QStringLiteral("gif"), "image/gif"},
         {QStringLiteral("webp"), "image/webp"},
+        {QStringLiteral("svg"), "image/svg+xml"}, // P16 A3: Plattform-Symbole des Chats
         {QStringLiteral("webm"), "video/webm"},
         {QStringLiteral("mp4"), "video/mp4"},
         {QStringLiteral("m4v"), "video/mp4"},
