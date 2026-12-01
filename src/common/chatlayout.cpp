@@ -344,4 +344,20 @@ ChatBoxLayout chatBoxLayout(const QList<double> &heights, const ChatLayoutParams
     return box;
 }
 
+QRectF chatIconRect(double iconSize, const QSizeF &fileSize, bool youtube)
+{
+    if (iconSize <= 0 || fileSize.width() <= 0 || fileSize.height() <= 0)
+        return {};
+    const double side = iconSize * (youtube ? chatlayout::kYouTubeBoxFactor : 1.0);
+    const double scale = std::min(side / fileSize.width(), side / fileSize.height());
+    const double w = fileSize.width() * scale;
+    const double h = fileSize.height() * scale;
+    return {(iconSize - w) / 2, (iconSize - h) / 2, w, h};
+}
+
+double chatRiseOffset(qint64 newestAgeMs, double newestHeight, int fontSize)
+{
+    return (1 - chatRiseProgress(0, newestAgeMs)) * (newestHeight + fontSize * chatlayout::kMessageGapFactor);
+}
+
 } // namespace dss

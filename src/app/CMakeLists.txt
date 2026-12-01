@@ -91,7 +91,8 @@ endif()
 # Zeichner der Leinwand (P09, Teil B, Schalter DSS_APP_RENDERER in der obersten CMakeLists.txt).
 # Seit P10-vor in dss_render (src/render, ohne Qt Widgets).
 if(DSS_APP_RENDERER)
-  target_sources(dss_app_ui PRIVATE canvasmeasurement.h canvasmeasurement.cpp)
+  target_sources(dss_app_ui PRIVATE canvasmeasurement.h canvasmeasurement.cpp
+                                    overlaychatimages.h overlaychatimages.cpp) # P16 A6
   target_link_libraries(dss_app_ui PUBLIC dss_render)
 endif()
 # «Datei → Leinwand als Bild speichern» (P10-vor, Teil B 2), braucht den Zeichner. Aus: kein

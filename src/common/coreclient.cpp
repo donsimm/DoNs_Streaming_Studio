@@ -289,6 +289,14 @@ std::optional<ChatSourceInfo> CoreClient::chat(const QUuid &sourceId) const
     return info;
 }
 
+QList<ChatSourceInfo> CoreClient::chatSources() const
+{
+    QList<ChatSourceInfo> result;
+    for (auto it = m_chat.cbegin(); it != m_chat.cend(); ++it)
+        result.append(*chat(it.key()));
+    return result;
+}
+
 qint64 CoreClient::sendLiveReset(const QUuid &overlayId, const QList<QUuid> &sources)
 {
     if (!m_connected)

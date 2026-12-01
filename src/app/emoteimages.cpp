@@ -74,8 +74,9 @@ bool EmoteImages::add(const QString &key, const QByteArray &bytes, const EmoteIm
         if (delay <= kEmoteFrameMinMs)
             delay = kEmoteFrameDefaultMs;
         end += delay;
-        // Auf die Höhe skaliert, Breite nach Seitenverhältnis, höchstens box.width()
-        QImage scaled = source.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+        // Auf die Höhe skaliert, Breite nach Seitenverhältnis, höchstens box.width(); Höhe 0:
+        // unverändert
+        QImage scaled = (limits.height > 0 ? source.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation) : source)
                             .convertToFormat(QImage::Format_ARGB32_Premultiplied);
         cost += scaled.sizeInBytes();
         entry->frames.append(std::move(scaled));
@@ -96,6 +97,11 @@ bool EmoteImages::add(const QString &key, const QByteArray &bytes, const EmoteIm
 bool EmoteImages::contains(const QString &key) const
 {
     return cache_.contains(key);
+}
+
+void EmoteImages::remove(const QString &key)
+{
+    cache_.remove(key);
 }
 
 void EmoteImages::clear()

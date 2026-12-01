@@ -150,6 +150,8 @@ public:
     // P16 A5: Stand einer Chat-Quelle (overlay_chat, nach hello und bei jeder Änderung); age_ms ist
     // ab dem Empfang weitergezählt. Ohne Verbindung oder ohne diese Quelle leer.
     std::optional<ChatSourceInfo> chat(const QUuid &sourceId) const;
+    // P16 A6: alle Chat-Quellen wie chat() (für den Zeichner des Editors)
+    QList<ChatSourceInfo> chatSources() const;
     // Schickt overlay_live_reset (leere Liste = alle Elemente); Antwort über changeFinished.
     // Rückgabe: request_id, 0 ohne Verbindung.
     qint64 sendLiveReset(const QUuid &overlayId, const QList<QUuid> &sources = {});

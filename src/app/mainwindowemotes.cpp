@@ -10,6 +10,10 @@
 #include "chatbotpage.h"
 #include "coreclient.h"
 #include "emoteloader.h"
+#include "symbols.h"
+#if DSS_APP_RENDERER
+#include "sourcerenderer.h"
+#endif
 
 #include <QStatusBar>
 #include <QTimer>
@@ -49,18 +53,69 @@ void MainWindow::enableEmotes(const dss::EmoteEndpoints &endpoints, const QStrin
     });
     // Leere Bytes oder nicht dekodierbar: das Wort bleibt Text (Zeile im Protokoll kommt von Loader
     // bzw. EmoteImages). Sonst nur neu zeichnen, keine neuen Zeilen.
+    // P16 A6: dieselben Bytes auch für die Quelle «Chat», wenn sie sie bestellt hat (eigene Grösse)
     connect(m_emoteLoader, &dss::EmoteLoader::imageLoaded, this, [this](const QString &key, const QByteArray &bytes) {
+#if DSS_APP_RENDERER
+        if (m_overlayChatImages.add(key, bytes, false))
+            m_renderer->chatRenderer().imagesChanged();
+#endif
         if (!bytes.isEmpty() && m_emoteImages.add(key, bytes))
             m_chatBot->emoteImagesChanged();
     });
     // GIFs (em-9) mit eigener Höhe und eigenen Grenzen; ohne Bild bleibt der Text des Fragments
     connect(m_emoteLoader, &dss::EmoteLoader::gifLoaded, this, [this](const QString &key, const QByteArray &bytes) {
+#if DSS_APP_RENDERER
+        if (m_overlayChatImages.add(key, bytes, true))
+            m_renderer->chatRenderer().imagesChanged();
+#endif
         if (!bytes.isEmpty() && m_gifImages.add(key, bytes, dss::kGifImageLimits))
             m_chatBot->emoteImagesChanged();
     });
     connect(m_client, &dss::CoreClient::twitchStatusChanged, this, &MainWindow::loadEmotes);
     loadEmotes();
+#if DSS_APP_RENDERER
+    requestOverlayChatImages(); // Stand, der vor dem Loader kam
+#endif
 }
+
+#if DSS_APP_RENDERER
+void MainWindow::connectOverlayChat()
+{
+    // P16 A6: Der Kern schickt den fertigen Stand jeder Chat-Quelle (overlay_chat); der Zeichner
+    // (dss_render) zeichnet ihn, das Fenster gibt ihm Schriften, Symbole und Bilder.
+    ChatRenderer &chat = m_renderer->chatRenderer();
+    chat.setImages(&m_overlayChatImages);
+    chat.setSymbolFiles(symbolPath(QStringLiteral("twitch-farbig.svg")), symbolPath(QStringLiteral("youtube-farbig.svg")));
+    connect(&chat, &ChatRenderer::changed, m_renderer, &SourceRenderer::changed);
+    connect(m_client, &dss::CoreClient::connectedChanged, this, [this](bool connected) {
+        if (connected)
+            m_renderer->chatRenderer().setDataDir(m_client->coreHello().dataDir);
+    });
+    connect(m_client, &dss::CoreClient::chatChanged, this, [this] {
+        m_renderer->chatRenderer().setSources(m_client->chatSources());
+        requestOverlayChatImages();
+    });
+}
+
+void MainWindow::requestOverlayChatImages()
+{
+    // Ohne Loader (Prüfungen ohne --emote-server) bleibt der Platz der Bilder frei
+    if (!m_emoteLoader)
+        return;
+    ChatRenderer &chat = m_renderer->chatRenderer();
+    bool removed = false;
+    const QMap<QString, bool> missing = m_overlayChatImages.takeMissing(chat.imageUrls(), &removed);
+    if (removed)
+        chat.imagesChanged();
+    for (auto it = missing.cbegin(); it != missing.cend(); ++it) {
+        // Emotes aus dem Zwischenspeicher des Fensters, GIFs nur aus dem Netz in den Arbeitsspeicher
+        if (it.value())
+            m_emoteLoader->gif(it.key());
+        else
+            m_emoteLoader->image(QUrl(it.key()));
+    }
+}
+#endif
 
 void MainWindow::loadEmotes()
 {

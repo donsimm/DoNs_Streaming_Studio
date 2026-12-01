@@ -79,6 +79,9 @@ public:
     // Schlüssel zurück, leer, wenn es keine Adresse gibt (ohne WebP BTTV und 7TV, siehe
     // emoteImageUrl; WebP vom letzten load()). Dieselbe Adresse läuft nur einmal gleichzeitig.
     QString image(const Emote &emote, bool animate);
+    // P16 A6: dasselbe über die fertige Adresse (Quelle «Chat» im Editor: der Kern nennt sie in
+    // overlay_chat); am Ende imageLoaded(real.toString(), …). Leer, wenn der Server nicht erlaubt ist.
+    QString image(const QUrl &real);
 
     // P14 Emotes em-9: lädt ein GIF aus dem Chat, am Ende gifLoaded(url, …). Die Adresse geht
     // unverändert hinaus (Twitch: «must not be modified»; Giphy: Query-Parameter nicht ändern),

@@ -1005,7 +1005,7 @@ Nachrichten des Chats für die Quellen der Art `chat` (Plan `docs/archiv/prompts
 - **Nur im Speicher:** Die Nachrichten sind Laufdaten, nie in einer Datei; nach einem Neustart des Kerns ist jede Liste leer. Je Quelle höchstens 50 Nachrichten, gefiltert nach `platforms`.
 - **Der Kern bricht um (K-04):** Er rechnet je Nachricht die Lage von Symbol, Name, Text, Emotes und GIFs und welche Nachrichten in den Kasten passen; die Zeichner (Editor und Seite) zeichnen jedes Stück an seiner Stelle und brechen nie selbst um. Ändern sich Kasten, Schriften, Schriftgrösse, Höchstzahl oder Symbol der Quelle, rechnet der Kern alles neu und schickt den neuen Stand.
 - **Wann:** nach `hello` und bei jeder Änderung (neue oder entfernte Nachricht, Ende des Ausblendens, Emote-Listen oder GIF geladen, Quelle geändert, neu oder gelöscht). Für Einblenden, Ausblenden und Nachrücken schickt der Kern nichts: Das rechnen die Zeichner aus `age_ms` (`chatMessageOpacity`, `chatRiseProgress`, gleiche Formeln in `web/chat.js`, K-06).
-- **Bilder:** Emotes und GIFs stehen als Schlüssel (SHA-256 der echten Adresse, hex). Die Seite lädt `…/chat-bild/<key>` vom Kern (Abschnitt «Overlay-Server»), das Fenster lädt selbst über die echte Adresse aus `images` (vorhandener `EmoteLoader`). Ist ein Bild noch nicht geladen, zeichnen die Zeichner den Text des Stücks (`text`) an seiner Stelle oder lassen den Platz frei.
+- **Bilder:** Emotes und GIFs stehen als Schlüssel (SHA-256 der echten Adresse, hex). Die Seite lädt `…/chat-bild/<key>` vom Kern (Abschnitt «Overlay-Server»), das Fenster lädt selbst über die echte Adresse aus `images` (vorhandener `EmoteLoader`). Ist ein Bild noch nicht geladen, lassen die Zeichner seinen Platz frei (seit A6 entschieden: der Name des Emotes wäre oft breiter als sein Platz).
 - **Symbol:** `icon` ist `true`, wenn die Quelle das Symbol zeigen soll (`platform_icon`) und die Datei `twitch-farbig.svg` bzw. `youtube-farbig.svg` vorhanden ist (zuerst `~/.config/dons-streaming-studio/symbole/`, dann die mitgelieferte).
 
 ### `overlay_chat` (Kern → Fenster)
@@ -1038,6 +1038,15 @@ Je Nachricht (alle Lagen in Pixeln des Overlays, Kommazahlen, relativ zur Ecke l
 | `fade_at_ms` | Alter, ab dem die Nachricht ausblendet (`fade_after_s` × 1000), oder `null` (nie) |
 
 Text der Stücke: Farbe `text_color` und Schatten `shadow` aus der Quelle, Schrift `font_file` (Text) bzw. `name_font_file` (Name) in `font_size` Pixeln.
+
+Zeichnen (P16 A6, Editor `src/render/chatrenderer.cpp`, Test `tst_chatzeichner`; die Seite rechnet gleich, Formeln in `chatlayout.h` und `chatfeed.h`, K-06):
+
+- Alter einer Nachricht `a` = `age_ms` plus die Zeit seit dem Empfang. Deckkraft `chatMessageOpacity(0, a, fade_at_ms / 1000)` (0 = nie), gilt für alles der Nachricht.
+- Nachrücken: Alle Nachrichten der Quelle liegen um `chatRiseOffset(a der neuesten, height der neuesten, font_size)` = (1 − ease-out(a / 250 ms)) × (`height` + 0,75 × `font_size`) tiefer als `top`; die neueste kommt so von unten herein. Was über den Kasten hinausgeht, ist abgeschnitten.
+- Symbol: Datei mit ihrem Seitenverhältnis im Quadrat `icon_size` (YouTube × `kYouTubeBoxFactor`), mittig auf dem Platz `icon_size` × `icon_size` links in der Kopfzeile (`chatIconRect`); ohne Schatten.
+- Emote: Kasten `x`, Oberkante der Zeile + (`line_height` − `height`) / 2, `width` × `height`, Bild gestreckt; `overlay` liegt über dem vorigen. GIF: Kasten `x`, `y`, `width` × `height`.
+- Schatten (wenn `shadow`): auf Text, Namen, Emotes und GIFs, Schwarz mit 55 % Deckkraft der Alpha-Maske nach Gauss-Unschärfe mit Standardabweichung 1,5 px (wie `shadowBlur` 3 im Canvas), 1 px nach unten (`chatlayout::kShadow*`).
+- Animierte Bilder laufen auf einer gemeinsamen Uhr; der Editor zeichnet alle 30 ms neu, solange etwas ein- oder ausblendet, nachrückt oder animiert ist.
 
 ## Laufzustand (P14 d)
 

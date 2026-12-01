@@ -403,6 +403,9 @@ void MainWindow::connectCore()
             m_settingsAction->trigger();
     });
     connectChatBot();
+#if DSS_APP_RENDERER
+    connectOverlayChat(); // P16 A6
+#endif
     m_cameras->setClient(m_client);
     connect(m_cameras, &CameraPage::statusMessage, this, &MainWindow::showStatus);
     connect(m_client, &dss::CoreClient::overlayListChanged, this, &MainWindow::refreshOverlayList);

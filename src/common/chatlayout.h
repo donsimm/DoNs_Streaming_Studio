@@ -5,6 +5,7 @@
 #include "sourcegeometry.h"
 
 #include <QList>
+#include <QRectF>
 #include <QSize>
 #include <QString>
 
@@ -34,6 +35,16 @@ inline constexpr int kGifLines = 4;                // GIF-Zeile: höchstens 4 Ze
 // (bis −4,1 %). 0,97 deckt bis 3,09 %; der Rest bleibt für Chromium (A7 misst es dort).
 inline constexpr double kWrapReserve = 0.97;
 inline constexpr char16_t kEllipsis = u'…';
+// P16 A6: Zeichner. Die Datei youtube-farbig.svg enthält den Schutzraum (viewBox 602,187 ×
+// 515,868, das Symbol selbst von y 119,168 bis 396,570); im grösseren Kasten wirkt es so gross wie
+// das Twitch-Symbol, ohne die Datei zu ändern (wie im Reiter «Chat-Bot», seit P14).
+inline constexpr double kYouTubeBoxFactor = 515.868 / (396.570 - 119.168);
+// Schatten auf Text, Namen, Emotes und GIFs (Plan 4.1, Entscheid Lotse 5): Versatz nach unten in
+// Pixeln, Unschärfe wie shadowBlur im Canvas (Standardabweichung = Hälfte davon), Schwarz mit
+// dieser Deckkraft.
+inline constexpr double kShadowOffsetY = 1.0;
+inline constexpr double kShadowBlur = 3.0;
+inline constexpr double kShadowAlpha = 0.55;
 } // namespace chatlayout
 
 // Schrift für den Umbruch: Breiten und Zeilenmasse aus derselben Datei.
@@ -148,5 +159,17 @@ struct ChatBoxLayout
     bool operator==(const ChatBoxLayout &) const = default;
 };
 ChatBoxLayout chatBoxLayout(const QList<double> &heights, const ChatLayoutParams &params);
+
+// --- P16 A6: was beide Zeichner gleich rechnen (gleiche Formeln in web/chat.js, K-06) ---
+
+// Lage des Symbols in der Kopfzeile, relativ zur Ecke der Nachricht: die Datei (Grösse fileSize,
+// Seitenverhältnis bleibt) passt in ein Quadrat iconSize × Faktor (YouTube kYouTubeBoxFactor, sonst
+// 1), mittig auf dem Platz iconSize × iconSize. Leer bei ungültigen Grössen.
+QRectF chatIconRect(double iconSize, const QSizeF &fileSize, bool youtube);
+
+// Versatz nach unten beim Nachrücken, für alle Nachrichten einer Quelle gleich: Die neueste kommt
+// von unten herein, die älteren rücken mit ihr um ihre Höhe plus Abstand nach oben
+// ((1 − chatRiseProgress) × (Höhe der neuesten + Abstand)). newestAgeMs: Alter der neuesten.
+double chatRiseOffset(qint64 newestAgeMs, double newestHeight, int fontSize);
 
 } // namespace dss

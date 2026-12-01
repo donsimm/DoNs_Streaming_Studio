@@ -12,6 +12,9 @@
 #include "transform.h"
 #include "chatbotlive.h"
 #include "windowdata.h"
+#if DSS_APP_RENDERER
+#include "overlaychatimages.h"
+#endif
 
 #include <QHash>
 #include <QList>
@@ -124,6 +127,11 @@ private:
     void showChatChange(const dss::RowsAppend &chat);
     void loadEmotes();
     void requestEmoteImages(const QList<dss::ChatRow> &rows);
+#if DSS_APP_RENDERER
+    // P16 A6: Quelle «Chat» auf der Leinwand (mainwindowemotes.cpp)
+    void connectOverlayChat();
+    void requestOverlayChatImages();
+#endif
     // Ergebnis des Ladens: Meldung (wartet, bis die Statuszeile frei ist) und Wiederholungen
     void onEmoteState(const dss::EmoteLoadState &state);
     void showEmoteStatus(const QString &text);
@@ -326,6 +334,9 @@ private:
     dss::EmoteImages m_gifImages;
     std::optional<QString> m_emoteChannel;
     QSet<QString> m_emoteRequested;
+#if DSS_APP_RENDERER
+    OverlayChatImages m_overlayChatImages; // P16 A6: Bilder der Quelle «Chat», eigener Speicher
+#endif
     // Statuszeile: zuletzt gezeigte Emote-Meldung (darf ersetzt werden) und die wartende
     QString m_emoteStatusShown;
     QString m_emoteStatusPending;

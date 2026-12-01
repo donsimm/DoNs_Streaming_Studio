@@ -610,3 +610,16 @@ target_compile_definitions(tst_chatumbruch PRIVATE
   DSS_TEST_BUILTIN_FONT_DIR="${PROJECT_SOURCE_DIR}/src/common/schriften/be-vietnam-pro")
 add_test(NAME tst_chatumbruch COMMAND tst_chatumbruch)
 set_tests_properties(tst_chatumbruch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# A6: Zeichner der Quelle «Chat» im Editor (dss_render) und die Bilder des Fensters
+# (overlaychatimages, emoteimages aus src/app wie tst_emotebilder), ohne Fenster (offscreen)
+if(DSS_BUILD_APP AND DSS_APP_RENDERER)
+  qt_add_executable(tst_chatzeichner tst_chatzeichner.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/overlaychatimages.cpp ${PROJECT_SOURCE_DIR}/src/app/emoteimages.cpp)
+  target_include_directories(tst_chatzeichner PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+  target_link_libraries(tst_chatzeichner PRIVATE dss_render dss_warnings Qt6::Test)
+  target_compile_definitions(tst_chatzeichner PRIVATE
+    DSS_TEST_CHAT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/chat"
+    DSS_TEST_BUILTIN_FONT_DIR="${PROJECT_SOURCE_DIR}/src/common/schriften/be-vietnam-pro")
+  add_test(NAME tst_chatzeichner COMMAND tst_chatzeichner)
+  set_tests_properties(tst_chatzeichner PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

@@ -26,7 +26,8 @@ inline constexpr int kEmoteFrameDefaultMs = 100;
 // Grenzen je Bild. Der Standard gilt für Emotes; GIFs im Chat (em-9) geben eigene Werte an.
 struct EmoteImageLimits
 {
-    int height = kEmoteHeight;     // Zielhöhe in Pixeln
+    int height = kEmoteHeight;     // Zielhöhe in Pixeln; 0 = Grösse der Datei (P16 A6: die Quelle
+                                   // «Chat» skaliert beim Zeichnen, die Höhe hängt von ihr ab)
     int maxWidthFactor = 4;        // Breite höchstens maxWidthFactor × height
     qint64 maxBytes = kEmoteImageMaxBytes;
     int maxSide = 512;             // Quellbild höchstens so breit und so hoch
@@ -53,6 +54,8 @@ public:
     // der Text bleibt. Ein vorhandener Eintrag mit key wird ersetzt.
     bool add(const QString &key, const QByteArray &bytes, const EmoteImageLimits &limits = {});
     bool contains(const QString &key) const;
+    void remove(const QString &key);
+    QList<QString> keys() const { return cache_.keys(); }
     void clear();
 
     // Bild von key zum Zeitpunkt elapsedMs der gemeinsamen Uhr; animate false gibt das erste

@@ -317,7 +317,11 @@ void EmoteLoader::finishLoad()
 
 QString EmoteLoader::image(const Emote &emote, bool animate)
 {
-    const QUrl real = emoteImageUrl(emote, animate, m_webp);
+    return image(emoteImageUrl(emote, animate, m_webp));
+}
+
+QString EmoteLoader::image(const QUrl &real)
+{
     if (real.isEmpty())
         return {};
     const QString key = real.toString();

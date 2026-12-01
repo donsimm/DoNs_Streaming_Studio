@@ -1,6 +1,7 @@
 #include "chatbotpage.h"
 
 #include "actionspage.h"
+#include "chatlayout.h"
 #include "commandspage.h"
 #include "emoteimages.h"
 #include "symbols.h"
@@ -87,10 +88,9 @@ constexpr int kEmoteTickMs = 30;
 // Abstand zwischen Emote und Text bzw. Symbol und Abzeichen: 4 px wie zwischen den Abzeichen
 constexpr int kChatGap = 4;
 
-// Höhe des Kastens für YouTube im Verhältnis zum Symbol selbst: Die Datei youtube-farbig.svg
-// enthält den Schutzraum (viewBox 602,187 × 515,868, das Symbol selbst von y 119,168 bis
-// 396,570); so wirkt es so gross wie das Twitch-Symbol, ohne die Datei zu ändern.
-constexpr double kYouTubeBoxFactor = 515.868 / (396.570 - 119.168);
+// Höhe des Kastens für YouTube im Verhältnis zum Symbol selbst (seit P16 A6 in chatlayout.h, die
+// Quelle «Chat» nutzt denselben Wert)
+constexpr double kYouTubeBoxFactor = dss::chatlayout::kYouTubeBoxFactor;
 
 void fillChatItem(QTreeWidgetItem *item, const dss::ChatRow &row)
 {
