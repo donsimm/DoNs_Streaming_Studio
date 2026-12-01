@@ -126,6 +126,9 @@ public:
 signals:
     // Zustand, Meldung, Kanal oder laufende Anmeldung haben sich geändert.
     void changed();
+    // P16 A11: Ein Aufruf der Data API ist unterwegs (channels.list bei der Anmeldung); units für
+    // YouTubeQuota::charge.
+    void quotaUsed(int units);
 
 private:
     struct Token

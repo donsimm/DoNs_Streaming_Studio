@@ -635,3 +635,8 @@ endif()
 qt_add_executable(tst_youtubeanmeldung tst_youtubeanmeldung.cpp youtubetestserver.h)
 target_link_libraries(tst_youtubeanmeldung PRIVATE dss_youtube dss_warnings Qt6::Test)
 add_test(NAME tst_youtubeanmeldung COMMAND tst_youtubeanmeldung)
+# A11: Live-Chat von YouTube lesen (Suche, Abfrage, Ende, Erneuern), Kontingent, Ereignisse auf dem
+# Fluss, gegen denselben Testserver, ohne Netz und ohne Qt Gui
+qt_add_executable(tst_youtubechat tst_youtubechat.cpp youtubetestserver.h)
+target_link_libraries(tst_youtubechat PRIVATE dss_youtube dss_warnings Qt6::Test)
+add_test(NAME tst_youtubechat COMMAND tst_youtubechat)

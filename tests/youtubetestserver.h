@@ -18,6 +18,17 @@
 // - GET /youtube/v3/channels?part=snippet&mine=true mit «Authorization: Bearer …»: der Kanal des
 //   Tokens; ohne Kanal items leer; ungültig 401 mit {"error": {"code": 401, "message": …}}.
 //
+// A11 (Quellen in src/youtube/youtubelivechat.h, teils [Wissen]):
+// - GET /youtube/v3/liveBroadcasts?part=snippet&broadcastStatus=active: die Sendungen in
+//   activeBroadcasts mit snippet.liveChatId. mine zusammen mit broadcastStatus: 400
+//   incompatibleParameters (laut Doku ist nur einer der Filter erlaubt).
+// - GET /youtube/v3/liveChat/messages?liveChatId=…&part=snippet,authorDetails[&pageToken=…]: die
+//   Nachrichten aus chats[liveChatId] ab der Stelle im pageToken («seite-N»), nextPageToken,
+//   pollingIntervalMillis; offlineAt bei offlineChats. Unbekannte liveChatId: 404 liveChatNotFound;
+//   endedChats: 403 liveChatEnded.
+// - quotaExceeded: jede Anfrage an die Data API 403 quotaExceeded; failApi: so viele mit 500.
+//   Fehler der Data API mit errors[0].reason wie bei Google.
+//
 // Tokens sind zufällig mit fester Vorsilbe (yt-zugang-, yt-erneuerung-, yt-code-), damit Tests sie im
 // Protokoll suchen können.
 
@@ -31,6 +42,7 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QUrl>
@@ -48,6 +60,7 @@ struct YouTubeHttpRequest
     QUrlQuery query;
     QHash<QByteArray, QByteArray> headers; // Namen in Kleinbuchstaben
     QByteArray body;
+    qint64 receivedMs = 0; // Empfang (ms seit 1970), für Abstände (A11)
 
     QString formValue(const QString &name) const
     {
@@ -144,6 +157,98 @@ public:
     QList<YouTubeHttpRequest> log;
     int pkceChecked = 0; // Tausch mit passendem code_verifier
 
+    // A11: Sendungen und Live-Chat
+    struct Broadcast
+    {
+        QString id;
+        QString title;
+        QString liveChatId;
+    };
+    QList<Broadcast> activeBroadcasts;
+    QHash<QString, QJsonArray> chats; // liveChatId → alle Nachrichten in der Reihenfolge
+    QSet<QString> endedChats;         // 403 liveChatEnded
+    QSet<QString> offlineChats;       // Antwort mit offlineAt
+    int pollingIntervalMillis = 200;
+    bool quotaExceeded = false;
+    int failApi = 0;
+
+    void addMessage(const QString &liveChatId, const QJsonObject &item) { chats[liveChatId].append(item); }
+
+    static QString timestamp(const QDateTime &time)
+    {
+        return time.toUTC().toString(Qt::ISODateWithMs);
+    }
+    static QJsonObject author(const QString &channelId, const QString &name, bool owner = false, bool moderator = false,
+                              bool member = false, bool verified = false)
+    {
+        return {{QStringLiteral("channelId"), channelId},
+                {QStringLiteral("channelUrl"), QStringLiteral("http://www.youtube.com/channel/") + channelId},
+                {QStringLiteral("displayName"), name},
+                {QStringLiteral("profileImageUrl"), QStringLiteral("https://yt3.ggpht.com/test")},
+                {QStringLiteral("isVerified"), verified},
+                {QStringLiteral("isChatOwner"), owner},
+                {QStringLiteral("isChatSponsor"), member},
+                {QStringLiteral("isChatModerator"), moderator}};
+    }
+    static QJsonObject item(const QString &id, const QString &type, const QDateTime &published, const QJsonObject &authorDetails,
+                            const QString &detailsName = {}, const QJsonObject &details = {}, const QString &display = {})
+    {
+        QJsonObject snippet{{QStringLiteral("type"), type},
+                            {QStringLiteral("liveChatId"), QStringLiteral("chat")},
+                            {QStringLiteral("authorChannelId"), authorDetails.value(QStringLiteral("channelId"))},
+                            {QStringLiteral("publishedAt"), timestamp(published)},
+                            {QStringLiteral("hasDisplayContent"), !display.isEmpty()},
+                            {QStringLiteral("displayMessage"), display}};
+        if (!detailsName.isEmpty())
+            snippet.insert(detailsName, details);
+        return {{QStringLiteral("kind"), QStringLiteral("youtube#liveChatMessage")},
+                {QStringLiteral("etag"), QStringLiteral("etag-") + id},
+                {QStringLiteral("id"), id},
+                {QStringLiteral("snippet"), snippet},
+                {QStringLiteral("authorDetails"), authorDetails}};
+    }
+    static QJsonObject textItem(const QString &id, const QJsonObject &authorDetails, const QString &text,
+                                const QDateTime &published = QDateTime::currentDateTimeUtc())
+    {
+        return item(id, QStringLiteral("textMessageEvent"), published, authorDetails, QStringLiteral("textMessageDetails"),
+                    {{QStringLiteral("messageText"), text}}, text);
+    }
+    static QJsonObject superChatItem(const QString &id, const QJsonObject &authorDetails, const QString &comment,
+                                     const QString &amount, const QDateTime &published = QDateTime::currentDateTimeUtc())
+    {
+        QJsonObject details{{QStringLiteral("amountMicros"), QStringLiteral("5000000")},
+                            {QStringLiteral("currency"), QStringLiteral("CHF")},
+                            {QStringLiteral("amountDisplayString"), amount},
+                            {QStringLiteral("tier"), 2}};
+        if (!comment.isEmpty())
+            details.insert(QStringLiteral("userComment"), comment);
+        return item(id, QStringLiteral("superChatEvent"), published, authorDetails, QStringLiteral("superChatDetails"),
+                    details, amount + QStringLiteral(" ") + comment);
+    }
+    static QJsonObject deletedItem(const QString &id, const QJsonObject &moderator, const QString &deletedId,
+                                   const QDateTime &published = QDateTime::currentDateTimeUtc())
+    {
+        return item(id, QStringLiteral("messageDeletedEvent"), published, moderator, QStringLiteral("messageDeletedDetails"),
+                    {{QStringLiteral("deletedMessageId"), deletedId}});
+    }
+    // durationSeconds leer: permanent; Google schreibt die Zahl als Text.
+    static QJsonObject bannedItem(const QString &id, const QJsonObject &moderator, const QJsonObject &banned,
+                                  const QString &durationSeconds = {},
+                                  const QDateTime &published = QDateTime::currentDateTimeUtc())
+    {
+        QJsonObject details{{QStringLiteral("bannedUserDetails"), banned},
+                            {QStringLiteral("banType"), durationSeconds.isEmpty() ? QStringLiteral("permanent")
+                                                                                   : QStringLiteral("temporary")}};
+        if (!durationSeconds.isEmpty())
+            details.insert(QStringLiteral("banDurationSeconds"), durationSeconds);
+        return item(id, QStringLiteral("userBannedEvent"), published, moderator, QStringLiteral("userBannedDetails"), details);
+    }
+    static QJsonObject endedItem(const QString &id, const QJsonObject &owner,
+                                 const QDateTime &published = QDateTime::currentDateTimeUtc())
+    {
+        return item(id, QStringLiteral("chatEndedEvent"), published, owner);
+    }
+
     int count(const QString &path, const QString &grantType = {}) const
     {
         int n = 0;
@@ -232,6 +337,7 @@ private:
         if (buffer.size() < headerEnd + 4 + length)
             return;
         request.body = buffer.mid(headerEnd + 4, length);
+        request.receivedMs = QDateTime::currentMSecsSinceEpoch();
         m_buffers.remove(socket);
         log.append(request);
         handle(socket, request);
@@ -254,10 +360,113 @@ private:
     {
         reply(socket, status, {{QStringLiteral("error"), error}, {QStringLiteral("error_description"), error}});
     }
-    void apiError(QTcpSocket *socket, int status, const QString &message)
+    void apiError(QTcpSocket *socket, int status, const QString &message, const QString &reason = {})
     {
-        reply(socket, status, {{QStringLiteral("error"), QJsonObject{{QStringLiteral("code"), status},
-                                                                     {QStringLiteral("message"), message}}}});
+        QJsonObject error{{QStringLiteral("code"), status}, {QStringLiteral("message"), message}};
+        if (!reason.isEmpty())
+            error.insert(QStringLiteral("errors"), QJsonArray{QJsonObject{{QStringLiteral("reason"), reason},
+                                                                          {QStringLiteral("domain"), QStringLiteral("youtube.test")},
+                                                                          {QStringLiteral("message"), message}}});
+        reply(socket, status, {{QStringLiteral("error"), error}});
+    }
+    // Gültiges Token aus «Authorization: Bearer …», sonst nullptr.
+    const Token *bearer(const YouTubeHttpRequest &request) const
+    {
+        const QByteArray auth = request.headers.value("authorization");
+        const Token *token = nullptr;
+        for (const Token &t : tokens) {
+            if (auth == "Bearer " + t.access.toUtf8())
+                token = &t;
+        }
+        if (!token || !token->accessValid || token->revoked)
+            return nullptr;
+        return token;
+    }
+    // Gemeinsame Prüfung der Data API (A11); false, wenn schon geantwortet ist.
+    bool apiAllowed(QTcpSocket *socket, const YouTubeHttpRequest &request)
+    {
+        if (!bearer(request)) {
+            apiError(socket, 401, QStringLiteral("Request had invalid authentication credentials."));
+            return false;
+        }
+        if (quotaExceeded) {
+            apiError(socket, 403, QStringLiteral("The request cannot be completed because you have exceeded your quota."),
+                     QStringLiteral("quotaExceeded"));
+            return false;
+        }
+        if (failApi > 0) {
+            --failApi;
+            apiError(socket, 500, QStringLiteral("Backend Error"), QStringLiteral("backendError"));
+            return false;
+        }
+        return true;
+    }
+
+    void handleBroadcasts(QTcpSocket *socket, const YouTubeHttpRequest &request)
+    {
+        if (!apiAllowed(socket, request))
+            return;
+        if (request.query.hasQueryItem(QStringLiteral("mine")) && request.query.hasQueryItem(QStringLiteral("broadcastStatus"))) {
+            apiError(socket, 400, QStringLiteral("Incompatible parameters specified in the request: mine, broadcastStatus"),
+                     QStringLiteral("incompatibleParameters"));
+            return;
+        }
+        if (request.queryValue(QStringLiteral("broadcastStatus")) != QLatin1String("active")
+            || !request.queryValue(QStringLiteral("part")).split(QLatin1Char(',')).contains(QStringLiteral("snippet"))) {
+            apiError(socket, 400, QStringLiteral("bad filter"), QStringLiteral("invalidValue"));
+            return;
+        }
+        QJsonArray items;
+        for (const Broadcast &b : activeBroadcasts)
+            items.append(QJsonObject{{QStringLiteral("kind"), QStringLiteral("youtube#liveBroadcast")},
+                                     {QStringLiteral("id"), b.id},
+                                     {QStringLiteral("snippet"), QJsonObject{{QStringLiteral("title"), b.title},
+                                                                             {QStringLiteral("liveChatId"), b.liveChatId}}}});
+        reply(socket, 200, {{QStringLiteral("kind"), QStringLiteral("youtube#liveBroadcastListResponse")},
+                            {QStringLiteral("items"), items}});
+    }
+
+    void handleMessages(QTcpSocket *socket, const YouTubeHttpRequest &request)
+    {
+        if (!apiAllowed(socket, request))
+            return;
+        const QString chatId = request.queryValue(QStringLiteral("liveChatId"));
+        if (endedChats.contains(chatId)) {
+            apiError(socket, 403, QStringLiteral("The live chat is no longer live."), QStringLiteral("liveChatEnded"));
+            return;
+        }
+        if (!chats.contains(chatId)) {
+            apiError(socket, 404, QStringLiteral("The live chat that you are trying to retrieve cannot be found."),
+                     QStringLiteral("liveChatNotFound"));
+            return;
+        }
+        if (request.queryValue(QStringLiteral("part")) != QLatin1String("snippet,authorDetails")) {
+            apiError(socket, 400, QStringLiteral("bad part"), QStringLiteral("invalidValue"));
+            return;
+        }
+        const QJsonArray all = chats.value(chatId);
+        qsizetype start = 0;
+        const QString page = request.queryValue(QStringLiteral("pageToken"));
+        if (!page.isEmpty()) {
+            bool ok = false;
+            start = page.mid(6).toLongLong(&ok);
+            if (!page.startsWith(QLatin1String("seite-")) || !ok || start > all.size()) {
+                apiError(socket, 400, QStringLiteral("bad page token"), QStringLiteral("pageTokenInvalid"));
+                return;
+            }
+        }
+        QJsonArray items;
+        for (qsizetype i = start; i < all.size(); ++i)
+            items.append(all.at(i));
+        QJsonObject body{{QStringLiteral("kind"), QStringLiteral("youtube#liveChatMessageListResponse")},
+                         {QStringLiteral("pollingIntervalMillis"), pollingIntervalMillis},
+                         {QStringLiteral("nextPageToken"), QStringLiteral("seite-%1").arg(all.size())},
+                         {QStringLiteral("pageInfo"), QJsonObject{{QStringLiteral("totalResults"), items.size()},
+                                                                  {QStringLiteral("resultsPerPage"), items.size()}}},
+                         {QStringLiteral("items"), items}};
+        if (offlineChats.contains(chatId))
+            body.insert(QStringLiteral("offlineAt"), timestamp(QDateTime::currentDateTimeUtc()));
+        reply(socket, 200, body);
     }
 
     void handle(QTcpSocket *socket, const YouTubeHttpRequest &request)
@@ -270,6 +479,10 @@ private:
             handleRevoke(socket, request);
         else if (request.path == QLatin1String("/youtube/v3/channels"))
             handleChannels(socket, request);
+        else if (request.path == QLatin1String("/youtube/v3/liveBroadcasts"))
+            handleBroadcasts(socket, request);
+        else if (request.path == QLatin1String("/youtube/v3/liveChat/messages"))
+            handleMessages(socket, request);
         else
             apiError(socket, 404, QStringLiteral("not found"));
     }

@@ -961,7 +961,7 @@ private slots:
         QCOMPARE(backRequest, SubscribeEvents());
         // Filter gegen die Typenliste
         for (const QString &bad : {QStringLiteral("twitch"), QStringLiteral("twitch.gibtsnicht"),
-                                   QStringLiteral("youtube."), QString()}) {
+                                   QStringLiteral("discord."), QString()}) { // youtube. gibt es seit P16 A11
             QVERIFY2(!parseSubscribeEvents(subscribeEventsMessage({{bad}, false}), &backRequest, &error),
                      qPrintable(bad));
         }

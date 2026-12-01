@@ -53,9 +53,10 @@ private slots:
     {
         // Plan 1.3: 12 Typen von Twitch und obs.scene_changed; P14 b3: drei Typen actions.run_*;
         // P14 c1a: twitch.chat_sent und twitch.chat_dropped; P15 d2: camera.state_changed, light.changed;
-        // P16 A1: twitch.chat_message_deleted, twitch.chat_user_cleared, twitch.chat_cleared
+        // P16 A1: twitch.chat_message_deleted, twitch.chat_user_cleared, twitch.chat_cleared;
+        // P16 A11: youtube.chat_message, youtube.message_deleted, youtube.user_banned
         const QStringList names = eventTypeNames();
-        QCOMPARE(names.size(), 23);
+        QCOMPARE(names.size(), 26);
         QCOMPARE(QSet<QString>(names.begin(), names.end()).size(), names.size());
         for (const EventType &type : kEventTypes) {
             const QString name = QString::fromLatin1(type.type);
@@ -153,6 +154,39 @@ private slots:
         QCOMPARE(bus.history({QStringLiteral("twitch.chat_cleared")}).size(), 1);
     }
 
+    // P16 A11 (Plan P16, 3.5): Live-Chat von YouTube, Herkunft youtube, kein Auslöser; Felder genau so.
+    void youTubeTypes()
+    {
+        const auto fieldsOf = [](const char *type) {
+            QStringList result;
+            for (const EventField &field : findEventType(QLatin1String(type))->fields)
+                result << QString::fromLatin1(field.name);
+            return result;
+        };
+        for (const char *type : {"youtube.chat_message", "youtube.message_deleted", "youtube.user_banned"}) {
+            const EventType *spec = findEventType(QLatin1String(type));
+            QVERIFY2(spec, type);
+            QCOMPARE(QLatin1String(spec->origin), QLatin1String("youtube"));
+            QVERIFY2(!spec->trigger, type);
+            QVERIFY(matchesFilter(QLatin1String(type), QStringLiteral("youtube.")));
+        }
+        QCOMPARE(fieldsOf("youtube.chat_message"),
+                 (QStringList{"message_id", "user_id", "user_name", "text", "is_owner", "is_moderator", "is_member",
+                              "is_verified", "super_chat"}));
+        QCOMPARE(fieldsOf("youtube.message_deleted"), (QStringList{"message_id"}));
+        QCOMPARE(fieldsOf("youtube.user_banned"), (QStringList{"user_id", "ban_type", "duration_s"}));
+
+        EventBus bus;
+        QVERIFY(bus.publish(makeEvent(QStringLiteral("youtube.user_banned"),
+                                      {{QStringLiteral("user_id"), QStringLiteral("UC1")},
+                                       {QStringLiteral("ban_type"), QStringLiteral("permanent")},
+                                       {QStringLiteral("duration_s"), QJsonValue::Null}})));
+        QCOMPARE(bus.rejectedCount(), 0);
+        Event wrongOrigin = makeEvent(QStringLiteral("youtube.message_deleted"), {{QStringLiteral("message_id"), QStringLiteral("1")}});
+        wrongOrigin.origin = QStringLiteral("twitch");
+        QVERIFY(!bus.publish(wrongOrigin));
+    }
+
     void filters()
     {
         QVERIFY(matchesFilter(QStringLiteral("twitch.follow"), QStringLiteral("twitch.follow")));
@@ -165,7 +199,8 @@ private slots:
         QVERIFY(isValidFilter(QStringLiteral("obs.scene_changed")));
         QVERIFY(!isValidFilter(QStringLiteral("twitch")));
         QVERIFY(!isValidFilter(QStringLiteral(".")));
-        QVERIFY(!isValidFilter(QStringLiteral("youtube.")));
+        QVERIFY(isValidFilter(QStringLiteral("youtube."))); // seit P16 A11
+        QVERIFY(!isValidFilter(QStringLiteral("discord.")));
         QVERIFY(!isValidFilter(QStringLiteral("twitch.gibtsnicht")));
         QVERIFY(!isValidFilter(QString()));
     }

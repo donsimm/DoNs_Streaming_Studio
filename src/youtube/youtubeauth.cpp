@@ -1,6 +1,7 @@
 #include "youtubeauth.h"
 
 #include "secretstore.h"
+#include "youtubequota.h"
 
 #include <QCryptographicHash>
 #include <QHostAddress>
@@ -452,6 +453,7 @@ void YouTubeAuth::fetchChannel()
     request.setTransferTimeout(m_timing.requestTimeout);
     QNetworkReply *reply = m_network->get(request);
     m_loginReply = reply;
+    emit quotaUsed(quotacost::kChannelsList);
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
         if (reply != m_loginReply || !m_newToken)

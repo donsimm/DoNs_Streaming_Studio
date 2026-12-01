@@ -208,6 +208,24 @@ inline constexpr EventField kChatUserCleared[] = {
     {"user_id", "userId"},
 };
 
+// P16 A11: Live-Chat von YouTube (Plan P16, 3.5 und 6.), Herkunft «youtube», kein Auslöser in P16.
+// Aus liveChatMessages.list: textMessageEvent und superChatEvent → youtube.chat_message (user_id ist
+// die Kanal-ID des Zuschauers, super_chat der Betrag als Text wie amountDisplayString oder null);
+// messageDeletedEvent → youtube.message_deleted (message_id der gelöschten Nachricht);
+// userBannedEvent → youtube.user_banned (ban_type permanent oder temporary, duration_s nur bei
+// temporary, sonst null). Eigene Namen.
+inline constexpr EventField kYouTubeChatMessage[] = {
+    {"message_id", "msgId"}, {"user_id", "userId"}, {"user_name", "user"}, {"text", "message"},
+    {"is_owner", "isOwner"}, {"is_moderator", "isModerator"}, {"is_member", "isMember"},
+    {"is_verified", "isVerified"}, {"super_chat", "superChat"},
+};
+inline constexpr EventField kYouTubeMessageDeleted[] = {
+    {"message_id", "msgId"},
+};
+inline constexpr EventField kYouTubeUserBanned[] = {
+    {"user_id", "userId"}, {"ban_type", "banType"}, {"duration_s", "banDuration"},
+};
+
 // P15 d2: Kamera-Dienst (Plan P15, 7.), kein Auslöser in P15. Eigene Namen. cameras und lights wie
 // in GET status des Dienstes (docs/09-kamera-dienst.md), je der ganze neue Stand.
 inline constexpr EventField kCameraStateChanged[] = {
@@ -245,6 +263,9 @@ inline constexpr EventType kEventTypes[] = {
     {"twitch.chat_message_deleted", "twitch", false, detail::kChatMessageDeleted, {}},
     {"twitch.chat_user_cleared", "twitch", false, detail::kChatUserCleared, {}},
     {"twitch.chat_cleared", "twitch", false, {}, {}},
+    {"youtube.chat_message", "youtube", false, detail::kYouTubeChatMessage, {}},
+    {"youtube.message_deleted", "youtube", false, detail::kYouTubeMessageDeleted, {}},
+    {"youtube.user_banned", "youtube", false, detail::kYouTubeUserBanned, {}},
     {"obs.scene_changed", "obs", false, detail::kObsSceneChanged, {}},
     {"actions.run_started", "actions", false, detail::kActionRun, {}},
     {"actions.run_changed", "actions", false, detail::kActionRun, {}},
