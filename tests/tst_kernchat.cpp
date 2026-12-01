@@ -585,6 +585,117 @@ private slots:
         }));
         stop(core);
     }
+
+    // P16 A9 (Plan 4.6): Probelauf mit dss-core --vorfuehrung. get_demo_emotes nennt die globalen
+    // Emotes (animierte zuerst); dss-cli probelauf-chat legt Nachrichten mit Twitch-Emote, Wörtern
+    // daraus und GIF auf den Fluss, löscht eine und schickt einen Zuschauer in den Timeout.
+    void demoRun()
+    {
+        const QString demoGifUrl = QStringLiteral("https://media1.giphy.com/media/dss-probelauf/giphy.gif");
+        emotestub::HttpStub stub;
+        stub.routes.insert(route(stub, emoteListUrl(EmoteProvider::Bttv, std::nullopt)),
+                           {200, emotestub::readFile("bttv-global.json"), "Content-Type: application/json\r\n"});
+        stub.routes.insert(route(stub, QUrl(kTwitchEmoteUrl)), {200, kPng, "Content-Type: image/png\r\n"});
+        stub.routes.insert(route(stub, QUrl(demoGifUrl)), {200, kGif, "Content-Type: image/gif\r\n"});
+
+        QTemporaryDir data;
+        QUuid overlayId;
+        QUuid chatId;
+        {
+            OverlayStore store(data.path());
+            QString error;
+            QVERIFY(store.load(&error));
+            overlayId = store.createOverlay(QStringLiteral("Chat"), 1920, 1080, &error);
+            chatId = store.addChatSource(overlayId, defaultTextFontFile(), defaultChatNameFontFile(), &error);
+            QVERIFY2(!chatId.isNull(), qPrintable(error));
+        }
+        Core core = start(data.path(), {QStringLiteral("--emote-testserver"), stub.url().toString(),
+                                        QStringLiteral("--vorfuehrung")});
+        QVERIFY2(core.log.contains(QStringLiteral("--vorfuehrung")), qPrintable(core.log));
+        CoreLink link(core.socket);
+        // Kasten über die ganze Höhe, damit alle Nachrichten passen
+        ChangeRequest r;
+        r.type = QString::fromLatin1(msg::kUpdateSource);
+        r.requestId = 900;
+        r.overlayId = overlayId;
+        r.sourceId = chatId;
+        r.changes.y = 0;
+        r.changes.height = 1080;
+        link.send(changeRequestMessage(r));
+
+        // Emote-Namen: erst nach dem Laden der Liste, SourPls (einziges animiertes) zuerst
+        QStringList names;
+        const QDeadlineTimer deadline(5000);
+        for (qint64 id = 1; names.isEmpty() && !deadline.hasExpired(); ++id) {
+            link.send(actionsRequestMessage({id, QString::fromLatin1(msg::kGetDemoEmotes), {}}));
+            const std::optional<QJsonObject> reply = link.next([id](const QJsonObject &m) {
+                return messageRequestId(m) == id && messageType(m) == QLatin1String(msg::kDemoEmotes);
+            });
+            QVERIFY(reply);
+            QString error;
+            QVERIFY(parseDemoEmotesMessage(*reply, &names, &error));
+            if (names.isEmpty())
+                QTest::qWait(100);
+        }
+        QVERIFY(!names.isEmpty());
+        QCOMPARE(names.first(), QStringLiteral("SourPls"));
+        QVERIFY(names.contains(QStringLiteral("CiGrip")));
+        QVERIFY(names.size() <= 40);
+
+        // Falscher Aufruf
+        QCOMPARE(runCliOnly({QStringLiteral("probelauf-chat"), QStringLiteral("--plattform"), QStringLiteral("mixer")}).exitCode, 2);
+        QCOMPARE(runCliOnly({QStringLiteral("probelauf-chat"), QStringLiteral("--anzahl"), QStringLiteral("0")}).exitCode, 2);
+        QCOMPARE(runCliOnly({QStringLiteral("overlay-liste"), QStringLiteral("--anzahl"), QStringLiteral("3")}).exitCode, 2);
+
+        // Sieben Nachrichten: die 4. wird gelöscht, die 7. kommt von Timeout_Tobi
+        QProcess cli;
+        cli.start(QStringLiteral(DSS_CLI_BIN), {QStringLiteral("--verbindung"), core.socket, QStringLiteral("probelauf-chat"),
+                                                QStringLiteral("--anzahl"), QStringLiteral("7"), QStringLiteral("--abstand"),
+                                                QStringLiteral("0")});
+        // Der Emote-Stub antwortet aus diesem Prozess: Ereignisschleife laufen lassen
+        QVERIFY(QTest::qWaitFor([&] { return cli.state() == QProcess::NotRunning; }, 15000));
+        const QString out = QString::fromUtf8(cli.readAllStandardOutput());
+        QVERIFY2(cli.exitCode() == 0, qPrintable(out + QString::fromUtf8(cli.readAllStandardError())));
+        QVERIFY(out.contains(QStringLiteral("Nachricht 7 von 7 (Twitch, Timeout_Tobi)")));
+        QVERIFY(out.contains(QStringLiteral("Nachricht von Zugvogel gelöscht.")));
+        QVERIFY(out.contains(QStringLiteral("Timeout für Timeout_Tobi.")));
+        QVERIFY(out.contains(QStringLiteral("Probelauf fertig: 7 Nachrichten.")));
+
+        // Stand: fünf Nachrichten, ohne die gelöschte und ohne Timeout_Tobi; Twitch-Emote, SourPls
+        // und das GIF als Bilder
+        const auto hasRun = [](const ChatSourceInfo &s, const QString &emoteKey) {
+            for (const ChatMessageInfo &m : s.messages)
+                for (const ChatLineInfo &l : m.lines)
+                    for (const ChatRunInfo &run : l.runs)
+                        if (run.emote == emoteKey)
+                            return true;
+            return false;
+        };
+        Emote sourPlsEmote;
+        sourPlsEmote.provider = EmoteProvider::Bttv;
+        sourPlsEmote.id = QStringLiteral("566ca38765dbbdab32ec0560"); // tests/daten/emotes/bttv-global.json
+        sourPlsEmote.name = QStringLiteral("SourPls");
+        sourPlsEmote.animated = true;
+        const QString sourPls = key(emoteImageUrl(sourPlsEmote, true, true).toString());
+        // Zwischenstände (vor dem Löschen) zählen nicht: ohne Zugvogel und Timeout_Tobi
+        const std::optional<QList<ChatSourceInfo>> chat = link.nextChat([&](const QList<ChatSourceInfo> &s) {
+            if (s.size() != 1 || s.first().messages.size() != 5)
+                return false;
+            for (const ChatMessageInfo &m : s.first().messages)
+                if (m.name == QLatin1String("Zugvogel") || m.name == QLatin1String("Timeout_Tobi"))
+                    return false;
+            return hasRun(s.first(), sourPls) && s.first().images.contains(key(demoGifUrl));
+        });
+        QVERIFY(chat);
+        QStringList authors;
+        for (const ChatMessageInfo &m : chat->first().messages)
+            authors.append(m.name);
+        QCOMPARE(authors, (QStringList{QStringLiteral("Bergkristall"), QStringLiteral("Nachteule_42"),
+                                       QStringLiteral("PixelPilotin"), QStringLiteral("Glitzerkatze"),
+                                       QStringLiteral("Bergkristall")}));
+        QVERIFY(hasRun(chat->first(), key(kTwitchEmoteUrl)));
+        stop(core);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestKernChat)

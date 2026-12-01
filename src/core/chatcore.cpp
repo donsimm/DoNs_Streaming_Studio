@@ -267,6 +267,31 @@ void ChatCore::overlaysChanged()
     schedule();
 }
 
+QStringList ChatCore::demoEmoteNames()
+{
+    // Wie onEvent: Listen erst mit einer Chat-Quelle, ein Kern ohne Chat geht nie ins Netz
+    if (syncFeeds()) {
+        updateImages();
+        refresh();
+    }
+    if (!m_feeds.isEmpty())
+        startLists();
+    QStringList animated;
+    QStringList still;
+    for (const dss::EmoteProvider provider : {dss::EmoteProvider::Bttv, dss::EmoteProvider::SevenTv, dss::EmoteProvider::Ffz}) {
+        for (const dss::Emote &e : m_index.list(provider, false)) {
+            // Nur, was der Index unter dem Namen auch zeigt (eine Kanal-Liste hat Vorrang)
+            const dss::Emote *found = m_index.find(e.name);
+            if (e.zeroWidth || !found || found->provider != e.provider || found->id != e.id)
+                continue;
+            QStringList &target = e.animated ? animated : still;
+            if (!target.contains(e.name))
+                target.append(e.name);
+        }
+    }
+    return (animated + still).mid(0, kDemoEmoteNames);
+}
+
 const dss::ChatFont *ChatCore::font(const QString &reference)
 {
     if (const auto it = m_fonts.constFind(reference); it != m_fonts.cend())

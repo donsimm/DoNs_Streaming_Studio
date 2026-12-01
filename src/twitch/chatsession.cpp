@@ -44,6 +44,9 @@ void ChatSession::flush()
 
 void ChatSession::onEvent(const events::Event &event)
 {
+    // P16 A9: Probelauf (Marke demo) zählt nicht als «schon geschrieben» und kommt nie in die Datei
+    if (events::isDemo(event))
+        return;
     if (event.type == QLatin1String("twitch.chat_message"))
         onChatMessage(event);
     else if (event.type == QLatin1String("twitch.stream_online"))

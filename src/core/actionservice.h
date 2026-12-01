@@ -66,6 +66,10 @@ public:
         int probeIntervalMs = 2000;
         // dss-core --testereignisse: test_event legt Ereignisse auf den Fluss (nur Tests)
         bool testEvents = false;
+        // P16 A9, dss-core --vorfuehrung: demo_event legt Ereignisse mit der Marke demo auf den
+        // Fluss, get_demo_emotes nennt Emote-Namen über demoEmotes (leer = keine)
+        bool demoEvents = false;
+        std::function<QStringList()> demoEmotes;
         // c1a: Senden in den Chat; nullptr = Twitch nicht eingebaut. Lebt länger als der Dienst.
         dss::actions::ChatTransport *chatTransport = nullptr;
         // c1b: Benutzerinfo, Shoutout, Ansage; nullptr = Twitch nicht eingebaut. Lebt länger als der Dienst.
@@ -119,7 +123,7 @@ private:
     void handleQueueControl(const dss::ActionsRequest &request, const Reply &reply);
     void handleTest(const dss::ActionsRequest &request, const Reply &reply);
     void handleChatSend(const dss::ActionsRequest &request, const Reply &reply);
-    void handleTestEvent(const dss::ActionsRequest &request, const Reply &reply);
+    void handleTestEvent(const dss::ActionsRequest &request, const Reply &reply); // auch demo_event
     void handleViewerImport(const dss::ActionsRequest &request, const Reply &reply);
 
     void onEvent(const dss::events::Event &event);

@@ -79,6 +79,8 @@ public:
     // Anzahl je Anbieter in beiden Listen zusammen (vor dem Vorrang)
     int count(EmoteProvider provider) const;
     bool isEmpty() const { return m_byName.isEmpty(); }
+    // P16 A9: eine Liste, wie gesetzt (leer für Twitch und nicht gesetzte)
+    QList<Emote> list(EmoteProvider provider, bool channel) const;
 
 private:
     static constexpr int kLists = 6;

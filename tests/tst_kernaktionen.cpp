@@ -582,6 +582,69 @@ private slots:
             QVERIFY2(!core.log.contains(secret), qPrintable(secret));
     }
 
+    // P16 A9 (Plan 4.6): demo_event nur mit --vorfuehrung; das Ereignis trägt die Marke demo, das
+    // Aktionssystem übergeht es (kein Lauf, kein Zuschauer). Dasselbe ohne Marke löst aus.
+    void demoEventTriggersNothing()
+    {
+        {
+            QTemporaryDir data;
+            Core plain = start(data.path(), QStringLiteral("ohne"));
+            CoreLink c(plain.socket);
+            for (const char *type : {msg::kDemoEvent, msg::kGetDemoEmotes}) {
+                const QJsonObject fields = type == msg::kDemoEvent ? QJsonObject{{QStringLiteral("event"), chatEvent(kChatText)}}
+                                                                   : QJsonObject();
+                const QJsonObject r = c.request(QString::fromLatin1(type), fields);
+                QVERIFY(!ok(r));
+                QCOMPARE(r.value(QStringLiteral("code")).toString(), QString::fromLatin1(err::kUnknownType));
+                QVERIFY(r.value(QStringLiteral("message")).toString().contains(QStringLiteral("--vorfuehrung")));
+            }
+            stop(plain);
+        }
+        QTemporaryDir data;
+        Core core = start(data.path(), QStringLiteral("a"), {QStringLiteral("--vorfuehrung")});
+        QVERIFY2(core.log.contains(QStringLiteral("--vorfuehrung")), qPrintable(core.log));
+        const TestSetup s = testSetup();
+        CoreLink c(core.socket);
+        putSetup(c, s);
+        c.send(subscribeEventsMessage({{QStringLiteral("twitch.")}, true}));
+        QVERIFY(!c.waitFor(QString::fromLatin1(msg::kEventHistory)).isEmpty());
+
+        QVERIFY(ok(c.request(QString::fromLatin1(msg::kDemoEvent), {{QStringLiteral("event"), chatEvent(kChatText)}})));
+        events::Event event;
+        QString error;
+        QVERIFY(parseEventMessage(c.waitFor(QString::fromLatin1(msg::kEvent)), &event, &error));
+        QCOMPARE(event.type, QStringLiteral("twitch.chat_message"));
+        QCOMPARE(event.data.value(QStringLiteral("demo")), QJsonValue(true));
+        QVERIFY(events::isDemo(event));
+        // Die Marke gibt es nur mit true
+        QJsonObject wrong = chatEvent(kChatText);
+        QJsonObject wrongData = wrong.value(QStringLiteral("data")).toObject();
+        wrongData.insert(QStringLiteral("demo"), false);
+        wrong.insert(QStringLiteral("data"), wrongData);
+        QVERIFY(!ok(c.request(QString::fromLatin1(msg::kTestEvent), {{QStringLiteral("event"), wrong}})));
+
+        QTest::qWait(500);
+        QVERIFY(runs(c).isEmpty());
+        ViewersData viewers;
+        QVERIFY(parseViewersMessage(c.request(QString::fromLatin1(msg::kGetViewers),
+                                              {{QStringLiteral("user_ids"), QJsonArray{QStringLiteral("900000001")}}},
+                                              QString::fromLatin1(msg::kViewers)),
+                                    &viewers, &error));
+        QVERIFY(viewers.viewers.isEmpty());
+
+        // Gegenprobe: dasselbe Ereignis ohne Marke startet die Aktion
+        QVERIFY(ok(c.request(QString::fromLatin1(msg::kTestEvent), {{QStringLiteral("event"), chatEvent(kChatText)}})));
+        QTRY_COMPARE_WITH_TIMEOUT(runs(c).size(), 1, 5000);
+        QCOMPARE(runs(c).first().actionName, s.action.name);
+
+        // Ohne Chat-Quelle nennt der Kern keine Emotes (und lädt keine Listen)
+        QStringList names{QStringLiteral("x")};
+        QVERIFY(parseDemoEmotesMessage(c.request(QString::fromLatin1(msg::kGetDemoEmotes), {}, QString::fromLatin1(msg::kDemoEmotes)),
+                                       &names, &error));
+        QVERIFY(names.isEmpty());
+        stop(core);
+    }
+
     // e2-2 (Version 18): chat_send ohne Twitch. Abgewiesen mit Grund: leer, länger als 500 UTF-16-Einheiten,
     // Twitch-Befehl, unbekanntes Konto, Konto kann nicht senden (Grund wie in actions_status.accounts),
     // falsche Felder. Senden selbst prüft tst_kerntwitch (chatSendFromWindow).

@@ -25,12 +25,15 @@
 #include <QDeadlineTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QTextStream>
 #include <QThread>
+#include <QUuid>
 
 #include <functional>
+#include <iterator>
 
 namespace {
 
@@ -143,6 +146,7 @@ const char *const kUsageTemplate =
     "  kamera-preset ID\n"
     "  licht-preset ID\n"
     "  kamera-aufruf METHODE PFAD [JSON]\n"
+    "  probelauf-chat [--plattform twitch|youtube|beide] [--anzahl N] [--abstand MS]\n"
     "\n"
     "--wiederholen: Video am Ende wieder von vorne (ohne: nicht wiederholen).\n"
     "--am-ende-anhalten: letztes Bild am Ende stehen lassen (ohne beides: Quelle wird leer).\n"
@@ -203,10 +207,15 @@ const char *const kUsageTemplate =
     "kamera-aufruf: Anfrage wie POST camera-presets/totale/recall oder PUT lights/all '{\"on\":\"toggle\"}';\n"
     "PFAD relativ zu /api/v1/ (oder mit /api/v1/ davor). Nur Anfragen aus der festen Liste des Kerns;\n"
     "die Antwort des Dienstes kommt als JSON.\n"
+    "probelauf-chat (P16): nachgestellte Chat-Nachrichten für die Quelle «Chat», nur mit einem Kern,\n"
+    "der mit --vorfuehrung läuft. Nichts geht an Twitch oder YouTube, das Aktionssystem übergeht sie.\n"
+    "Twitch-Emotes, Emotes von BTTV, 7TV und FFZ (Namen nennt der Kern), ein GIF, lange Texte, am\n"
+    "Ende eine gelöschte Nachricht und ein Timeout. --plattform: Standard twitch; --anzahl: 1 bis 500\n"
+    "(Standard 12); --abstand: ms zwischen zwei Nachrichten, 0 bis 60000 (Standard 1500).\n"
     "Ohne --verbindung: Verbindung des Kerns dieser Version ($XDG_RUNTIME_DIR/%1/kern.sock).\n"
     "Exit-Code: 0 = erfolgreich, 1 = Fehler, 2 = falscher Aufruf, 3 = Kern läuft (Datenordner\n"
     "gesperrt), 4 = Kern läuft nicht (einstellung-port, einstellung-adresse, Medien ändern, live,\n"
-    "ereignisse, Aktionssystem, Kamera-Dienst).\n";
+    "ereignisse, Aktionssystem, Kamera-Dienst, probelauf-chat).\n";
 
 // Hilfe mit Datenordner und Einheit dieser Version (P10a, Teil B)
 QString usageText()
@@ -237,6 +246,10 @@ struct Arguments
     bool importFinal = false;    // P14 z1b: zuschauer-import --endgueltig
     bool importOverwrite = false; // P14 z1b: zuschauer-import --ueberschreiben
     std::optional<QString> sourceKind; // P16 G2: quelle-neu --art chat|hintergrund
+    // P16 A9: probelauf-chat --plattform, --anzahl, --abstand
+    std::optional<QString> demoPlatform;
+    std::optional<QString> demoCount;
+    std::optional<QString> demoIntervalMs;
     QStringList positional; // Befehl und seine Argumente
 };
 
@@ -314,6 +327,19 @@ bool parseArguments(const QStringList &args, Arguments *result, QString *error)
                 return false;
             }
             result->eventTypes.append(args.at(++i));
+        } else if (a == QLatin1String("--plattform") || a == QLatin1String("--anzahl")
+                   || a == QLatin1String("--abstand")) {
+            if (i + 1 >= args.size()) {
+                *error = QStringLiteral("%1 braucht einen Wert.").arg(a);
+                return false;
+            }
+            const QString value = args.at(++i);
+            if (a == QLatin1String("--plattform"))
+                result->demoPlatform = value;
+            else if (a == QLatin1String("--anzahl"))
+                result->demoCount = value;
+            else
+                result->demoIntervalMs = value;
         } else if (a.startsWith(QLatin1String("--"))) {
             *error = QStringLiteral("Unbekannte Option %1.").arg(a);
             return false;
@@ -1622,6 +1648,333 @@ int runCamera(const Arguments &args)
     return kExitOk;
 }
 
+// --- Probelauf Chat (P16 A9, Plan P16 4.6) ---
+
+namespace demo {
+
+// Erfundene Zuschauer, nur für den Probelauf (Twitch-ID, YouTube-Kanal-ID, Name, Twitch-Farbe;
+// leere Farbe = Standardfarbe des Kerns)
+struct Viewer
+{
+    const char *twitchId;
+    const char *youtubeId;
+    const char *name;
+    const char *color;
+};
+constexpr Viewer kViewers[] = {
+    {"900000101", "UCdssprobelauf000000001", "Bergkristall", "#1E90FF"},
+    {"900000102", "UCdssprobelauf000000002", "Nachteule_42", ""},
+    {"900000103", "UCdssprobelauf000000003", "PixelPilotin", "#FF69B4"},
+    {"900000104", "UCdssprobelauf000000004", "Zugvogel", "#000080"},
+    {"900000105", "UCdssprobelauf000000005", "Glitzerkatze", "#9ACD32"},
+    {"900000106", "UCdssprobelauf000000006", "Timeout_Tobi", "#FF4500"},
+};
+
+enum class Kind { Plain, TwitchEmote, EmoteWords, Gif, ToDelete, ToTimeout };
+
+// Eine Nachricht der Vorlage. EmoteWords: {0}, {1} … sind Namen der Emotes, die der Kern nennt.
+// TwitchEmote: Text, dann twitchEmotes Mal Kappa als Fragment (nur Twitch).
+struct Line
+{
+    Kind kind;
+    int viewer;
+    const char *text;
+    int twitchEmotes = 0;
+};
+constexpr Line kLines[] = {
+    {Kind::TwitchEmote, 0, "Hallo zusammen", 1},
+    {Kind::EmoteWords, 1, "Das Overlay sieht richtig gut aus {0} {1}"},
+    {Kind::Plain, 2, "Ein etwas längerer Text, damit man den Zeilenumbruch sieht: Grüezi mitenand, heute gibt "
+                     "es Überraschungen, Äpfel, Öl und viel Luft zwischen den Zeilen. Danke für den Stream!"},
+    {Kind::ToDelete, 3, "Diese Nachricht wird gleich gelöscht."},
+    {Kind::Gif, 4, "Schaut euch das an"},
+    {Kind::EmoteWords, 0, "{2} {3} {0}"},
+    {Kind::ToTimeout, 5, "Ich bekomme gleich einen Timeout, dann verschwinden meine Nachrichten."},
+    {Kind::Plain, 1, "Welche Schrift ist das? Be Vietnam Pro?"},
+    {Kind::TwitchEmote, 2, "Zweimal:", 2},
+    {Kind::EmoteWords, 3, "Animiert: {0} und {4}"},
+    {Kind::Plain, 5, "Noch eine Nachricht vor dem Timeout."},
+    {Kind::Plain, 4, "Bis später, schönen Abend!"},
+};
+
+// Kappa (Twitch, global, statisch), wie in den Tests (tests/tst_kernchat.cpp)
+constexpr char kTwitchEmoteId[] = "25";
+constexpr char kTwitchEmoteName[] = "Kappa";
+// Erfundenes GIF: ein Testserver (dss-core --emote-testserver) liefert es; bei Giphy gibt es
+// diese Kennung nicht, die Nachricht zeigt dann einen leeren Platz (P16 A9, [OFFEN] im Bericht)
+constexpr char kGifId[] = "dss-probelauf";
+constexpr char kGifUrl[] = "https://media1.giphy.com/media/dss-probelauf/giphy.gif";
+
+QJsonObject event(const QString &type, const QString &origin, const QString &originId, const QJsonObject &data)
+{
+    return {{QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+            {QStringLiteral("type"), type},
+            {QStringLiteral("origin"), origin},
+            {QStringLiteral("time"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+            {QStringLiteral("origin_id"), originId},
+            {QStringLiteral("data"), data}};
+}
+
+// Fragment wie aus EventSub (docs/08, «Ereignisfluss»)
+QJsonObject fragment(const QString &type, const QString &text, const QString &emoteId = {}, const QString &gifUrl = {})
+{
+    const auto orNull = [](const QJsonValue &v, bool set) { return set ? v : QJsonValue(QJsonValue::Null); };
+    return {{QStringLiteral("type"), type},
+            {QStringLiteral("text"), text},
+            {QStringLiteral("emote_id"), orNull(emoteId, !emoteId.isEmpty())},
+            {QStringLiteral("emote_format"), orNull(QJsonArray{QStringLiteral("static")}, !emoteId.isEmpty())},
+            {QStringLiteral("gif_id"), orNull(QString::fromLatin1(kGifId), !gifUrl.isEmpty())},
+            {QStringLiteral("gif_url"), orNull(gifUrl, !gifUrl.isEmpty())}};
+}
+
+// twitch.chat_message mit allen Feldern der Typenliste (eventtypes.h)
+QJsonObject twitchMessage(const QString &messageId, const Viewer &v, const QString &text, const QJsonArray &fragments)
+{
+    const QString name = QString::fromUtf8(v.name);
+    const QString color = QString::fromLatin1(v.color);
+    const QJsonObject data{{QStringLiteral("message_id"), messageId},
+                           {QStringLiteral("user_id"), QString::fromLatin1(v.twitchId)},
+                           {QStringLiteral("user_login"), name.toLower()},
+                           {QStringLiteral("user_name"), name},
+                           {QStringLiteral("text"), text},
+                           {QStringLiteral("fragments"), fragments},
+                           {QStringLiteral("color"), color},
+                           {QStringLiteral("badges"), QJsonArray()},
+                           {QStringLiteral("role"), 1},
+                           {QStringLiteral("is_subscriber"), false},
+                           {QStringLiteral("is_vip"), false},
+                           {QStringLiteral("is_moderator"), false},
+                           {QStringLiteral("is_broadcaster"), false},
+                           {QStringLiteral("is_bot_account"), false},
+                           {QStringLiteral("bits"), 0},
+                           {QStringLiteral("reply_to"), QJsonValue::Null},
+                           {QStringLiteral("reward_id"), QJsonValue::Null},
+                           {QStringLiteral("message_type"), QStringLiteral("text")},
+                           {QStringLiteral("is_highlight"), false},
+                           {QStringLiteral("source_broadcaster_id"), QJsonValue::Null}};
+    return event(QStringLiteral("twitch.chat_message"), QStringLiteral("twitch"), messageId, data);
+}
+
+// youtube.chat_message nach Plan P16 3.5 (den Typ kennt der Kern ab P16 A11)
+QJsonObject youtubeMessage(const QString &messageId, const Viewer &v, const QString &text)
+{
+    const QJsonObject data{{QStringLiteral("message_id"), messageId},
+                           {QStringLiteral("user_id"), QString::fromLatin1(v.youtubeId)},
+                           {QStringLiteral("user_name"), QString::fromUtf8(v.name)},
+                           {QStringLiteral("text"), text},
+                           {QStringLiteral("is_owner"), false},
+                           {QStringLiteral("is_moderator"), false},
+                           {QStringLiteral("is_member"), false},
+                           {QStringLiteral("is_verified"), false},
+                           {QStringLiteral("super_chat"), QJsonValue::Null}};
+    return event(QStringLiteral("youtube.chat_message"), QStringLiteral("youtube"), messageId, data);
+}
+
+// {k} → Name k (zyklisch); ohne Namen nullopt
+std::optional<QString> withEmotes(const QString &text, const QStringList &names)
+{
+    if (names.isEmpty())
+        return std::nullopt;
+    QString result = text;
+    static const QRegularExpression placeholder(QStringLiteral("\\{(\\d+)\\}"));
+    QRegularExpressionMatch m;
+    while ((m = placeholder.match(result)).hasMatch())
+        result.replace(m.capturedStart(), m.capturedLength(), names.at(m.captured(1).toInt() % names.size()));
+    return result;
+}
+
+} // namespace demo
+
+int runDemoChat(const Arguments &args)
+{
+    if (args.positional.size() != 1) {
+        err() << "Fehler: probelauf-chat erwartet keine Argumente.\n\n" << usageText();
+        return kExitUsage;
+    }
+    const QString platform = args.demoPlatform.value_or(QStringLiteral("twitch"));
+    if (platform != QLatin1String("twitch") && platform != QLatin1String("youtube") && platform != QLatin1String("beide")) {
+        err() << "Fehler: --plattform braucht twitch, youtube oder beide.\n\n" << usageText();
+        return kExitUsage;
+    }
+    int count = 12;
+    int intervalMs = 1500;
+    QString error;
+    if ((args.demoCount && !parseInt(*args.demoCount, QStringLiteral("--anzahl"), &count, &error))
+        || (args.demoIntervalMs && !parseInt(*args.demoIntervalMs, QStringLiteral("--abstand"), &intervalMs, &error))) {
+        err() << "Fehler: " << error << "\n\n" << usageText();
+        return kExitUsage;
+    }
+    if (count < 1 || count > 500 || intervalMs < 0 || intervalMs > 60000) {
+        err() << "Fehler: --anzahl 1 bis 500, --abstand 0 bis 60000.\n\n" << usageText();
+        return kExitUsage;
+    }
+
+    const QString socketPath = args.connection.isEmpty() ? dss::defaultConnectionPath() : args.connection;
+    dss::CoreSession session;
+    bool notRunning = false;
+    if (!session.open(socketPath, QStringLiteral("dss-cli"), &error, &notRunning)) {
+        err() << "Fehler: " << error << ".\n";
+        if (!notRunning)
+            return kExitError;
+        err() << "Der Probelauf braucht einen laufenden Kern mit --vorfuehrung.\n";
+        return kExitCoreNotRunning;
+    }
+
+    // demo_event schicken; false mit Meldung, code = Fehlercode des Kerns (leer: keine Antwort)
+    const auto send = [&](const QJsonObject &event, QString *code) {
+        code->clear();
+        const std::optional<QJsonObject> reply = session.actionsRequest(
+            QString::fromLatin1(dss::msg::kDemoEvent), {{QStringLiteral("event"), event}},
+            QString::fromLatin1(dss::msg::kChangeResult), &error);
+        dss::ChangeResult r;
+        if (!reply || !dss::parseChangeResult(*reply, &r, &error))
+            return false;
+        if (!r.ok) {
+            *code = r.code;
+            error = r.message;
+        }
+        return r.ok;
+    };
+    // Namen der Emotes: der Kern lädt die Listen erst mit einer Chat-Quelle, darum kurz warten
+    std::optional<QStringList> names;
+    const auto emoteNames = [&]() -> QStringList {
+        if (names)
+            return *names;
+        const QDeadlineTimer deadline(3000);
+        QStringList found;
+        do {
+            const std::optional<QJsonObject> reply = session.actionsRequest(
+                QString::fromLatin1(dss::msg::kGetDemoEmotes), {}, QString::fromLatin1(dss::msg::kDemoEmotes), &error);
+            if (!reply || !dss::parseDemoEmotesMessage(*reply, &found, &error))
+                found.clear();
+            if (!found.isEmpty())
+                break;
+            QThread::msleep(200);
+        } while (!deadline.hasExpired());
+        if (found.isEmpty())
+            err() << "Hinweis: Der Kern nennt keine Emotes von BTTV, 7TV oder FFZ (keine Chat-Quelle, oder die "
+                     "Listen sind nicht geladen); diese Nachrichten kommen als Text.\n";
+        names = found;
+        return found;
+    };
+
+    struct Sent
+    {
+        bool youtube;
+        QString messageId;
+        const demo::Viewer *viewer;
+    };
+    std::optional<Sent> toDelete;
+    std::optional<Sent> toTimeout;
+    bool youtubeUnknown = false;
+    int sent = 0;
+    const QString run = QUuid::createUuid().toString(QUuid::Id128).left(8);
+    const auto pause = [&] {
+        out().flush();
+        if (intervalMs > 0)
+            QThread::msleep(ulong(intervalMs));
+    };
+
+    for (int i = 0; i < count; ++i) {
+        const demo::Line &line = demo::kLines[i % std::size(demo::kLines)];
+        const demo::Viewer &viewer = demo::kViewers[line.viewer];
+        const bool youtube = platform == QLatin1String("youtube") || (platform == QLatin1String("beide") && i % 2 == 1);
+        if (youtube && youtubeUnknown)
+            continue;
+        if (i > 0)
+            pause();
+        const QString messageId = QStringLiteral("probelauf-%1-%2").arg(run).arg(i + 1);
+        QString text = QString::fromUtf8(line.text);
+        QJsonArray fragments;
+        if (line.kind == demo::Kind::EmoteWords) {
+            text = demo::withEmotes(text, emoteNames()).value_or(QStringLiteral("Hier stünden Emotes von BTTV, 7TV und FFZ."));
+        } else if (line.kind == demo::Kind::TwitchEmote && !youtube) {
+            const int times = line.twitchEmotes;
+            fragments.append(demo::fragment(QStringLiteral("text"), text + QLatin1Char(' ')));
+            for (int k = 0; k < times; ++k) {
+                if (k > 0)
+                    fragments.append(demo::fragment(QStringLiteral("text"), QStringLiteral(" ")));
+                fragments.append(demo::fragment(QStringLiteral("emote"), QString::fromLatin1(demo::kTwitchEmoteName),
+                                                QString::fromLatin1(demo::kTwitchEmoteId)));
+            }
+            text += QStringLiteral(" Kappa").repeated(times);
+        } else if (line.kind == demo::Kind::Gif && !youtube) {
+            fragments.append(demo::fragment(QStringLiteral("text"), text + QLatin1Char(' ')));
+            fragments.append(demo::fragment(QStringLiteral("gif"), QString::fromLatin1(demo::kGifId), {},
+                                            QString::fromLatin1(demo::kGifUrl)));
+            text += QLatin1Char(' ') + QString::fromLatin1(demo::kGifId);
+        }
+        if (fragments.isEmpty())
+            fragments.append(demo::fragment(QStringLiteral("text"), text));
+
+        QString code;
+        const QJsonObject event = youtube ? demo::youtubeMessage(messageId, viewer, text)
+                                          : demo::twitchMessage(messageId, viewer, text, fragments);
+        if (!send(event, &code)) {
+            if (code == QLatin1String(dss::err::kUnknownType)) {
+                err() << "Fehler: " << error << ". Kern mit --vorfuehrung starten.\n";
+                return kExitError;
+            }
+            if (youtube && !code.isEmpty()) {
+                // Bis P16 A11 kennt der Kern youtube.chat_message nicht
+                err() << "Hinweis: YouTube-Nachrichten weist der Kern ab (" << error << "); nur Twitch.\n";
+                youtubeUnknown = true;
+                continue;
+            }
+            err() << "Fehler: " << error << '\n';
+            return kExitError;
+        }
+        ++sent;
+        out() << QStringLiteral("Nachricht %1 von %2 (%3, %4)")
+                     .arg(i + 1)
+                     .arg(count)
+                     .arg(youtube ? QStringLiteral("YouTube") : QStringLiteral("Twitch"), QString::fromUtf8(viewer.name))
+              << '\n';
+        if (line.kind == demo::Kind::ToDelete && !toDelete)
+            toDelete = Sent{youtube, messageId, &viewer};
+        if (line.kind == demo::Kind::ToTimeout && !toTimeout)
+            toTimeout = Sent{youtube, messageId, &viewer};
+    }
+    if (sent == 0) {
+        err() << "Fehler: keine Nachricht gesendet.\n";
+        return kExitError;
+    }
+
+    // Moderation am Ende: eine Nachricht gelöscht, ein Zuschauer im Timeout (Plan 4.6)
+    QString code;
+    if (toDelete) {
+        pause();
+        const QJsonObject e = toDelete->youtube
+            ? demo::event(QStringLiteral("youtube.message_deleted"), QStringLiteral("youtube"), QString(),
+                          {{QStringLiteral("message_id"), toDelete->messageId}})
+            : demo::event(QStringLiteral("twitch.chat_message_deleted"), QStringLiteral("twitch"), QString(),
+                          {{QStringLiteral("message_id"), toDelete->messageId},
+                           {QStringLiteral("user_id"), QString::fromLatin1(toDelete->viewer->twitchId)}});
+        if (!send(e, &code)) {
+            err() << "Fehler: " << error << '\n';
+            return kExitError;
+        }
+        out() << "Nachricht von " << QString::fromUtf8(toDelete->viewer->name) << " gelöscht.\n";
+    }
+    if (toTimeout) {
+        pause();
+        const QJsonObject e = toTimeout->youtube
+            ? demo::event(QStringLiteral("youtube.user_banned"), QStringLiteral("youtube"), QString(),
+                          {{QStringLiteral("user_id"), QString::fromLatin1(toTimeout->viewer->youtubeId)},
+                           {QStringLiteral("ban_type"), QStringLiteral("temporary")},
+                           {QStringLiteral("duration_s"), 300}})
+            : demo::event(QStringLiteral("twitch.chat_user_cleared"), QStringLiteral("twitch"), QString(),
+                          {{QStringLiteral("user_id"), QString::fromLatin1(toTimeout->viewer->twitchId)}});
+        if (!send(e, &code)) {
+            err() << "Fehler: " << error << '\n';
+            return kExitError;
+        }
+        out() << "Timeout für " << QString::fromUtf8(toTimeout->viewer->name) << ".\n";
+    }
+    out() << "Probelauf fertig: " << sent << " Nachrichten.\n";
+    return kExitOk;
+}
+
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
@@ -1663,6 +2016,23 @@ int main(int argc, char *argv[])
         err() << "Fehler: --echt gilt nur für aktion-test, --zaehlen nur für variablen, --endgueltig und "
                  "--ueberschreiben nur für zuschauer-import.\n\n" << usageText();
         return kExitUsage;
+    }
+    // P16 A9: probelauf-chat
+    const bool demoChat = args.positional.first() == QLatin1String("probelauf-chat");
+    if (!demoChat && (args.demoPlatform || args.demoCount || args.demoIntervalMs)) {
+        err() << "Fehler: --plattform, --anzahl und --abstand gelten nur für probelauf-chat.\n\n" << usageText();
+        return kExitUsage;
+    }
+    if (demoChat) {
+        if (!args.dataDir.isEmpty() || args.follow || !args.eventTypes.isEmpty()) {
+            err() << "Fehler: probelauf-chat geht an den laufenden Kern (--verbindung wählt ihn), ohne "
+                     "--datenordner, --folgen und --typ.\n\n" << usageText();
+            return kExitUsage;
+        }
+        const int rc = runDemoChat(args);
+        out().flush();
+        err().flush();
+        return rc;
     }
     const bool events = args.positional.first() == QLatin1String("ereignisse");
     if (!events && (args.follow || !args.eventTypes.isEmpty())) {

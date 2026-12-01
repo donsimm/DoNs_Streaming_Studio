@@ -61,6 +61,8 @@ const QList<RequestRule> &requestRules()
         {msg::kGetQuotes, {}},
         {msg::kViewerImport, {{"path", Kind::String}, {"dry_run", Kind::Bool}, {"overwrite", Kind::Bool}}},
         {msg::kTestEvent, {{"event", Kind::Object}}},
+        {msg::kDemoEvent, {{"event", Kind::Object}}},
+        {msg::kGetDemoEmotes, {}},
     };
     return rules;
 }
@@ -607,6 +609,31 @@ bool parseViewerImportResult(const QJsonObject &message, ViewerImportResult *res
         r.written.append(v.toString());
     }
     *result = r;
+    return true;
+}
+
+QJsonObject demoEmotesMessage(qint64 requestId, const QStringList &names)
+{
+    QJsonObject o = typed(msg::kDemoEmotes);
+    o.insert(QStringLiteral("request_id"), double(requestId));
+    o.insert(QStringLiteral("names"), QJsonArray::fromStringList(names));
+    return o;
+}
+
+bool parseDemoEmotesMessage(const QJsonObject &message, QStringList *names, QString *error)
+{
+    QJsonArray list;
+    if (!checkType(message, msg::kDemoEmotes, error) || !requireArray(message, QStringLiteral("names"), &list, error))
+        return false;
+    QStringList r;
+    for (const QJsonValue &v : list) {
+        if (!v.isString()) {
+            *error = QStringLiteral("Feld names enthält einen Eintrag, der kein Text ist");
+            return false;
+        }
+        r.append(v.toString());
+    }
+    *names = r;
     return true;
 }
 

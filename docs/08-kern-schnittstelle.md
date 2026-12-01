@@ -6,7 +6,7 @@ Seit P08 kann das Fenster über die Schnittstelle **ändern** (Abschnitt «Ände
 
 ### Version 21 (P16 A5)
 
-Neu ist `overlay_chat` (Kern → Fenster, Abschnitt «Chat-Quelle»): der fertige Stand jeder Chat-Quelle, nach `hello` und bei jeder Änderung an alle. Ein Fenster der Version 20 übergeht die Nachricht und zeigt keinen Chat; die Seite bekommt denselben Stand als `event: chat`. Darum stieg die Version. Seit P16 A8 kennt `update_source` das Objekt `changes.chat` (ein Kern der Version 20 weist es als unbekannt ab).
+Neu ist `overlay_chat` (Kern → Fenster, Abschnitt «Chat-Quelle»): der fertige Stand jeder Chat-Quelle, nach `hello` und bei jeder Änderung an alle. Ein Fenster der Version 20 übergeht die Nachricht und zeigt keinen Chat; die Seite bekommt denselben Stand als `event: chat`. Darum stieg die Version. Seit P16 A8 kennt `update_source` das Objekt `changes.chat` (ein Kern der Version 20 weist es als unbekannt ab). Seit P16 A9 gibt es mit `dss-core --vorfuehrung` die Anfragen `demo_event` und `get_demo_emotes` (Antwort `demo_emotes`) und die Marke `demo` an Ereignissen (Abschnitt «Chat-Quelle», «Probelauf»).
 
 ### Version 20 (P16 G2)
 
@@ -579,6 +579,8 @@ Seit Version 19 (P15 d2): `camera.state_changed` (Herkunft `camera`, Feld `camer
 
 Seit P16 A1 (Version unverändert, nur neue Typen): Moderation im Chat, Herkunft `twitch`, kein Auslöser. `twitch.chat_message_deleted` mit `message_id` und `user_id` (eine Nachricht gelöscht, aus `channel.chat.message_delete`), `twitch.chat_user_cleared` mit `user_id` (Bann oder Timeout: alle Nachrichten des Zuschauers weg, aus `channel.chat.clear_user_messages`) und `twitch.chat_cleared` ohne Felder (ganzer Chat geleert, aus `channel.chat.clear`). `user_id` ist `target_user_id` von Twitch.
 
+Seit P16 A9 (Version unverändert): Marke `demo` in `data`. Sie darf an jedem Typ stehen, nur mit dem Wert `true` (sonst abgewiesen), und kennzeichnet ein Ereignis des Probelaufs (`demo_event`, Abschnitt «Chat-Quelle», «Probelauf»). Das Aktionssystem übergeht solche Ereignisse (kein Auslöser, kein Lauf, kein Eintrag in `zuschauer.json`), ebenso das Merken der Zuschauer für `twitch.first_message`.
+
 **Bestellen:** Ohne `subscribe_events` schickt der Kern einer Verbindung keine Ereignisse. Filter sind genaue Typen oder Vorsilben mit Punkt am Ende (`twitch.`); ein Filter, zu dem es keinen Typ gibt, wird abgewiesen. Eine neue Bestellung ersetzt die alte. Mit `history: true` kommt zuerst `event_history` mit den passenden Ereignissen aus dem Verlauf (älteste zuerst); ein Ereignis aus diesem Verlauf kommt danach nicht noch einmal als `event`.
 
 **Gegendruck:** Liegen bei einer Verbindung mehr als 1 MiB ungesendet (`bytesToWrite`), verwirft der Kern weitere Ereignisse für sie und schreibt «Ereignisse: <Programm> liest nicht …» ins Protokoll. Sobald sie wieder unter 1 MiB ist, schickt er einmal `events_dropped` mit der Anzahl und danach wieder `event`. Ein hängendes Fenster bremst den Kern so nicht. Andere Nachrichten (`overlay_changed`, `stats`, …) verwirft er nicht.
@@ -626,6 +628,8 @@ Das Aktionssystem (Chat-Bot, Plan `docs/archiv/prompts/P14-chatbot.md`, Abschnit
 | `get_quotes` | – | `quotes` mit `quotes` |
 | `viewer_import` | `path` (absoluter Pfad des Exports von Streamer.bot, meist `<Datenordner>/import/export`), `dry_run`, `overwrite` (seit Version 17) | `viewer_import_result` mit `dry_run`, `report` (Bericht auf Deutsch, nur Anzahlen und Namen von Variablen, keine Namen, IDs oder Werte von Zuschauern), `written` (geschriebene Dateien, Probelauf leer), `backup` (Ordner der Sicherung relativ zum Datenordner, zum Beispiel `import/sicherung-20261116-120000`, oder `null`). Abschnitt «Zuschauer-Import» |
 | `test_event` | `event` (wie in `event`) | nur mit `dss-core --testereignisse` (Tests): legt das Ereignis auf den Fluss; sonst `change_result` `unknown_type` |
+| `demo_event` | `event` (wie in `event`) | seit P16 A9, nur mit `dss-core --vorfuehrung` (Probelauf ohne Konten): setzt `data.demo` = `true` und legt das Ereignis auf den Fluss; sonst `change_result` `unknown_type`. Abschnitt «Chat-Quelle», «Probelauf» |
+| `get_demo_emotes` | – | seit P16 A9, nur mit `dss-core --vorfuehrung`: `demo_emotes` mit `names` (Namen der globalen Emotes von BTTV, 7TV und FFZ, wie der Kern sie erkennt, animierte zuerst, ohne Zero-Width, höchstens 40; leer, solange keine Liste geladen ist); sonst `change_result` `unknown_type` |
 
 Codes: `rejected` (ungültig), `actions_file_error` (Datei ungültig), `save_failed`, `unknown_action`, `unknown_run`, `actions_unavailable`, `invalid_message` (Feld fehlt oder falsche Art).
 
@@ -1058,6 +1062,12 @@ Zeichnen (P16 A6, Editor `src/render/chatrenderer.cpp`, Test `tst_chatzeichner`;
 Seite (P16 A7, `web/chat.js`, gleiche Formeln): je Quelle ein SVG in der Grösse des Kastens; Text als SVG-Text mit derselben Schriftdatei (`FontFace` ohne Angabe von Gewicht und Stil, Gewicht aus der Datei), Emotes und GIFs als SVG-Bild von `…/chat-bild/<key>` (gestreckt; animierte spielt der Browser selbst ab), Symbol von `…/symbol/…` mit der Grösse der Datei wie Qt (`width`/`height`, sonst `viewBox`). Schatten als SVG-Filter auf alle Nachrichten zusammen (Alpha, `feGaussianBlur` mit `stdDeviation` 1,5, `feOffset` 1 px, Deckkraft 55 %, Bereich = Kasten), Symbole ohne Schatten darüber. Bild für Bild (`requestAnimationFrame`) nur, solange etwas ein- oder ausblendet oder nachrückt. Neue Nachrichten baut die Seite einmal, danach ändert sie nur Lage und Deckkraft. Für Prüfungen: `window.dssState.chat` (Anzahl empfangener `chat`), `window.dssChat.ready()` (Schriften und Symbole entschieden, alle Bilder geladen oder gescheitert, nichts blendet ein).
 
 Abweichung Seite–Editor (Bildvergleich «Chat» in `tst_bildvergleich`, Qt WebEngine 6.8.2, 10 Läufe am 2026-12-01, alle gleich): mit Schatten Mittel 1,631, grösste Abweichung ausserhalb der Kanten 9, über 32 an Kanten 14,03 %; ohne Schatten 1,641, 0, 14,44 %. Der Schatten selbst weicht also höchstens um 9 von 255 ab. Grenze «Chat» 2,1 / 12 / 19 %. Textstücke zeichnet Chromium höchstens 0,01 % breiter, als der Kern rechnet (Reserve beim Umbruch 3,09 %).
+
+### Probelauf (P16 A9)
+
+Vorführen und Prüfen ohne Konten (Plan 4.6). `dss-core --vorfuehrung` erlaubt `demo_event` und `get_demo_emotes` (Abschnitt «Aktionen»), auch ausserhalb der Tests. Jedes Ereignis aus `demo_event` trägt `data.demo` = `true`; die Chat-Quellen zeigen es wie ein echtes, das Aktionssystem übergeht es, auch wenn ein Konto angemeldet ist. Nichts geht an Twitch oder YouTube. Code: `src/core/actionservice.cpp` (`handleTestEvent`, `onEvent`), `ChatCore::demoEmoteNames`, `src/cli/main.cpp` (`runDemoChat`). Tests: `tst_kernaktionen` (`demoEventTriggersNothing`), `tst_kernchat` (`demoRun`).
+
+`dss-cli probelauf-chat [--plattform twitch|youtube|beide] [--anzahl N] [--abstand MS]` (Standard `twitch`, 12, 1500 ms) schickt nachgestellte Nachrichten erfundener Zuschauer aus einer festen Vorlage (wiederholt, wenn `N` grösser ist): Twitch-Emote `Kappa` als Fragment, Wörter aus `get_demo_emotes` (der Kern lädt die Listen erst mit einer Chat-Quelle; `dss-cli` wartet bis 3 s, sonst Text ohne diese Emotes), ein GIF (`https://media1.giphy.com/media/dss-probelauf/giphy.gif`, erfunden: nur ein Testserver mit `--emote-testserver` liefert es), lange Texte mit Umlauten zum Umbruch, eine Nachricht ohne eigene Namensfarbe. Am Ende löscht er eine Nachricht (`twitch.chat_message_deleted` bzw. `youtube.message_deleted`) und schickt einen Zuschauer in den Timeout (`twitch.chat_user_cleared` bzw. `youtube.user_banned`). Mit `beide` wechseln die Plattformen ab. YouTube-Ereignisse (Typen aus Plan 3.5) weist der Kern bis P16 A11 ab; `dss-cli` meldet das einmal und schickt dann nur Twitch. Ohne `--vorfuehrung`: Exit-Code 1.
 
 ## Laufzustand (P14 d)
 

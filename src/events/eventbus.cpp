@@ -108,6 +108,12 @@ QString EventBus::validate(const Event &event)
         expected.insert(name);
     }
     for (auto it = event.data.begin(); it != event.data.end(); ++it) {
+        // P16 A9: Marke des Probelaufs an jedem Typ, nur true
+        if (it.key() == QLatin1String(kDemoField)) {
+            if (it.value() != QJsonValue(true))
+                return QStringLiteral("Feld «%1» ist nicht true").arg(it.key());
+            continue;
+        }
         if (!expected.contains(it.key()))
             return QStringLiteral("Feld «%1» gehört nicht zum Typ").arg(it.key());
     }

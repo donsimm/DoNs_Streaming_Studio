@@ -597,8 +597,9 @@ if(DSS_CORE_OVERLAY_SERVER AND DSS_CORE_ACTIONS)
   target_link_libraries(tst_kernchat PRIVATE dss_common dss_warnings Qt6::Test Qt6::Network)
   target_compile_definitions(tst_kernchat PRIVATE DSS_CORE_BIN="$<TARGET_FILE:dss-core>"
     DSS_TEST_EMOTES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/emotes"
-    DSS_SYMBOL_DIR="${PROJECT_SOURCE_DIR}/src/app/symbole")
-  add_dependencies(tst_kernchat dss-core)
+    DSS_SYMBOL_DIR="${PROJECT_SOURCE_DIR}/src/app/symbole"
+    DSS_CLI_BIN="$<TARGET_FILE:dss-cli>") # A9: dss-cli probelauf-chat
+  add_dependencies(tst_kernchat dss-core dss-cli)
   add_test(NAME tst_kernchat COMMAND tst_kernchat)
 endif()
 # A4: Zeilenumbruch im Kern (ChatLayout, ohne Qt Gui) und Messung der Abweichung zu Qt; Qt Gui nur

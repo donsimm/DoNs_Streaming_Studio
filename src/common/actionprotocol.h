@@ -71,6 +71,12 @@ inline constexpr char kGetQuotes[] = "get_quotes";
 inline constexpr char kViewerImport[] = "viewer_import";
 // Nur mit dss-core --testereignisse (Tests): Ereignis auf den Fluss legen
 inline constexpr char kTestEvent[] = "test_event";
+// P16 A9, nur mit dss-core --vorfuehrung (Probelauf ohne Konten, Plan P16 4.6): Ereignis mit der
+// Marke demo auf den Fluss legen (Antwort change_result) bzw. Namen der geladenen globalen Emotes
+// von BTTV, 7TV und FFZ erfragen (Antwort demo_emotes)
+inline constexpr char kDemoEvent[] = "demo_event";
+inline constexpr char kGetDemoEmotes[] = "get_demo_emotes";
+inline constexpr char kDemoEmotes[] = "demo_emotes";
 } // namespace msg
 
 namespace err {
@@ -196,5 +202,10 @@ struct ViewerImportResult
 };
 QJsonObject viewerImportResultMessage(qint64 requestId, const ViewerImportResult &result);
 bool parseViewerImportResult(const QJsonObject &message, ViewerImportResult *result, QString *error);
+
+// demo_emotes (P16 A9): names = Namen der globalen Emotes, animierte zuerst; leer, solange keine
+// Liste geladen ist (der Kern lädt sie erst mit einer Chat-Quelle)
+QJsonObject demoEmotesMessage(qint64 requestId, const QStringList &names);
+bool parseDemoEmotesMessage(const QJsonObject &message, QStringList *names, QString *error);
 
 } // namespace dss

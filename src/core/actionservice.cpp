@@ -582,8 +582,14 @@ void ActionService::handleRequest(const QJsonObject &message, const Reply &reply
         reply(dss::quotesMessage(id, m_quotes));
     } else if (type == QLatin1String(dss::msg::kViewerImport)) {
         handleViewerImport(request, reply);
-    } else if (type == QLatin1String(dss::msg::kTestEvent)) {
+    } else if (type == QLatin1String(dss::msg::kTestEvent) || type == QLatin1String(dss::msg::kDemoEvent)) {
         handleTestEvent(request, reply);
+    } else if (type == QLatin1String(dss::msg::kGetDemoEmotes)) {
+        if (!m_options.demoEvents)
+            reply(result(id, false, QString::fromLatin1(dss::err::kUnknownType),
+                         QStringLiteral("get_demo_emotes gibt es nur mit dss-core --vorfuehrung")));
+        else
+            reply(dss::demoEmotesMessage(id, m_options.demoEmotes ? m_options.demoEmotes() : QStringList()));
     }
 }
 
@@ -903,9 +909,11 @@ void ActionService::handleChatSend(const dss::ActionsRequest &request, const Rep
 
 void ActionService::handleTestEvent(const dss::ActionsRequest &request, const Reply &reply)
 {
-    if (!m_options.testEvents) {
+    const bool demo = request.type == QLatin1String(dss::msg::kDemoEvent);
+    if (demo ? !m_options.demoEvents : !m_options.testEvents) {
         reply(result(request.requestId, false, QString::fromLatin1(dss::err::kUnknownType),
-                     QStringLiteral("test_event gibt es nur mit dss-core --testereignisse")));
+                     demo ? QStringLiteral("demo_event gibt es nur mit dss-core --vorfuehrung")
+                          : QStringLiteral("test_event gibt es nur mit dss-core --testereignisse")));
         return;
     }
     dss::events::Event event;
@@ -914,6 +922,9 @@ void ActionService::handleTestEvent(const dss::ActionsRequest &request, const Re
         reply(rejected(request.requestId, error));
         return;
     }
+    // P16 A9 (Plan 4.6): jedes Ereignis des Probelaufs trägt die Marke, auch wenn sie fehlte
+    if (demo)
+        event.data.insert(QLatin1String(dss::events::kDemoField), true);
     if (!m_bus->publish(event)) {
         reply(rejected(request.requestId, dss::events::EventBus::validate(event)));
         return;
@@ -925,6 +936,10 @@ void ActionService::handleTestEvent(const dss::ActionsRequest &request, const Re
 
 void ActionService::onEvent(const dss::events::Event &event)
 {
+    // P16 A9 (Plan 4.6): Ereignisse des Probelaufs lösen nichts aus (kein Auslöser, kein «Chat
+    // senden») und kommen nicht in zuschauer.json, auch wenn ein Konto angemeldet ist
+    if (dss::events::isDemo(event))
+        return;
     // Zuschauer nachführen (Plan 2.10): nur Login und Anzeigename
     if (event.type == QLatin1String(dss::actions::kTriggerChatMessage))
         noteViewer(event.data.value(QStringLiteral("user_id")).toString(),

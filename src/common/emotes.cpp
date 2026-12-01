@@ -421,6 +421,12 @@ int EmoteIndex::count(EmoteProvider provider) const
     return int(m_lists[channel].size() + m_lists[listIndex(provider, false)].size());
 }
 
+QList<Emote> EmoteIndex::list(EmoteProvider provider, bool channel) const
+{
+    const int index = listIndex(provider, channel);
+    return index < 0 ? QList<Emote>() : m_lists[index];
+}
+
 QList<ChatFragment> chatFragments(const QJsonValue &fragments)
 {
     QList<ChatFragment> out;

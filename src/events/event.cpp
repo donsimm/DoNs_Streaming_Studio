@@ -2,6 +2,11 @@
 
 namespace dss::events {
 
+bool isDemo(const Event &event)
+{
+    return event.data.value(QLatin1String(kDemoField)).toBool();
+}
+
 QJsonObject eventToJson(const Event &event)
 {
     return QJsonObject{

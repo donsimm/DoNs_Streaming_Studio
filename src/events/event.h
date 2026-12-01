@@ -22,6 +22,11 @@ struct Event
     bool operator==(const Event &) const = default;
 };
 
+// P16 A9: Marke des Probelaufs in data (dss-core --vorfuehrung, demo_event). Darf an jedem Typ
+// stehen, nur mit dem Wert true; das Aktionssystem übergeht solche Ereignisse.
+inline constexpr char kDemoField[] = "demo";
+bool isDemo(const Event &event);
+
 // Form in der Schnittstelle (docs/08, «Ereignisfluss»): id, type, origin, time (ISO 8601, UTC, ms),
 // origin_id, data.
 QJsonObject eventToJson(const Event &event);

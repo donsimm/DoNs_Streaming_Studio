@@ -82,6 +82,12 @@ public:
     // Nach Änderungen an den Overlays (Kasten, Schrift, Grösse, Quelle neu oder gelöscht)
     void overlaysChanged();
 
+    // P16 A9, Probelauf (get_demo_emotes): Namen der globalen Emotes von BTTV, 7TV und FFZ, wie sie
+    // der Index erkennt, animierte zuerst, ohne Zero-Width, höchstens kDemoEmoteNames. Startet das
+    // Laden der Listen, wenn es eine Chat-Quelle gibt; bis sie da sind, leer.
+    static constexpr int kDemoEmoteNames = 40;
+    QStringList demoEmoteNames();
+
 signals:
     // P16 A5: der Stand der Chat-Quellen dieses Overlays hat sich geändert (nicht bei blossem
     // Altern: Ein- und Ausblenden rechnen die Zeichner aus age_ms)
