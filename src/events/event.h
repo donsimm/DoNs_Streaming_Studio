@@ -10,6 +10,10 @@
 
 namespace dss::events {
 
+// P16 B9 (Plan 4.6): Marke des Probelaufs in data, bei jedem Typ erlaubt (nur true). Solche
+// Ereignisse gehen nie nach Twitch (kein PATCH der Farbwahl). P16 A9 übernimmt.
+inline constexpr char kDemoField[] = "demo";
+
 struct Event
 {
     QUuid id;          // vom Fluss vergeben, wenn leer

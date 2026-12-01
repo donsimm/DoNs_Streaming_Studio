@@ -145,6 +145,7 @@ const char *const kUsageTemplate =
     "  kamera-aufruf METHODE PFAD [JSON]\n"
     "  farbwahl\n"
     "  farbwahl-zuruecksetzen\n"
+    "  probelauf-farbe FARBE [PUNKTE] [--anzahl N] [--abstand MS]\n"
     "\n"
     "--wiederholen: Video am Ende wieder von vorne (ohne: nicht wiederholen).\n"
     "--am-ende-anhalten: letztes Bild am Ende stehen lassen (ohne beides: Quelle wird leer).\n"
@@ -208,10 +209,14 @@ const char *const kUsageTemplate =
     "Farbwahl mit Kanalpunkten (P16, über den laufenden Kern):\n"
     "farbwahl: Ziel, Punkte je Farbe, Belohnungen auf Twitch, Kosten und Halbwertszeit.\n"
     "farbwahl-zuruecksetzen: Punkte und Ziel leeren (ohne Rückfrage); Belohnungen bleiben.\n"
+    "probelauf-farbe: nachgestellte Einlösungen für FARBE (rot, orange, gruen, tuerkis, blau, violett)\n"
+    "mit je PUNKTE Kanalpunkten (ohne: Kosten aus kern.ini), --anzahl Mal (Standard 1, höchstens\n"
+    "100) im --abstand MS (Standard 1000, 0 bis 60000). Nur mit dss-core --vorfuehrung; nichts geht\n"
+    "nach Twitch (die Einlösungen tragen die Marke demo und werden nie erledigt).\n"
     "Ohne --verbindung: Verbindung des Kerns dieser Version ($XDG_RUNTIME_DIR/%1/kern.sock).\n"
     "Exit-Code: 0 = erfolgreich, 1 = Fehler, 2 = falscher Aufruf, 3 = Kern läuft (Datenordner\n"
     "gesperrt), 4 = Kern läuft nicht (einstellung-port, einstellung-adresse, Medien ändern, live,\n"
-    "ereignisse, Aktionssystem, Kamera-Dienst, Farbwahl).\n";
+    "ereignisse, Aktionssystem, Kamera-Dienst, Farbwahl, Probelauf).\n";
 
 // Hilfe mit Datenordner und Einheit dieser Version (P10a, Teil B)
 QString usageText()
@@ -242,6 +247,8 @@ struct Arguments
     bool importFinal = false;    // P14 z1b: zuschauer-import --endgueltig
     bool importOverwrite = false; // P14 z1b: zuschauer-import --ueberschreiben
     std::optional<QString> sourceKind; // P16 G2: quelle-neu --art chat|hintergrund
+    std::optional<int> demoCount;      // P16 B9: probelauf-farbe --anzahl
+    std::optional<int> demoIntervalMs; // P16 B9: probelauf-farbe --abstand
     QStringList positional; // Befehl und seine Argumente
 };
 
@@ -319,6 +326,19 @@ bool parseArguments(const QStringList &args, Arguments *result, QString *error)
                 return false;
             }
             result->eventTypes.append(args.at(++i));
+        } else if (a == QLatin1String("--anzahl") || a == QLatin1String("--abstand")) { // P16 B9
+            if (i + 1 >= args.size()) {
+                *error = QStringLiteral("%1 braucht eine Zahl.").arg(a);
+                return false;
+            }
+            const QString value = args.at(++i);
+            bool ok = false;
+            const int number = value.toInt(&ok);
+            if (!ok) {
+                *error = QStringLiteral("%1 «%2» ist keine ganze Zahl.").arg(a, value);
+                return false;
+            }
+            (a == QLatin1String("--anzahl") ? result->demoCount : result->demoIntervalMs) = number;
         } else if (a.startsWith(QLatin1String("--"))) {
             *error = QStringLiteral("Unbekannte Option %1.").arg(a);
             return false;
@@ -1678,6 +1698,102 @@ int runColorVote(const Arguments &args)
     return kExitOk;
 }
 
+// P16 B9 (Plan 5.5): probelauf-farbe legt nachgestellte twitch.reward_redeemed mit der Marke demo auf den
+// Fluss, mit den festen Kennungen aus demoRewardId. Bis A9 über test_event (dss-core --vorfuehrung erlaubt
+// es); P16 A9 übernimmt mit demo_event.
+int runColorDemo(const Arguments &args)
+{
+    const QStringList &a = args.positional;
+    if (a.size() < 2 || a.size() > 3) {
+        err() << "Fehler: probelauf-farbe braucht FARBE und höchstens PUNKTE.\n\n" << usageText();
+        return kExitUsage;
+    }
+    std::optional<dss::VoteColor> color;
+    for (dss::VoteColor c : dss::kVoteColors) {
+        const QString name = dss::voteColorName(c).toLower();
+        QString ascii = name;
+        ascii.replace(QStringLiteral("ü"), QStringLiteral("ue"));
+        if (a.at(1).toLower() == name || a.at(1).toLower() == ascii)
+            color = c;
+    }
+    if (!color) {
+        err() << "Fehler: Farbe «" << a.at(1) << "» unbekannt (rot, orange, gruen, tuerkis, blau, violett).\n";
+        return kExitUsage;
+    }
+    std::optional<int> points;
+    if (a.size() == 3) {
+        bool ok = false;
+        points = a.at(2).toInt(&ok);
+        if (!ok || *points < 1 || *points > dss::kColorVoteMaxCost) {
+            err() << "Fehler: PUNKTE «" << a.at(2) << "»: erlaubt sind 1 bis " << dss::kColorVoteMaxCost << ".\n";
+            return kExitUsage;
+        }
+    }
+    const int count = args.demoCount.value_or(1);
+    const int intervalMs = args.demoIntervalMs.value_or(1000);
+    if (count < 1 || count > 100 || intervalMs < 0 || intervalMs > 60000) {
+        err() << "Fehler: --anzahl 1 bis 100, --abstand 0 bis 60000 ms.\n";
+        return kExitUsage;
+    }
+    const QString socketPath = args.connection.isEmpty() ? dss::defaultConnectionPath() : args.connection;
+    dss::CoreSession session;
+    QString error;
+    bool notRunning = false;
+    if (!session.open(socketPath, QStringLiteral("dss-cli"), &error, &notRunning)) {
+        err() << "Fehler: " << error << ".\n";
+        if (!notRunning)
+            return kExitError;
+        err() << "Kern starten:  systemctl --user start " << dss::coreUnitName() << '\n';
+        return kExitCoreNotRunning;
+    }
+    if (!points) { // Kosten aus kern.ini (color_vote nach hello)
+        const std::optional<QJsonObject> message = session.waitForMessage(QString::fromLatin1(dss::msg::kColorVote), &error);
+        dss::ColorVoteInfo info;
+        if (!message || !dss::parseColorVoteMessage(*message, &info, &error)) {
+            err() << "Fehler: " << error << '\n';
+            return kExitError;
+        }
+        points = info.cost;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (i > 0)
+            QThread::msleep(intervalMs);
+        dss::events::Event event;
+        event.id = QUuid::createUuid();
+        event.type = QStringLiteral("twitch.reward_redeemed");
+        event.time = QDateTime::currentDateTimeUtc();
+        event.data = {{QStringLiteral("redemption_id"), QStringLiteral("vorfuehrung-") + QUuid::createUuid().toString(QUuid::WithoutBraces)},
+                      {QStringLiteral("user_id"), QStringLiteral("0")},
+                      {QStringLiteral("user_login"), QStringLiteral("vorfuehrung")},
+                      {QStringLiteral("user_name"), QStringLiteral("Vorführung")},
+                      {QStringLiteral("user_input"), QString()},
+                      {QStringLiteral("reward_id"), dss::demoRewardId(*color)},
+                      {QStringLiteral("reward_title"), QStringLiteral("Farbe: ") + dss::voteColorName(*color)},
+                      {QStringLiteral("reward_cost"), *points},
+                      {QStringLiteral("status"), QStringLiteral("unfulfilled")},
+                      {QLatin1String(dss::events::kDemoField), true}};
+        const std::optional<QJsonObject> reply =
+            session.actionsRequest(QString::fromLatin1(dss::msg::kTestEvent), {{QStringLiteral("event"), dss::events::eventToJson(event)}},
+                                   QString::fromLatin1(dss::msg::kChangeResult), &error);
+        dss::ChangeResult r;
+        if (!reply || !dss::parseChangeResult(*reply, &r, &error)) {
+            err() << "Fehler: " << error << '\n';
+            return kExitError;
+        }
+        if (!r.ok) {
+            if (r.code == QLatin1String(dss::err::kUnknownType))
+                err() << "Fehler: Probelauf nur mit dss-core --vorfuehrung.\n";
+            else
+                err() << "Fehler: " << r.message << '\n';
+            return kExitError;
+        }
+        out() << "Einlösung " << (i + 1) << " von " << count << ": " << dss::voteColorName(*color) << ", " << *points
+              << " Punkte\n";
+        out().flush();
+    }
+    return kExitOk;
+}
+
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
@@ -1701,6 +1817,10 @@ int main(int argc, char *argv[])
     }
     if (args.positional.isEmpty()) {
         err() << "Fehler: Befehl fehlt.\n\n" << usageText();
+        return kExitUsage;
+    }
+    if ((args.demoCount || args.demoIntervalMs) && args.positional.first() != QLatin1String("probelauf-farbe")) {
+        err() << "Fehler: --anzahl und --abstand gelten nur für probelauf-farbe.\n\n" << usageText();
         return kExitUsage;
     }
 
@@ -1755,6 +1875,18 @@ int main(int argc, char *argv[])
             return kExitUsage;
         }
         const int rc = runColorVote(args);
+        out().flush();
+        err().flush();
+        return rc;
+    }
+    // P16 B9
+    if (args.positional.first() == QLatin1String("probelauf-farbe")) {
+        if (!args.dataDir.isEmpty()) {
+            err() << "Fehler: --datenordner gilt nicht für den Probelauf (er läuft im Kern; "
+                     "--verbindung wählt ihn).\n\n" << usageText();
+            return kExitUsage;
+        }
+        const int rc = runColorDemo(args);
         out().flush();
         err().flush();
         return rc;

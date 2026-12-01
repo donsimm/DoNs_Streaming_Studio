@@ -44,6 +44,11 @@ std::optional<VoteColor> voteColorFromKey(const QString &key);
 QString voteColorName(VoteColor color); // "Rot", "Orange", "Grün", "Türkis", "Blau", "Violett"
 double voteColorHue(VoteColor color);   // 25, 60, 145, 195, 255, 305
 
+// P16 B9 (Plan 5.5): feste Kennung einer Farbe im Probelauf (dss-cli probelauf-farbe), «vorfuehrung-red»
+// usw. Der Kern nimmt sie nur bei Ereignissen mit der Marke demo als diese Farbe an.
+QString demoRewardId(VoteColor color);
+std::optional<VoteColor> voteColorForDemoReward(const QString &rewardId);
+
 // Herkunft einer Belohnung auf Twitch: vom Studio angelegt oder fremd (gleicher Titel schon da)
 enum class RewardOrigin { Studio, Foreign };
 QString rewardOriginKey(RewardOrigin origin); // "studio", "foreign"

@@ -174,8 +174,11 @@ int main(int argc, char *argv[])
         QStringLiteral("testereignisse"),
         QStringLiteral("Nachricht test_event erlauben: Ereignisse vom Fenster auf den Ereignisfluss "
                        "(nur für Tests)."));
+    // P16 B9: Probelauf Farbe (Plan 5.5) über test_event mit der Marke demo; P16 A9 übernimmt
+    const QCommandLineOption demoOption(QStringLiteral("vorfuehrung"), QStringLiteral("Probelauf ohne Konten erlauben."));
     parser.addOption(inUseOption);
     parser.addOption(testEventsOption);
+    parser.addOption(demoOption);
 #if DSS_CORE_TWITCH
     // P13 (Plan 2.6): Testserver statt id.twitch.tv, api.twitch.tv und eventsub.wss.twitch.tv. Nur
     // http://127.0.0.1:PORT, damit die Option kein Token an einen fremden Rechner schicken kann.
@@ -368,7 +371,7 @@ int main(int argc, char *argv[])
         actionOptions.inUseSocket = dss::defaultConnectionPath(dss::Edition::Installed);
     if (QFileInfo(actionOptions.inUseSocket).absoluteFilePath() == QFileInfo(socketPath).absoluteFilePath())
         actionOptions.inUseSocket.clear(); // nie sich selbst prüfen
-    actionOptions.testEvents = parser.isSet(testEventsOption);
+    actionOptions.testEvents = parser.isSet(testEventsOption) || parser.isSet(demoOption); // P16 A9 übernimmt
 #if DSS_CORE_TWITCH
     // c1a: Chat senden über Twitch; nach twitch angelegt, also vor ihm zerstört
     TwitchChatTransport chatTransport(&twitch);

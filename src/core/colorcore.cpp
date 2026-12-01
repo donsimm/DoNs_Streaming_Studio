@@ -9,6 +9,8 @@
 //   gleichem Titel zählt nur (Twitch erlaubt das Erledigen nur der App, die sie angelegt hat).
 // - Nachholen (Kanal angemeldet): offene Einlösungen (UNFULFILLED) der eigenen Belohnungen mit ihrem
 //   Zeitpunkt zählen und erledigen; counted verhindert doppeltes Zählen.
+// B9: Probelauf (Plan 5.5): Einlösungen mit der Marke demo zählen wie echte, auch mit den festen
+// Kennungen aus demoRewardId, werden aber nie auf Twitch erledigt (kein PATCH).
 // - Erstes Ziel ohne früheres: kein Übergang (from_hue = hue), weil der Farbton der Quelle je Quelle
 //   verschieden sein kann; jedes weitere Ziel beginnt beim gerade gezeigten Farbton.
 
@@ -216,7 +218,11 @@ void CoreService::onColorRedeemed(const dss::events::Event &event)
 {
     ColorCoreState &c = *m_color;
     const QString rewardId = event.data.value(QStringLiteral("reward_id")).toString();
-    const std::optional<dss::VoteColor> color = c.vote.colorForReward(rewardId);
+    // B9: Probelauf (Marke demo): auch die festen Kennungen aus demoRewardId zählen
+    const bool demo = event.data.value(QLatin1String(dss::events::kDemoField)).toBool();
+    std::optional<dss::VoteColor> color = c.vote.colorForReward(rewardId);
+    if (!color && demo)
+        color = dss::voteColorForDemoReward(rewardId);
     if (!color)
         return; // keine Belohnung der Farbwahl
     const QString redemptionId = event.data.value(QStringLiteral("redemption_id")).toString();
@@ -228,11 +234,14 @@ void CoreService::onColorRedeemed(const dss::events::Event &event)
                  static_cast<long long>(cost));
         return;
     }
-    qInfo("Farbwahl: Einlösung %s, %s, %lld Punkte",
+    qInfo("Farbwahl: %s %s, %s, %lld Punkte", demo ? "Probelauf-Einlösung" : "Einlösung",
           result == dss::ColorVote::AddResult::Counted ? "gezählt" : "schon gezählt",
           qPrintable(dss::voteColorKey(*color)), static_cast<long long>(cost));
     if (result == dss::ColorVote::AddResult::Counted)
         recalcColorVote();
+    // B9 (Plan 5.5): Probelauf geht nie nach Twitch, kein PATCH
+    if (demo)
+        return;
     // Entscheid Lotse 11: zählen, dann erledigen (auch bei Duplicate); fremde Belohnungen nicht.
     if (c.vote.data().rewards.value(*color).origin == dss::RewardOrigin::Studio
         && event.data.value(QStringLiteral("status")).toString() == QLatin1String("unfulfilled"))

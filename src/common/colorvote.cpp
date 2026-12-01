@@ -116,6 +116,20 @@ QString voteColorName(VoteColor color)
     return {};
 }
 
+QString demoRewardId(VoteColor color)
+{
+    return QStringLiteral("vorfuehrung-") + voteColorKey(color);
+}
+
+std::optional<VoteColor> voteColorForDemoReward(const QString &rewardId)
+{
+    for (VoteColor color : kVoteColors) {
+        if (demoRewardId(color) == rewardId)
+            return color;
+    }
+    return std::nullopt;
+}
+
 double voteColorHue(VoteColor color)
 {
     // Plan 5.3, Farbtöne in OKLCH

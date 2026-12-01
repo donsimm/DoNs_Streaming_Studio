@@ -8,11 +8,14 @@
 // - Neustart behält den Stand (farbwahl.json); offene Einlösungen werden beim Anmelden nachgeholt
 //   (über mehrere Seiten) und erledigt; neue Kosten gehen an die eigenen Belohnungen auf Twitch;
 // - color_vote_reset und dss-cli farbwahl / farbwahl-zuruecksetzen;
-// - ungültige farbwahl.json: gemeldet, nicht überschrieben, Zurücksetzen abgewiesen.
+// - ungültige farbwahl.json: gemeldet, nicht überschrieben, Zurücksetzen abgewiesen;
+// - P16 B9: Probelauf (--vorfuehrung, Marke demo, dss-cli probelauf-farbe) zählt, erledigt nie.
 // Eigener Datenordner, eigener Ordner der Einstellungen; das Token legt systemd-creds --user ab (wie
 // tst_kerntwitch).
 
+#include "actionprotocol.h"
 #include "colorvote.h"
+#include "event.h"
 #include "prozesshilfe.h"
 #include "protocol.h"
 #include "twitchtestserver.h"
@@ -366,6 +369,92 @@ private slots:
         QCOMPARE(saved.rewards.size(), 6);
     }
 
+    // P16 B9 (Plan 5.5): Probelauf mit --vorfuehrung. Einlösungen mit der Marke demo zählen (auch mit den
+    // festen Kennungen vorfuehrung-…), werden aber nie erledigt; eine echte daneben schon (Gegenprobe).
+    void demoCountsWithoutPatch()
+    {
+        TwitchTestServer server;
+        server.deviceInterval = 1;
+        QVERIFY(server.start());
+        const QStringList args{QStringLiteral("--twitch-testserver"), server.baseUrl().toString(),
+                               QStringLiteral("--vorfuehrung")};
+        QTemporaryDir data;
+        const auto runtime = testhelp::runtimeDir();
+        QVERIFY(data.isValid() && runtime->isValid());
+        const QString socketPath = runtime->filePath(QStringLiteral("kern.sock"));
+        Core core(data.path(), socketPath, twitchConfigHome(), args);
+        QVERIFY2(core.waitForLog(QStringLiteral("Twitch: eingeschaltet")), qPrintable(core.log()));
+        Window window;
+        QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
+        window.send(twitchAccountRequestMessage(msg::kTwitchLoginStart, {1, QStringLiteral("channel")}));
+        QVERIFY(QTest::qWaitFor([&] { return server.approveLatest(kChannelUser); }, kWait));
+        QTRY_COMPARE_WITH_TIMEOUT(window.twitchConnection(), QStringLiteral("connected"), kWait);
+        window.send(colorVoteRequestMessage(msg::kColorRewardsCreate, 2));
+        QTRY_VERIFY_WITH_TIMEOUT(window.result(2).has_value(), kWait);
+        QVERIFY2(window.result(2)->ok, qPrintable(window.result(2)->message));
+        const QString redId = rewardTitled(server, QStringLiteral("Farbe: Rot"))->id;
+
+        const auto redeemed = [&](const QString &id, const QString &rewardId, int cost, std::optional<bool> demo) {
+            QJsonObject d{{QStringLiteral("redemption_id"), id}, {QStringLiteral("user_id"), QStringLiteral("1")},
+                          {QStringLiteral("user_login"), QStringLiteral("zuschauer")}, {QStringLiteral("user_name"), QStringLiteral("Zuschauer")},
+                          {QStringLiteral("user_input"), QString()}, {QStringLiteral("reward_id"), rewardId},
+                          {QStringLiteral("reward_title"), QStringLiteral("Farbe")}, {QStringLiteral("reward_cost"), cost},
+                          {QStringLiteral("status"), QStringLiteral("unfulfilled")}};
+            if (demo)
+                d.insert(QStringLiteral("demo"), *demo);
+            server.redemptions.append({id, rewardId, cost, QStringLiteral("UNFULFILLED"), QDateTime::currentDateTimeUtc()});
+            return events::eventToJson({QUuid::createUuid(), QStringLiteral("twitch.reward_redeemed"), QString(),
+                                        QDateTime::currentDateTimeUtc(), QString(), d});
+        };
+        const auto post = [&](qint64 requestId, const QJsonObject &event) {
+            window.send(actionsRequestMessage({requestId, QString::fromLatin1(msg::kTestEvent), {{QStringLiteral("event"), event}}}));
+        };
+
+        // Eigene Belohnung Rot mit demo: gezählt, nicht erledigt
+        post(3, redeemed(QStringLiteral("demo-rot-1"), redId, 250, true));
+        QTRY_VERIFY_WITH_TIMEOUT(window.result(3).has_value(), kWait);
+        QVERIFY2(window.result(3)->ok, qPrintable(window.result(3)->message));
+        QTRY_COMPARE_WITH_TIMEOUT(window.points("red"), 250, kWait);
+        QVERIFY(core.log().contains(QStringLiteral("Probelauf-Einlösung gezählt, red, 250 Punkte")));
+        // Marke nur true; feste Kennung ohne Marke zählt nicht
+        post(4, redeemed(QStringLiteral("demo-falsch"), redId, 250, false));
+        QTRY_VERIFY_WITH_TIMEOUT(window.result(4).has_value(), kWait);
+        QVERIFY(!window.result(4)->ok);
+        post(5, redeemed(QStringLiteral("ohne-marke"), demoRewardId(VoteColor::Violet), 500, std::nullopt));
+        QTRY_VERIFY_WITH_TIMEOUT(window.result(5).has_value(), kWait);
+        QVERIFY(window.result(5)->ok);
+
+        // dss-cli probelauf-farbe: zweimal Blau mit 300, Türkis mit den Kosten aus kern.ini, Violett 100
+        testhelp::CliResult cli = testhelp::runCliOnly({QStringLiteral("probelauf-farbe"), QStringLiteral("blau"), QStringLiteral("300"),
+                                                        QStringLiteral("--anzahl"), QStringLiteral("2"), QStringLiteral("--abstand"),
+                                                        QStringLiteral("50"), QStringLiteral("--verbindung"), socketPath});
+        QVERIFY2(cli.exitCode == 0, qPrintable(cli.err));
+        QVERIFY2(cli.out.contains(QStringLiteral("Einlösung 2 von 2: Blau, 300 Punkte")), qPrintable(cli.out));
+        cli = testhelp::runCliOnly({QStringLiteral("probelauf-farbe"), QStringLiteral("Türkis"), QStringLiteral("--verbindung"), socketPath});
+        QVERIFY2(cli.exitCode == 0, qPrintable(cli.err));
+        cli = testhelp::runCliOnly({QStringLiteral("probelauf-farbe"), QStringLiteral("violett"), QStringLiteral("100"),
+                                    QStringLiteral("--verbindung"), socketPath});
+        QVERIFY2(cli.exitCode == 0, qPrintable(cli.err));
+        QTRY_COMPARE_WITH_TIMEOUT(window.points("blue"), 600, kWait);
+        QTRY_COMPARE_WITH_TIMEOUT(window.points("turquoise"), 250, kWait);
+        QTRY_COMPARE_WITH_TIMEOUT(window.points("violet"), 100, kWait); // ohne Marke nicht gezählt
+        // Spitze Blau mit Nachbarn Türkis und Violett: zwischen Türkis und Blau
+        QVERIFY(window.vote()->hue.has_value());
+        QVERIFY2(*window.vote()->hue > 195 && *window.vote()->hue < 255, qPrintable(QString::number(*window.vote()->hue)));
+        cli = testhelp::runCliOnly({QStringLiteral("probelauf-farbe"), QStringLiteral("gelb"), QStringLiteral("--verbindung"), socketPath});
+        QCOMPARE(cli.exitCode, 2);
+
+        // Gegenprobe: echte Einlösung Rot wird erledigt, die mit demo nicht
+        post(6, redeemed(QStringLiteral("echt-rot-1"), redId, 250, std::nullopt));
+        QTRY_COMPARE_WITH_TIMEOUT(server.fulfilled, QStringList{QStringLiteral("echt-rot-1")}, kWait);
+        QTRY_COMPARE_WITH_TIMEOUT(window.points("red"), 500, kWait);
+        QVERIFY(!core.log().contains(QStringLiteral("nicht erledigt")));
+
+        window.close();
+        QVERIFY2(core.stop(), qPrintable(core.log()));
+        QCOMPARE(server.fulfilled, QStringList{QStringLiteral("echt-rot-1")});
+    }
+
     // Ungültige farbwahl.json: gemeldet, nie überschrieben, Zurücksetzen abgewiesen
     void invalidFileUntouched()
     {
@@ -386,6 +475,11 @@ private slots:
         window.send(colorVoteRequestMessage(msg::kColorVoteReset, 1));
         QTRY_VERIFY_WITH_TIMEOUT(window.result(1).has_value(), kWait);
         QVERIFY(!window.result(1)->ok);
+        // P16 B9: ohne --vorfuehrung kein Probelauf
+        const testhelp::CliResult cli = testhelp::runCliOnly({QStringLiteral("probelauf-farbe"), QStringLiteral("rot"),
+                                                              QStringLiteral("--verbindung"), socketPath});
+        QCOMPARE(cli.exitCode, 1);
+        QVERIFY2(cli.err.contains(QStringLiteral("nur mit dss-core --vorfuehrung")), qPrintable(cli.err));
         window.close();
         QVERIFY2(core.stop(), qPrintable(core.log()));
         QVERIFY(core.log().contains(QStringLiteral("farbwahl.json ungültig")));
