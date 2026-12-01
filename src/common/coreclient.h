@@ -117,6 +117,9 @@ public:
     std::optional<BackgroundFilesInfo> backgroundFiles() const { return m_backgroundFiles; }
     // P16 B6: Stand der Farbwahl (color_vote), nach hello und bei jeder Änderung; ohne Verbindung leer.
     std::optional<ColorVoteInfo> colorVote() const { return m_colorVote; }
+    // P16 B8: color_rewards_create oder color_vote_reset (type aus msg); requestId wird hier vergeben.
+    // Antwort über colorVoteRequestFinished. 0 = nicht verbunden.
+    qint64 sendColorVoteRequest(const char *type);
     // P15 e2: Anfrage an den Kamera-Dienst (camera_call); call.requestId wird hier vergeben. Die
     // Antwort kommt mit der Anfrage über cameraResultReceived. 0 = nicht verbunden.
     qint64 callCamera(CameraCall call);
@@ -226,6 +229,8 @@ signals:
     void backgroundFilesChanged();
     // P16 B6: colorVote() hat sich geändert.
     void colorVoteChanged();
+    // P16 B8: Antwort auf sendColorVoteRequest, nur hier.
+    void colorVoteRequestFinished(const dss::ChangeResult &result);
     void cameraEventReceived(const dss::CameraEventInfo &event);
     // P15 e2: Antwort camera_result auf callCamera, mit der Anfrage (nur an den Absender).
     void cameraResultReceived(const dss::CameraCall &call, const dss::CameraResult &result);
@@ -301,6 +306,7 @@ private:
     QSet<qint64> m_obsRequests;
     std::optional<TwitchStatusInfo> m_twitchStatus;
     QSet<qint64> m_twitchRequests;
+    QSet<qint64> m_colorVoteRequests; // P16 B8
     std::optional<CameraServiceInfo> m_cameraService; // P15 d2
     std::optional<BackgroundFilesInfo> m_backgroundFiles; // P16 B2
     std::optional<ColorVoteInfo> m_colorVote;             // P16 B6

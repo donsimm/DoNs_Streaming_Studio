@@ -103,6 +103,90 @@ private slots:
         QVERIFY(v.hueToolTip.isEmpty());
         QVERIFY(!v.barHeightEnabled);
     }
+
+    // P16 B8: Bereich «Farbwahl mit Kanalpunkten» im Dialog «Einstellungen»
+    void colorVoteSettings()
+    {
+        TwitchStatusInfo twitch;
+        twitch.enabled = true;
+        ColorVoteInfo vote;
+        for (VoteColor c : kVoteColors)
+            vote.rewards.insert(voteColorKey(c), {QString::fromLatin1(kRewardMissing), {}});
+
+        // Ohne Verbindung bzw. ohne Twitch im Kern: grau
+        ColorVoteSettingsView v = colorVoteSettingsView(vote, twitch, false);
+        QVERIFY(!v.sectionEnabled && !v.createEnabled && !v.resetEnabled);
+        QCOMPARE(v.rewardsText, QStringLiteral("–"));
+        QCOMPARE(v.createToolTip, QStringLiteral("Keine Verbindung zum Kern"));
+        TwitchStatusInfo noTwitch;
+        v = colorVoteSettingsView(vote, noTwitch, true);
+        QVERIFY(!v.sectionEnabled && !v.createEnabled && !v.resetEnabled);
+        QCOMPARE(v.createToolTip, QStringLiteral("Der Kern ist ohne Twitch gebaut"));
+
+        // Kanal nicht angemeldet: nicht angelegt, Knopf gesperrt mit Grund
+        v = colorVoteSettingsView(vote, twitch, true);
+        QVERIFY(v.sectionEnabled);
+        QCOMPARE(v.rewardsText, QStringLiteral("nicht angelegt"));
+        QCOMPARE(v.rewardsState, QString());
+        QVERIFY(!v.createEnabled);
+        QCOMPARE(v.createToolTip, QStringLiteral("Zuerst den Kanal im Bereich «Twitch» anmelden"));
+        QCOMPARE(v.pointsText, QStringLiteral("noch keine Stimme"));
+        QVERIFY(!v.resetEnabled);
+        QCOMPARE(colorRewardsCreateQuestion(vote, 250),
+                 QStringLiteral("Sechs Belohnungen «Farbe: Rot» bis «Farbe: Violett» zu je 250 Punkten auf deinem "
+                                "Twitch-Kanal anlegen?"));
+
+        // Angemeldet: frei; Grün fremd, Rest angelegt
+        twitch.channel.login = QStringLiteral("testkanal");
+        twitch.channel.state = QStringLiteral("ok");
+        v = colorVoteSettingsView(vote, twitch, true);
+        QVERIFY(v.createEnabled);
+        for (VoteColor c : kVoteColors)
+            vote.rewards[voteColorKey(c)].state = QString::fromLatin1(kRewardCreated);
+        vote.rewards[QStringLiteral("green")].state = QString::fromLatin1(kRewardForeign);
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.rewardsText, QStringLiteral("nicht vom Studio angelegt: Grün. Einlösungen zählen, werden aber "
+                                               "nicht als erledigt markiert"));
+        QCOMPARE(v.rewardsState, QStringLiteral("warning"));
+        QVERIFY(!v.createEnabled);
+        QCOMPARE(v.createToolTip, QStringLiteral("Alle sechs Belohnungen sind schon da"));
+        vote.rewards[QStringLiteral("green")].state = QString::fromLatin1(kRewardCreated);
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.rewardsText, QStringLiteral("6 angelegt"));
+        QCOMPARE(v.rewardsState, QStringLiteral("normal"));
+
+        // Fehler beim Anlegen und fehlende: rot, Knopf frei, Rückfrage nennt nur diese
+        vote.rewards[QStringLiteral("blue")] = {QString::fromLatin1(kRewardError), QStringLiteral("HTTP 400")};
+        vote.rewards[QStringLiteral("orange")].state = QString::fromLatin1(kRewardMissing);
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.rewardsText, QStringLiteral("nicht angelegt: Blau: HTTP 400"));
+        QCOMPARE(v.rewardsState, QStringLiteral("error"));
+        QVERIFY(v.createEnabled);
+        QCOMPARE(colorRewardsCreateQuestion(vote, 300),
+                 QStringLiteral("Belohnungen «Farbe: Orange», «Farbe: Blau» zu je 300 Punkten auf deinem Twitch-Kanal anlegen?"));
+        vote.rewards[QStringLiteral("blue")].state = QString::fromLatin1(kRewardCreated);
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.rewardsText, QStringLiteral("5 angelegt, es fehlen: Orange"));
+        QCOMPARE(v.rewardsState, QStringLiteral("warning"));
+
+        // Stand: stärkste zuerst, Gleichstand in der Reihenfolge der Farben, ohne Nullen
+        vote.points = {{QStringLiteral("red"), 120}, {QStringLiteral("turquoise"), 900},
+                       {QStringLiteral("blue"), 120}, {QStringLiteral("violet"), 0}};
+        QCOMPARE(colorVotePointsText(vote), QStringLiteral("Türkis 900 · Rot 120 · Blau 120"));
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.pointsState, QStringLiteral("normal"));
+        QVERIFY(v.resetEnabled);
+        QCOMPARE(v.resetToolTip, QStringLiteral("Löscht alle Punkte (mit Rückfrage)"));
+
+        // farbwahl.json ungültig: beide Knöpfe gesperrt, Meldung rot
+        vote.fileError = QStringLiteral("Zeile 1: kein JSON");
+        v = colorVoteSettingsView(vote, twitch, true);
+        QVERIFY(!v.createEnabled && !v.resetEnabled);
+        QCOMPARE(v.pointsText, QStringLiteral("farbwahl.json ist ungültig: Zeile 1: kein JSON"));
+        QCOMPARE(v.pointsState, QStringLiteral("error"));
+        QCOMPARE(colorVoteResetQuestion(), QStringLiteral("Abstimmung zurücksetzen? Alle Punkte verfallen, der "
+                                                          "Hintergrund zeigt wieder seinen eigenen Farbton."));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestBackgroundView)

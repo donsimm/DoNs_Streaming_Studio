@@ -1,6 +1,9 @@
 #include "settingsdialog.h"
 
+#include "backgroundview.h"
 #include "coreclient.h"
+#include "dialogs.h"
+#include "panels.h"
 #include "windowdata.h"
 
 #include <QCheckBox>
@@ -158,6 +161,7 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
     form->addRow(QString(), m_cameraEnabled);
     form->addRow(QStringLiteral("Adresse des Kamera-Dienstes"), m_cameraHost);
     form->addRow(QStringLiteral("Port des Kamera-Dienstes"), m_cameraPort);
+    createColorVoteSection(form);
     column->addWidget(m_scroll, 1);
 
     connect(m_obsDeletePassword, &QPushButton::clicked, this, [this] {
@@ -213,6 +217,7 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
             m_pendingRequest = 0;
             m_pendingReset = false;
             m_twitchRequest = 0;
+            m_colorVoteRequest = 0;
         }
         updateState();
     });
@@ -226,7 +231,123 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
         updateState();
     });
     connect(m_client, &dss::CoreClient::cameraServiceChanged, this, &SettingsDialog::updateState);
+    connect(m_client, &dss::CoreClient::colorVoteChanged, this, &SettingsDialog::updateState);
+    connect(m_client, &dss::CoreClient::colorVoteRequestFinished, this, [this](const dss::ChangeResult &result) {
+        if (m_colorVoteRequest == 0 || result.requestId != m_colorVoteRequest)
+            return;
+        m_colorVoteRequest = 0;
+        if (!result.ok)
+            m_problem->setText(result.message);
+        updateState();
+    });
     onTwitchStatusChanged();
+}
+
+// P16 B8, Bereich «Farbwahl mit Kanalpunkten» nach «Kamera-Dienst» (Checkliste
+// docs/archiv/prompts/P16-einstellungen-checkliste.md). Kosten und Halbwertszeit gelten mit «OK»
+// wie die anderen Felder; die beiden Knöpfe senden sofort nach der Rückfrage wie «Anmelden …».
+void SettingsDialog::createColorVoteSection(QFormLayout *form)
+{
+    auto *title = new QLabel(QStringLiteral("Farbwahl mit Kanalpunkten"), this);
+    title->setObjectName(QStringLiteral("propertySectionTitle"));
+    form->addRow(title);
+    auto *line = new QFrame(this);
+    line->setObjectName(QStringLiteral("propertySectionLine"));
+    line->setFixedHeight(1);
+    form->addRow(line);
+
+    // Bereich wie validateColorVoteCost und validateColorVoteHalfLife im Kern
+    m_colorVoteCost = new QSpinBox(this);
+    m_colorVoteCost->setObjectName(QStringLiteral("settingsColorVoteCost"));
+    m_colorVoteCost->setRange(dss::kColorVoteMinCost, dss::kColorVoteMaxCost);
+    m_colorVoteCost->setValue(dss::kColorVoteDefaultCost);
+    m_colorVoteCost->setSuffix(QStringLiteral(" Punkte"));
+    keepValueVisible(m_colorVoteCost);
+    auto *costHint = new QLabel(QStringLiteral("gilt auch auf Twitch, sobald du «OK» drückst"), this);
+    costHint->setObjectName(QStringLiteral("hintLabel"));
+    auto *costRow = new QHBoxLayout;
+    costRow->addWidget(m_colorVoteCost);
+    costRow->addWidget(costHint, 1);
+    auto *costLabel = new QLabel(QStringLiteral("Kosten"), this);
+    costLabel->setBuddy(m_colorVoteCost);
+    form->addRow(costLabel, costRow);
+
+    m_colorVoteHalfLife = new QSpinBox(this);
+    m_colorVoteHalfLife->setObjectName(QStringLiteral("settingsColorVoteHalfLife"));
+    m_colorVoteHalfLife->setRange(dss::kColorVoteMinHalfLifeMinutes, dss::kColorVoteMaxHalfLifeMinutes);
+    m_colorVoteHalfLife->setValue(dss::kColorVoteDefaultHalfLifeMinutes);
+    m_colorVoteHalfLife->setSuffix(QStringLiteral(" min"));
+    keepValueVisible(m_colorVoteHalfLife);
+    form->addRow(QStringLiteral("Halbwertszeit"), m_colorVoteHalfLife);
+
+    // Zustand links, Knopf rechts wie die Zeile «Passwort». Platz für zwei Zeilen von Anfang an,
+    // damit das Setzen des Textes das Layout nicht ändert (Regel 9).
+    const auto stateRow = [this, form](const QString &label, QLabel **state, const QString &stateName,
+                                       QPushButton **button, const QString &buttonText, const QString &buttonName) {
+        *state = new QLabel(this);
+        (*state)->setObjectName(QStringLiteral("hintLabel"));
+        (*state)->setProperty("controlKey", stateName); // für tst_fensterbearbeiten, objectName ist #hintLabel
+        (*state)->setWordWrap(true);
+        (*state)->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        (*state)->setFixedHeight(fontMetrics().lineSpacing() * 2);
+        *button = new QPushButton(buttonText, this);
+        (*button)->setObjectName(buttonName);
+        (*button)->setAutoDefault(false);
+        auto *row = new QHBoxLayout;
+        row->addWidget(*state, 1);
+        row->addWidget(*button, 0, Qt::AlignTop);
+        form->addRow(label, row);
+    };
+    stateRow(QStringLiteral("Belohnungen"), &m_colorRewards, QStringLiteral("settingsColorRewards"),
+             &m_colorRewardsCreate, QStringLiteral("Auf Twitch anlegen …"), QStringLiteral("settingsColorRewardsCreate"));
+    stateRow(QStringLiteral("Abstimmung"), &m_colorVotePoints, QStringLiteral("settingsColorVotePoints"),
+             &m_colorVoteReset, QStringLiteral("Zurücksetzen …"), QStringLiteral("settingsColorVoteReset"));
+    connect(m_colorRewardsCreate, &QPushButton::clicked, this, &SettingsDialog::createColorRewards);
+    connect(m_colorVoteReset, &QPushButton::clicked, this, &SettingsDialog::resetColorVote);
+}
+
+void SettingsDialog::createColorRewards()
+{
+    const std::optional<dss::ColorVoteInfo> vote = m_client->colorVote();
+    const std::optional<dss::SettingsInfo> info = m_client->settings();
+    if (!vote || !info)
+        return;
+    // Kosten aus dem Kern: eine noch nicht mit «OK» bestätigte Eingabe gilt erst danach.
+    if (!confirm(this, QStringLiteral("Belohnungen anlegen"),
+                 dss::colorRewardsCreateQuestion(*vote, info->settings.colorVoteCost), QStringLiteral("Anlegen"),
+                 QStringLiteral("Abbrechen")))
+        return;
+    m_problem->clear();
+    m_colorVoteRequest = m_client->sendColorVoteRequest(dss::msg::kColorRewardsCreate);
+    updateState();
+}
+
+void SettingsDialog::resetColorVote()
+{
+    if (!confirm(this, QStringLiteral("Abstimmung zurücksetzen"), dss::colorVoteResetQuestion(),
+                 QStringLiteral("Zurücksetzen"), QStringLiteral("Abbrechen")))
+        return;
+    m_problem->clear();
+    m_colorVoteRequest = m_client->sendColorVoteRequest(dss::msg::kColorVoteReset);
+    updateState();
+}
+
+void SettingsDialog::updateColorVoteState()
+{
+    const std::optional<dss::SettingsInfo> info = m_client->settings();
+    const bool usable = info && dss::settingsDialogProblem(m_client->isConnected(), info).isEmpty();
+    const dss::ColorVoteSettingsView view =
+        dss::colorVoteSettingsView(m_client->colorVote(), m_client->twitchStatus(), m_client->isConnected());
+    m_colorVoteCost->setEnabled(usable && view.sectionEnabled && m_pendingRequest == 0);
+    m_colorVoteHalfLife->setEnabled(usable && view.sectionEnabled && m_pendingRequest == 0);
+    m_colorRewards->setText(view.rewardsText);
+    setStyleState(m_colorRewards, view.rewardsState);
+    m_colorVotePoints->setText(view.pointsText);
+    setStyleState(m_colorVotePoints, view.pointsState);
+    m_colorRewardsCreate->setEnabled(view.createEnabled && m_colorVoteRequest == 0);
+    m_colorRewardsCreate->setToolTip(view.createToolTip);
+    m_colorVoteReset->setEnabled(view.resetEnabled && m_colorVoteRequest == 0);
+    m_colorVoteReset->setToolTip(view.resetToolTip);
 }
 
 QWidget *SettingsDialog::createTwitchAccountRow(TwitchAccountRow *row, const QString &account,
@@ -349,6 +470,7 @@ void SettingsDialog::showFromCore()
     m_deleteObsPassword = false;
     m_deleteTwitchSecret = false;
     m_twitchRequest = 0;
+    m_colorVoteRequest = 0;
     m_problem->clear();
     m_client->requestSettings();
     onSettingsChanged();
@@ -401,6 +523,8 @@ void SettingsDialog::accept()
     values.cameraEnabled = m_cameraEnabled->isChecked();
     values.cameraHost = m_cameraHost->text();
     values.cameraPort = m_cameraPort->value();
+    values.colorVoteCost = m_colorVoteCost->value();
+    values.colorVoteHalfLifeMinutes = m_colorVoteHalfLife->value();
     const bool obsInError = m_client->connectionStates().value(dss::Connection::Obs) == dss::ConnectionState::Error;
     const std::optional<dss::SettingsUpdate> update =
         dss::settingsUpdateFromForm(info->settings, values, obsInError);
@@ -439,6 +563,8 @@ void SettingsDialog::onSettingsChanged()
             m_cameraEnabled->setChecked(info->settings.cameraEnabled);
             m_cameraHost->setText(info->settings.cameraHost);
             m_cameraPort->setValue(info->settings.cameraPort);
+            m_colorVoteCost->setValue(info->settings.colorVoteCost);
+            m_colorVoteHalfLife->setValue(info->settings.colorVoteHalfLifeMinutes);
             m_filled = true;
         }
     }
@@ -499,6 +625,7 @@ void SettingsDialog::updateState()
         row->logout->setEnabled(accountUsable && view.logoutEnabled);
         row->cancel->setEnabled(accountUsable);
     }
+    updateColorVoteState(); // P16 B8
     m_ok->setEnabled(usable && m_pendingRequest == 0);
     m_reset->setEnabled(m_client->isConnected() && info && !info->error.isEmpty() && m_pendingRequest == 0);
     // Meldung des Zustands (ohne Verbindung, Datei ungültig) setzen bzw. wieder entfernen; eine

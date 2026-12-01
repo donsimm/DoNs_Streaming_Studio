@@ -41,4 +41,28 @@ BackgroundPageView backgroundPageView(const BackgroundProperties &background,
                                       const std::optional<BackgroundFilesInfo> &files,
                                       bool connected, const QString &dir);
 
+// P16 B8: Bereich «Farbwahl mit Kanalpunkten» im Dialog «Einstellungen» (Checkliste
+// docs/archiv/prompts/P16-einstellungen-checkliste.md). state ist der Wert für #hintLabel[state=…]:
+// leer = grau, «normal», «warning», «error».
+struct ColorVoteSettingsView
+{
+    bool sectionEnabled = false; // Verbindung und Twitch im Kern; sonst bleibt der Bereich grau
+    QString rewardsText;         // «nicht angelegt», «6 angelegt», …
+    QString rewardsState;
+    bool createEnabled = false;  // «Auf Twitch anlegen …»
+    QString createToolTip;
+    QString pointsText;          // «noch keine Stimme», «Türkis 900 · Rot 120»
+    QString pointsState;
+    bool resetEnabled = false;   // «Zurücksetzen …»
+    QString resetToolTip;
+};
+ColorVoteSettingsView colorVoteSettingsView(const std::optional<ColorVoteInfo> &vote,
+                                            const std::optional<TwitchStatusInfo> &twitch, bool connected);
+// Stand der Abstimmung, stärkste Farbe zuerst (bei Gleichstand in der Reihenfolge der Farben),
+// nur Farben mit Punkten; ohne Punkte «noch keine Stimme».
+QString colorVotePointsText(const ColorVoteInfo &vote);
+// Rückfragen der beiden Knöpfe; cost aus den Einstellungen des Kerns.
+QString colorRewardsCreateQuestion(const ColorVoteInfo &vote, int cost);
+QString colorVoteResetQuestion();
+
 } // namespace dss

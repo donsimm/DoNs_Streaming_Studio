@@ -4,6 +4,7 @@
 #include <QDialog>
 
 class QCheckBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -18,7 +19,8 @@ struct ChangeResult;
 }
 
 // «Werkzeuge → Einstellungen …» (P10-vor, Teil B 1): Port und Adresse im Heimnetz des Kerns, seit
-// P10c die Verbindung zu OBS, seit P13 Twitch, seit P15 der Kamera-Dienst. Liest die Werte vom Kern (get_settings), schickt Änderungen als
+// P10c die Verbindung zu OBS, seit P13 Twitch, seit P15 der Kamera-Dienst, seit P16 die Farbwahl
+// mit Kanalpunkten. Liest die Werte vom Kern (get_settings), schickt Änderungen als
 // update_settings und zeigt die Meldung des Kerns. Keine Prüfung hier (CLAUDE.md Regel 9): was sich
 // geändert hat, steht in windowdata.h (settingsUpdateFromForm), geprüft wird im Kern. Nicht
 // blockierend (open()).
@@ -60,6 +62,11 @@ private:
     void sendTwitchRequest(const char *type, const QString &account);
     void onTwitchStatusChanged();
     void updateTwitchRemaining();
+    // P16 B8: Bereich «Farbwahl mit Kanalpunkten»
+    void createColorVoteSection(QFormLayout *form);
+    void createColorRewards();
+    void resetColorVote();
+    void updateColorVoteState();
 
     dss::CoreClient *m_client;
     QSpinBox *m_port = nullptr;
@@ -84,7 +91,16 @@ private:
     QCheckBox *m_cameraEnabled = nullptr;
     QLineEdit *m_cameraHost = nullptr;
     QSpinBox *m_cameraPort = nullptr;
-    qint64 m_twitchRequest = 0;      // twitch_login_* oder twitch_logout unterwegs
+    // P16 B8: Farbwahl mit Kanalpunkten. Kosten und Halbwertszeit gelten mit «OK»; «Auf Twitch
+    // anlegen …» und «Zurücksetzen …» senden sofort nach der Rückfrage.
+    QSpinBox *m_colorVoteCost = nullptr;
+    QSpinBox *m_colorVoteHalfLife = nullptr;
+    QLabel *m_colorRewards = nullptr;
+    QPushButton *m_colorRewardsCreate = nullptr;
+    QLabel *m_colorVotePoints = nullptr;
+    QPushButton *m_colorVoteReset = nullptr;
+    qint64 m_colorVoteRequest = 0; // color_rewards_create oder color_vote_reset unterwegs
+    qint64 m_twitchRequest = 0;     // twitch_login_* oder twitch_logout unterwegs
     bool m_deleteTwitchSecret = false; // «Secret löschen» gedrückt, gilt erst mit «OK»
     QLabel *m_problem = nullptr;
     QScrollArea *m_scroll = nullptr;

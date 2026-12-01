@@ -604,3 +604,8 @@ if(DSS_CORE_TWITCH)
   add_dependencies(tst_kernfarbwahl dss-core dss-cli)
   add_test(NAME tst_kernfarbwahl COMMAND tst_kernfarbwahl)
 endif()
+# B8: Bereich «Farbwahl» im Dialog «Einstellungen» gegen den Testserver von Twitch
+if(TARGET tst_fensterbearbeiten)
+  target_sources(tst_fensterbearbeiten PRIVATE twitchtestserver.h)
+  target_link_libraries(tst_fensterbearbeiten PRIVATE Qt6::Network Qt6::WebSockets)
+endif()
