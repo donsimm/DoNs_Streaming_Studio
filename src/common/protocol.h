@@ -18,6 +18,8 @@
 #include <QStringList>
 #include <QUuid>
 
+#include <optional>
+
 // Schnittstelle zwischen Kern und Fenster (P07, Teil D; Änderungen seit P08, Teil A): JSON, eine
 // Nachricht pro Zeile.
 // Vollständige Beschreibung: docs/08-kern-schnittstelle.md. Hier steht nur das Umwandeln von
@@ -59,8 +61,9 @@ namespace dss {
 //   cameraprotocol.h; settings und update_settings mit camera_*)
 // 20 seit P16 G2: Overlays im Format 6 (Arten chat und background), add_chat_source und
 //   add_background_source
+// 21 seit P16 A5: Chat-Quelle (overlay_chat)
 // (Begründung: docs/08-kern-schnittstelle.md, «Version»).
-inline constexpr int kProtocolVersion = 20;
+inline constexpr int kProtocolVersion = 21;
 // Längste erlaubte Zeile (ohne Zeilenende). Längere Zeilen beenden die Verbindung.
 inline constexpr qsizetype kMaxMessageBytes = 16 * 1024 * 1024;
 
@@ -646,5 +649,80 @@ bool parseEventMessage(const QJsonObject &message, events::Event *event, QString
 inline constexpr qint64 kEventBacklogBytes = 1024 * 1024;
 QJsonObject eventsDroppedMessage(qint64 count);
 bool parseEventsDropped(const QJsonObject &message, qint64 *count, QString *error);
+
+// --- P16 A5: Chat-Quelle (Version 21), docs/08-kern-schnittstelle.md, «Chat-Quelle» ---
+
+namespace msg {
+inline constexpr char kOverlayChat[] = "overlay_chat"; // Kern → Fenster, an alle
+} // namespace msg
+
+// Fertiger Stand einer Chat-Quelle (K-04: der Kern bricht um, die Zeichner nie). Alle Lagen in
+// Pixeln des Overlays relativ zur Ecke links oben der Nachricht, x ab dem linken Rand des Kastens
+// (chatlayout.h). Bilder als Schlüssel (SHA-256 der echten Adresse, hex): die Seite lädt
+// …/chat-bild/<key>, das Fenster die Adresse aus ChatSourceInfo::images.
+struct ChatRunInfo
+{
+    QString text;            // Text; beim Emote sein Name (Ersatz, solange das Bild fehlt)
+    QString emote;           // Schlüssel des Bildes; leer = Text
+    double x = 0;
+    double width = 0;
+    double height = 0;       // nur Emote: Bildhöhe, senkrecht mittig in der Zeile
+    bool animated = false;   // nur Emote
+    bool overlay = false;    // nur Emote: Zero-Width, über dem vorigen Emote
+
+    bool operator==(const ChatRunInfo &) const = default;
+};
+struct ChatLineInfo
+{
+    double y = 0;            // Oberkante der Zeile
+    QList<ChatRunInfo> runs;
+
+    bool operator==(const ChatLineInfo &) const = default;
+};
+struct ChatGifInfo
+{
+    QString gif;             // Schlüssel des Bildes
+    double x = 0;
+    double y = 0;            // Oberkante, oben bündig in der GIF-Zeile
+    double width = 0;
+    double height = 0;
+
+    bool operator==(const ChatGifInfo &) const = default;
+};
+struct ChatMessageInfo
+{
+    QString id;              // "twitch:<message_id>" bzw. "youtube:<id>"
+    QString platform;        // "twitch" oder "youtube"
+    QString name;            // wenn nötig mit «…» gekürzt
+    QString nameColor;       // #RRGGBB, schon aufgehellt
+    bool icon = false;       // Symbol der Plattform zeigen
+    double iconSize = 0;
+    double nameX = 0;
+    double lineHeight = 0;
+    double nameBaseline = 0; // ab Oberkante der Zeile
+    double textBaseline = 0;
+    QList<ChatLineInfo> lines; // Textzeilen unter der Kopfzeile
+    QList<ChatGifInfo> gifs;
+    double height = 0;       // ganze Nachricht
+    double top = 0;          // Oberkante im Kasten, ohne Nachrücken
+    qint64 ageMs = 0;        // Alter beim Senden
+    std::optional<qint64> fadeAtMs; // Alter, ab dem ausgeblendet wird; leer = nie
+
+    bool operator==(const ChatMessageInfo &) const = default;
+};
+struct ChatSourceInfo
+{
+    QUuid overlayId;
+    QUuid source;
+    QList<ChatMessageInfo> messages; // nur was in den Kasten passt, älteste zuerst
+    QMap<QString, QString> images;   // Schlüssel → echte Adresse (nur im Fenster)
+
+    bool operator==(const ChatSourceInfo &) const = default;
+};
+// Eine Quelle als JSON ohne overlay_id und source; withImages = false für die Seite (SSE chat).
+QJsonObject chatSourceToJson(const ChatSourceInfo &info, bool withImages);
+// overlay_chat: alle Chat-Quellen aller Overlays, nach hello und bei jeder Änderung an alle.
+QJsonObject overlayChatMessage(const QList<ChatSourceInfo> &sources);
+bool parseOverlayChat(const QJsonObject &message, QList<ChatSourceInfo> *sources, QString *error);
 
 } // namespace dss

@@ -19,6 +19,7 @@ class QLocalServer;
 class QLocalSocket;
 class QTimer;
 class ActionService;
+class ChatCore;
 
 namespace dss {
 class ActionSound;
@@ -102,6 +103,10 @@ public:
     // camera.state_changed und light.changed auf den Fluss. Ohne Aufruf: camera_service «unavailable».
     void setCameraService(dss::camera::CameraServiceClient *camera);
 #endif
+
+    // P16 A5: Chat-Quellen (chatcore.cpp): overlay_chat nach hello und bei jeder Änderung an alle;
+    // Änderungen an den Overlays gehen an ChatCore. Ohne Aufruf: overlay_chat ohne Quellen.
+    void setChatCore(ChatCore *chat);
 
 #if DSS_CORE_AUDIO
     // Ton der Videos (P12b b3, Schalter DSS_CORE_AUDIO): Ausgang und Versatz aus den Einstellungen
@@ -231,6 +236,7 @@ private:
     // P15 d2: Kamera-Dienst
     void applyCameraSettings();
     QJsonObject cameraServiceMessage() const;
+    QJsonObject overlayChatMessage() const; // P16 A5, chatcore.cpp
     void onCameraChanged();
     void onCameraEvent(const QString &name, const QJsonObject &data);
     void handleCameraCall(QLocalSocket *socket, const QJsonObject &message);
@@ -269,6 +275,7 @@ private:
     dss::CoreSettingsStore *m_settings = nullptr;
     dss::OverlayServer *m_overlayServer = nullptr;
     dss::OverlayLiveState *m_live = nullptr; // P14 d
+    ChatCore *m_chat = nullptr;              // P16 A5
     dss::obs::ObsConnection *m_obs = nullptr;
     dss::obs::ObsSecretStore *m_obsSecrets = nullptr;
     dss::obs::ObsSources *m_obsSources = nullptr;

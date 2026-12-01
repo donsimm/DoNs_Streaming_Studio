@@ -3,6 +3,7 @@
 #include "actionprotocol.h"
 #include "actionservice.h"
 #include "browsersource.h"
+#include "chatcore.h" // P16 A5
 #include "cameraprotocol.h"
 #include "chatbotoverlay.h"
 #include "eventtypes.h"
@@ -273,6 +274,8 @@ std::pair<int, int> CoreService::broadcastDifferences(const QList<dss::Overlay> 
     // P14 d: Laufzustand gelöschter Overlays und Quellen fällt weg
     if (changed > 0 || removed > 0)
         m_live->overlaysChanged();
+    if (m_chat && (changed > 0 || removed > 0))
+        m_chat->overlaysChanged(); // P16 A5: Kasten, Schrift, Quelle neu oder gelöscht
 #if DSS_CORE_AUDIO && DSS_CORE_OVERLAY_SERVER
     // P12b b4: Stopp-Regeln (Ausgabe aus, Quelle verborgen, gelöscht oder geändert)
     if (m_videoAudio && (changed > 0 || removed > 0))
@@ -445,6 +448,7 @@ void CoreService::handleMessage(QLocalSocket *socket, Client &client, const QJso
         send(socket, audioOutputsMessage());
         send(socket, cameraServiceMessage()); // P15 d2
         send(socket, dss::overlayLiveMessage(m_live->all())); // P14 d
+        send(socket, overlayChatMessage());                   // P16 A5
         // P14 b3: Aktionssystem (actions_config, actions_status)
         if (m_actions) {
             for (const QJsonObject &m : m_actions->helloMessages())

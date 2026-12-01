@@ -147,6 +147,9 @@ public:
     // P14 d: Laufzustand eines Overlays (overlay_live, nach hello und bei jeder Änderung); die
     // Restdauer ist ab dem Empfang heruntergezählt (nie unter 0). Ohne Verbindung leer.
     LiveElements live(const QUuid &overlayId) const;
+    // P16 A5: Stand einer Chat-Quelle (overlay_chat, nach hello und bei jeder Änderung); age_ms ist
+    // ab dem Empfang weitergezählt. Ohne Verbindung oder ohne diese Quelle leer.
+    std::optional<ChatSourceInfo> chat(const QUuid &sourceId) const;
     // Schickt overlay_live_reset (leere Liste = alle Elemente); Antwort über changeFinished.
     // Rückgabe: request_id, 0 ohne Verbindung.
     qint64 sendLiveReset(const QUuid &overlayId, const QList<QUuid> &sources = {});
@@ -240,6 +243,8 @@ signals:
     void importProgressChanged();
     // P14 d: live() hat sich geändert (der Kern schickt den Laufzustand aller Overlays).
     void liveChanged();
+    // P16 A5: chat() hat sich geändert (der Kern schickt alle Chat-Quellen).
+    void chatChanged();
 
 private:
     void tryConnect();
@@ -310,6 +315,8 @@ private:
     std::optional<QuitReply> m_quitReply;
     QHash<QUuid, LiveElements> m_live;
     QElapsedTimer m_liveReceived;
+    QHash<QUuid, ChatSourceInfo> m_chat; // P16 A5: je Chat-Quelle
+    QElapsedTimer m_chatReceived;
 };
 
 } // namespace dss

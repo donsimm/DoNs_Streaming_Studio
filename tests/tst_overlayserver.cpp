@@ -17,6 +17,7 @@
 #include "overlaystore.h"
 #include "mediainfo.h"
 #include "portowner.h"
+#include "protocol.h"
 #include "sourcegeometry.h"
 
 #include <QDir>
@@ -177,6 +178,7 @@ private:
     QUuid m_textId;
     QList<QHostAddress> m_local = {QHostAddress(QHostAddress::LocalHost), QHostAddress(QStringLiteral("127.0.0.2"))};
     QHash<std::pair<QUuid, QString>, OverlayServer::ChatImage> m_chatImages; // P16 A3
+    QHash<QUuid, QJsonObject> m_chatData;                                    // P16 A5
     QTemporaryDir m_symbols;
 
     QByteArray base() const
@@ -232,6 +234,8 @@ private:
             return it == m_chatImages.cend() ? std::nullopt : std::optional(*it);
         };
         o.symbolDirs = {m_symbols.path() + QStringLiteral("/fehlt"), m_symbols.path()};
+        // P16 A5: Stand der Chat-Quellen aus m_chatData (leer = keine Chat-Quelle)
+        o.chatData = [this](const QUuid &overlayId) { return m_chatData.value(overlayId); };
         return std::make_unique<OverlayServer>(m_store.get(), o);
     }
 
@@ -588,6 +592,55 @@ private slots:
         QCOMPARE(request(m_port, "GET", page + "symbol/%2E%2E%2Ftwitch-farbig.svg").status, 404);
         QCOMPARE(request(m_port, "GET", base() + "symbol/twitch-farbig.svg").status, 404);
         m_chatImages.clear();
+        QVERIFY(m_store->removeOverlay(id, &error));
+    }
+
+    // P16 A5: «event: chat» beim Verbinden und nach chatChanged, nur an die Seiten dieses Overlays
+    // und nur mit Chat-Quelle; jedes chatChanged schickt (age_ms ändert sich immer)
+    void chatEvents()
+    {
+        QString error;
+        const QUuid id = m_store->createOverlay(QStringLiteral("Chat Ereignisse"), 1920, 1080, &error);
+        QVERIFY2(!id.isNull(), qPrintable(error));
+        const QUuid chatId = m_store->addChatSource(id, defaultTextFontFile(), defaultChatNameFontFile(), &error);
+        QVERIFY2(!chatId.isNull(), qPrintable(error));
+        const QByteArray page = browserSourcePath(m_store->overlay(id)->address, m_store->token(id)).toUtf8();
+        const auto data = [&](qint64 ageMs) {
+            ChatSourceInfo s;
+            s.overlayId = id;
+            s.source = chatId;
+            ChatMessageInfo m;
+            m.id = QStringLiteral("twitch:abc");
+            m.platform = QStringLiteral("twitch");
+            m.name = QStringLiteral("Zuschauer_DSSTest");
+            m.nameColor = QStringLiteral("#1E90FF");
+            m.ageMs = ageMs;
+            s.messages = {m};
+            return QJsonObject{{QStringLiteral("sources"),
+                                QJsonObject{{chatId.toString(QUuid::WithoutBraces), chatSourceToJson(s, false)}}}};
+        };
+        m_chatData.insert(id, data(10));
+
+        EventClient events(m_port, page + "events");
+        QCOMPARE(events.next().first, QByteArray("overlay"));
+        auto e = events.next();
+        QCOMPARE(e.first, QByteArray("chat"));
+        QCOMPARE(QJsonDocument::fromJson(e.second).object(), data(10));
+        EventClient other(m_port, base() + "events");
+        QCOMPARE(other.next().first, QByteArray("overlay"));
+
+        m_chatData.insert(id, data(20));
+        m_server->chatChanged(id);
+        e = events.next();
+        QCOMPARE(e.first, QByteArray("chat"));
+        QCOMPARE(QJsonDocument::fromJson(e.second).object(), data(20));
+        m_server->chatChanged(id);
+        QCOMPARE(events.next().first, QByteArray("chat"));
+        // Anderes Overlay ohne Chat-Quelle: nichts, auch nicht an diese Seite
+        m_server->chatChanged(m_id);
+        QCOMPARE(other.next(300).first, QByteArray());
+        QCOMPARE(events.next(300).first, QByteArray());
+        m_chatData.clear();
         QVERIFY(m_store->removeOverlay(id, &error));
     }
 

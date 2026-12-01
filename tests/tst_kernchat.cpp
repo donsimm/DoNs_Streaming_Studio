@@ -162,29 +162,110 @@ public:
         const qint64 id = m_next++;
         m_socket.write(encodeMessage(actionsRequestMessage({id, QStringLiteral("test_event"), {{QStringLiteral("event"), event}}})));
         m_socket.waitForBytesWritten(1000);
-        const QDeadlineTimer deadline(5000);
-        while (!deadline.hasExpired() && m_socket.state() == QLocalSocket::ConnectedState) {
+        const std::optional<QJsonObject> o = next([id](const QJsonObject &m) {
+            return messageRequestId(m) == id && messageType(m) == QLatin1String(msg::kChangeResult);
+        });
+        if (o && !o->value(QStringLiteral("ok")).toBool())
+            qWarning("test_event abgewiesen: %s", QJsonDocument(*o).toJson(QJsonDocument::Compact).constData());
+        return o && o->value(QStringLiteral("ok")).toBool();
+    }
+
+    void send(const QJsonObject &message)
+    {
+        m_socket.write(encodeMessage(message));
+        m_socket.waitForBytesWritten(1000);
+    }
+
+    // P16 A5: nächste Nachricht, die passt; was nicht passt, bleibt für spätere Aufrufe liegen
+    std::optional<QJsonObject> next(const std::function<bool(const QJsonObject &)> &match, int timeoutMs = 5000)
+    {
+        const QDeadlineTimer deadline(timeoutMs);
+        while (true) {
+            for (qsizetype i = 0; i < m_received.size(); ++i) {
+                if (match(m_received.at(i)))
+                    return m_received.takeAt(i);
+            }
+            if (deadline.hasExpired() || m_socket.state() != QLocalSocket::ConnectedState)
+                return std::nullopt;
+            // Ereignisschleife laufen lassen: der Emote-Stub antwortet aus diesem Prozess
+            if (m_socket.bytesAvailable() == 0)
+                QTest::qWait(20);
+            m_lines.append(m_socket.readAll());
             QByteArray line;
             while (m_lines.next(&line) == LineSplitter::Result::Line) {
                 QJsonObject o;
                 QString error;
-                if (decodeMessage(line, &o, &error) && messageRequestId(o) == id
-                    && messageType(o) == QLatin1String(msg::kChangeResult)) {
-                    if (!o.value(QStringLiteral("ok")).toBool())
-                        qWarning("test_event abgewiesen: %s", QJsonDocument(o).toJson(QJsonDocument::Compact).constData());
-                    return o.value(QStringLiteral("ok")).toBool();
-                }
+                if (decodeMessage(line, &o, &error))
+                    m_received.append(o);
             }
-            if (m_socket.bytesAvailable() > 0 || m_socket.waitForReadyRead(100))
-                m_lines.append(m_socket.readAll());
         }
-        return false;
+    }
+
+    // P16 A5: nächstes overlay_chat, dessen Quellen passen
+    std::optional<QList<ChatSourceInfo>> nextChat(const std::function<bool(const QList<ChatSourceInfo> &)> &match)
+    {
+        std::optional<QList<ChatSourceInfo>> found;
+        static_cast<void>(next([&](const QJsonObject &m) {
+            QList<ChatSourceInfo> sources;
+            QString error;
+            if (messageType(m) != QLatin1String(msg::kOverlayChat) || !parseOverlayChat(m, &sources, &error)
+                || !match(sources))
+                return false;
+            found = sources;
+            return true;
+        }));
+        return found;
     }
 
 private:
     QLocalSocket m_socket;
     LineSplitter m_lines;
+    QList<QJsonObject> m_received;
     qint64 m_next = 1;
+};
+
+// P16 A5: Server-Sent Events einer Seite; nächstes Ereignis mit diesem Namen
+class PageEvents
+{
+public:
+    PageEvents(int port, const QByteArray &path)
+    {
+        m_socket.connectToHost(QStringLiteral("127.0.0.1"), quint16(port));
+        if (m_socket.waitForConnected(3000))
+            m_socket.write("GET " + path + " HTTP/1.1\r\nHost: test\r\n\r\n");
+    }
+    std::optional<QJsonObject> next(const QByteArray &name, const std::function<bool(const QJsonObject &)> &match,
+                                    int timeoutMs = 5000)
+    {
+        const QDeadlineTimer deadline(timeoutMs);
+        while (true) {
+            qsizetype end;
+            while ((end = m_buffer.indexOf("\n\n")) >= 0) {
+                const QByteArray block = m_buffer.left(end);
+                m_buffer.remove(0, end + 2);
+                QByteArray event;
+                QByteArray data;
+                for (const QByteArray &line : block.split('\n')) {
+                    if (line.startsWith("event: "))
+                        event = line.mid(7);
+                    else if (line.startsWith("data: "))
+                        data = line.mid(6);
+                }
+                const QJsonObject o = QJsonDocument::fromJson(data).object();
+                if (event == name && match(o))
+                    return o;
+            }
+            if (deadline.hasExpired())
+                return std::nullopt;
+            if (m_socket.bytesAvailable() == 0)
+                QTest::qWait(20);
+            m_buffer += m_socket.readAll();
+        }
+    }
+
+private:
+    QTcpSocket m_socket;
+    QByteArray m_buffer;
 };
 
 } // namespace
@@ -393,6 +474,116 @@ private slots:
         QVERIFY(files > 0);
         // Protokoll ohne Adressen der Bilder
         QVERIFY(!core.log.contains(QStringLiteral("dsstest/giphy.gif")));
+    }
+
+    // P16 A5: fertiger Stand als overlay_chat ans Fenster (nach hello und bei Änderung) und als
+    // «event: chat» an die Seite: Kennung, Name, Farbe, Symbol, Zeilen mit Emote-Schlüsseln, GIF,
+    // Bild-Adressen nur fürs Fenster, Lage im Kasten; Löschen leert beides.
+    void chatStateToWindowAndPage()
+    {
+        emotestub::HttpStub stub;
+        stub.routes.insert(route(stub, emoteListUrl(EmoteProvider::Bttv, std::nullopt)),
+                           {200, emotestub::readFile("bttv-global.json"), "Content-Type: application/json\r\n"});
+        stub.routes.insert(route(stub, QUrl(kTwitchEmoteUrl)), {200, kPng, "Content-Type: image/png\r\n"});
+        stub.routes.insert(route(stub, QUrl(kBttvEmoteUrl)), {200, kWebp, "Content-Type: image/webp\r\n"});
+        stub.routes.insert(route(stub, QUrl(kGifUrl)), {200, kGif, "Content-Type: image/gif\r\n"});
+
+        QTemporaryDir data;
+        QUuid overlayId;
+        QUuid chatId;
+        QByteArray page;
+        {
+            OverlayStore store(data.path());
+            QString error;
+            QVERIFY(store.load(&error));
+            overlayId = store.createOverlay(QStringLiteral("Chat"), 1920, 1080, &error);
+            chatId = store.addChatSource(overlayId, defaultTextFontFile(), defaultChatNameFontFile(), &error);
+            QVERIFY2(!chatId.isNull(), qPrintable(error));
+            page = browserSourcePath(store.overlay(overlayId)->address, store.token(overlayId)).toUtf8();
+        }
+        Core core = start(data.path(), {QStringLiteral("--emote-testserver"), stub.url().toString()});
+        CoreLink link(core.socket);
+
+        // Nach hello: die Quelle ohne Nachrichten
+        std::optional<QList<ChatSourceInfo>> chat = link.nextChat([](const QList<ChatSourceInfo> &) { return true; });
+        QVERIFY(chat);
+        QCOMPARE(chat->size(), 1);
+        QCOMPARE(chat->first().overlayId, overlayId);
+        QCOMPARE(chat->first().source, chatId);
+        QVERIFY(chat->first().messages.isEmpty());
+
+        PageEvents events(core.port, page + "events");
+        QVERIFY(link.publish(chatEvent(QStringLiteral("nachricht-1"))));
+        // Warten, bis auch CiGrip (BTTV-Liste) erkannt ist
+        const QString cigrip = key(kBttvEmoteUrl);
+        const auto emoteKeys = [](const ChatMessageInfo &m) {
+            QStringList keys;
+            for (const ChatLineInfo &l : m.lines)
+                for (const ChatRunInfo &r : l.runs)
+                    keys.append(r.emote);
+            return keys;
+        };
+        chat = link.nextChat([&](const QList<ChatSourceInfo> &s) {
+            return s.size() == 1 && s.first().messages.size() == 1 && emoteKeys(s.first().messages.first()).contains(cigrip);
+        });
+        QVERIFY(chat);
+        const ChatSourceInfo &source = chat->first();
+        const ChatMessageInfo &m = source.messages.first();
+        QCOMPARE(m.id, QStringLiteral("twitch:nachricht-1"));
+        QCOMPARE(m.platform, QStringLiteral("twitch"));
+        QCOMPARE(m.name, QStringLiteral("Zuschauer_DSSTest"));
+        QVERIFY(m.nameColor.startsWith(QLatin1Char('#')) && m.nameColor.size() == 7);
+        QVERIFY(m.icon); // twitch-farbig.svg kommt mitgeliefert
+        QVERIFY(emoteKeys(m).contains(key(kTwitchEmoteUrl)));
+        QCOMPARE(m.gifs.size(), 1);
+        QCOMPARE(m.gifs.first().gif, key(kGifUrl));
+        QCOMPARE(source.images.value(key(kTwitchEmoteUrl)), kTwitchEmoteUrl);
+        QCOMPARE(source.images.value(cigrip), kBttvEmoteUrl);
+        QCOMPARE(source.images.value(key(kGifUrl)), kGifUrl);
+        QCOMPARE(m.fadeAtMs, std::optional<qint64>(60000)); // Standard fade_after_s 60
+        QVERIFY(m.ageMs >= 0 && m.ageMs < 10000);
+        QVERIFY(m.height > 0 && m.top >= 0 && m.top + m.height <= 1080);
+        QVERIFY(!m.lines.isEmpty());
+
+        // Die Seite: dieselbe Nachricht unter der Kennung der Quelle, ohne Bild-Adressen
+        const std::optional<QJsonObject> sse = events.next("chat", [&](const QJsonObject &o) {
+            const QJsonArray messages = o.value(QStringLiteral("sources")).toObject()
+                                            .value(chatId.toString(QUuid::WithoutBraces)).toObject()
+                                            .value(QStringLiteral("messages")).toArray();
+            return messages.size() == 1 && QJsonDocument(o).toJson().contains(cigrip.toUtf8());
+        });
+        QVERIFY(sse);
+        const QJsonObject pageSource = sse->value(QStringLiteral("sources")).toObject()
+                                           .value(chatId.toString(QUuid::WithoutBraces)).toObject();
+        QVERIFY(!pageSource.contains(QStringLiteral("images")));
+        QCOMPARE(pageSource.value(QStringLiteral("messages")).toArray().at(0).toObject()
+                     .value(QStringLiteral("id")).toString(), QStringLiteral("twitch:nachricht-1"));
+        QVERIFY(!QJsonDocument(*sse).toJson().contains("giphy.gif"));
+
+        // Kasten zu niedrig: die Nachricht passt nicht mehr (Plan 4.4: Änderung an der Quelle rechnet
+        // neu); wieder hoch: sie ist zurück
+        const auto setHeight = [&](int height) {
+            ChangeRequest r;
+            r.type = QString::fromLatin1(msg::kUpdateSource);
+            r.requestId = 1000 + height;
+            r.overlayId = overlayId;
+            r.sourceId = chatId;
+            r.changes.height = height;
+            link.send(changeRequestMessage(r));
+        };
+        setHeight(20);
+        QVERIFY(link.nextChat([](const QList<ChatSourceInfo> &s) { return s.size() == 1 && s.first().messages.isEmpty(); }));
+        setHeight(1080);
+        QVERIFY(link.nextChat([](const QList<ChatSourceInfo> &s) { return s.size() == 1 && s.first().messages.size() == 1; }));
+
+        // Gelöscht: beide leer
+        QVERIFY(link.publish(deletedEvent(QStringLiteral("nachricht-1"))));
+        QVERIFY(link.nextChat([](const QList<ChatSourceInfo> &s) { return s.size() == 1 && s.first().messages.isEmpty(); }));
+        QVERIFY(events.next("chat", [&](const QJsonObject &o) {
+            return o.value(QStringLiteral("sources")).toObject().value(chatId.toString(QUuid::WithoutBraces)).toObject()
+                .value(QStringLiteral("messages")).toArray().isEmpty();
+        }));
+        stop(core);
     }
 };
 

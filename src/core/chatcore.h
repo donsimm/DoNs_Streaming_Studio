@@ -1,8 +1,10 @@
 #pragma once
 
 #include "chatfeed.h"
+#include "chatlayout.h"
 #include "emoteloader.h"
 #include "eventbus.h"
+#include "protocol.h"
 
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -25,6 +27,8 @@ class OverlayStore;
 // Zwischenspeicher emotes-kern) und hält die Bilder, die eine Nachricht zeigt, im Arbeitsspeicher
 // für den Overlay-Server (…/chat-bild/<key>). GIFs liegen nur im Arbeitsspeicher und nur, solange
 // eine Nachricht sie zeigt. Ohne Chat-Quelle lädt der Kern nichts (kein Netz).
+// P16 A5: rechnet je Quelle den fertigen Stand (Umbruch, was in den Kasten passt, Bildschlüssel)
+// für overlay_chat (CoreService) und SSE chat (OverlayServer); docs/08, «Chat-Quelle».
 class ChatCore : public QObject
 {
     Q_OBJECT
@@ -34,6 +38,9 @@ public:
     {
         QString cacheDir; // dss::emoteCoreCacheDir(), im Test ein eigener Ordner
         dss::EmoteEndpoints endpoints = dss::EmoteEndpoints::standard();
+        // P16 A5: Ordner der Plattform-Symbole (wie OverlayServer::Options::symbolDirs); ohne
+        // Symboldatei zeigt die Nachricht kein Symbol
+        QStringList symbolDirs;
     };
 
     // Bild für die Seite: Bytes wie vom Server, Typ aus den ersten Bytes
@@ -61,15 +68,32 @@ public:
     // geladen ist; sonst nullopt.
     std::optional<Image> image(const QUuid &overlayId, const QString &key);
 
-    // Für A5: Nachrichten einer Chat-Quelle (nullptr ohne diese Quelle) und Uhr des Kerns
+    // Nachrichten einer Chat-Quelle (nullptr ohne diese Quelle) und Uhr des Kerns
     const dss::ChatFeed *feed(const QUuid &sourceId) const;
     qint64 nowMs() const { return m_clock.elapsed(); }
+
+    // P16 A5: fertiger Stand aller Chat-Quellen (overlay_chat) bzw. der Quellen eines Overlays
+    // (SSE chat), Alter auf jetzt gerechnet
+    QList<dss::ChatSourceInfo> sources();
+    QList<dss::ChatSourceInfo> sources(const QUuid &overlayId);
+    // Daten für die Seite (SSE chat): {"sources": {"<quelle>": {"messages": […]}}}, ohne images;
+    // leer ohne Chat-Quelle
+    QJsonObject pageData(const QUuid &overlayId);
+    // Nach Änderungen an den Overlays (Kasten, Schrift, Grösse, Quelle neu oder gelöscht)
+    void overlaysChanged();
+
+signals:
+    // P16 A5: der Stand der Chat-Quellen dieses Overlays hat sich geändert (nicht bei blossem
+    // Altern: Ein- und Ausblenden rechnen die Zeichner aus age_ms)
+    void changed(const QUuid &overlayId);
 
 private:
     struct Feed
     {
         QUuid overlayId;
         dss::ChatFeed feed;
+        dss::Source source;    // Kasten und Eigenschaften (Umbruch)
+        dss::ChatSourceInfo state; // zuletzt gerechneter Stand, Alter 0 (arrivedMs in ageMs)
     };
     struct Entry
     {
@@ -85,8 +109,17 @@ private:
     void onLoaded(const QString &url, const QByteArray &bytes);
     void schedule();
     void tick();
+    // P16 A5: Stand aller Quellen neu rechnen; changed() für jedes Overlay, dessen Stand anders ist
+    void refresh();
+    dss::ChatSourceInfo layoutSource(const Feed &f);
+    const dss::ChatFont *font(const QString &reference);
+    QSize gifSize(const QString &url) const;
 
     const dss::OverlayStore *m_store;
+    QStringList m_symbolDirs;
+    QHash<QString, dss::ChatFont> m_fonts; // gelesene Schriften nach Verweis media/…
+    QSet<QString> m_badFonts;              // nicht lesbar, nur einmal ins Protokoll
+    QSet<QUuid> m_dirty;                   // Overlays mit gelöschter Chat-Quelle (refresh)
     dss::EmoteLoader *m_loader;
     dss::events::Subscription m_subscription;
     QTimer *m_timer;

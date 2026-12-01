@@ -277,6 +277,18 @@ LiveElements CoreClient::live(const QUuid &overlayId) const
     return elements;
 }
 
+std::optional<ChatSourceInfo> CoreClient::chat(const QUuid &sourceId) const
+{
+    const auto it = m_chat.constFind(sourceId);
+    if (it == m_chat.cend())
+        return std::nullopt;
+    ChatSourceInfo info = *it;
+    const qint64 elapsed = m_chatReceived.isValid() ? m_chatReceived.elapsed() : 0;
+    for (ChatMessageInfo &m : info.messages)
+        m.ageMs += elapsed;
+    return info;
+}
+
 qint64 CoreClient::sendLiveReset(const QUuid &overlayId, const QList<QUuid> &sources)
 {
     if (!m_connected)
@@ -800,6 +812,18 @@ void CoreClient::handleMessage(const QJsonObject &message)
             m_live.insert(o.overlayId, o.elements);
         m_liveReceived.start();
         emit liveChanged();
+    } else if (type == QLatin1String(msg::kOverlayChat)) {
+        // P16 A5: Stand aller Chat-Quellen
+        QList<ChatSourceInfo> sources;
+        if (!parseOverlayChat(message, &sources, &error)) {
+            qWarning("Kern: overlay_chat ungültig: %s", qPrintable(error));
+            return;
+        }
+        m_chat.clear();
+        for (const ChatSourceInfo &s : std::as_const(sources))
+            m_chat.insert(s.source, s);
+        m_chatReceived.start();
+        emit chatChanged();
     } else if (type == QLatin1String(msg::kError)) {
         ErrorInfo info;
         if (!parseError(message, &info, &error)) {
@@ -917,6 +941,10 @@ void CoreClient::clearData()
     if (!m_live.isEmpty()) {
         m_live.clear();
         emit liveChanged();
+    }
+    if (!m_chat.isEmpty()) {
+        m_chat.clear();
+        emit chatChanged();
     }
     for (Connection c : kAllConnections)
         m_connectionStates.insert(c, ConnectionState::Off);

@@ -51,6 +51,7 @@ struct HttpRequest;
 // P14 d: Laufzustand (overlaylivestate.h) als «event: live» an die Seiten des Overlays und
 // …/live/<sha256>.<endung> (geladene Profilbilder, nur an Overlays, deren Laufzustand sie zeigt).
 // P16 A3: …/chat-bild/<key> (Emotes und GIFs des Chats) und …/symbol/<name> (Plattform-Symbole).
+// P16 A5: Stand der Chat-Quellen als «event: chat» (Options::chatData).
 // Server-Sent Events: https://html.spec.whatwg.org/multipage/server-sent-events.html
 class OverlayServer : public QObject
 {
@@ -83,6 +84,9 @@ public:
         // dem ersten Ordner von symbolDirs, der sie hat. Beides nur für Overlays mit Chat-Quelle.
         std::function<std::optional<ChatImage>(const QUuid &overlayId, const QString &key)> chatImage;
         QStringList symbolDirs;
+        // P16 A5: Stand der Chat-Quellen eines Overlays für «event: chat» ({"sources": {…}}); leer =
+        // keine Chat-Quelle, dann kein Ereignis
+        std::function<QJsonObject(const QUuid &overlayId)> chatData;
     };
 
     struct Status
@@ -117,6 +121,8 @@ public:
     // P14 d: Laufzustand der Overlays (nullptr = keiner); liveChanged nach jeder Änderung.
     void setLiveState(const OverlayLiveState *live) { m_live = live; }
     void liveChanged(const QUuid &overlayId);
+    // P16 A5: Stand der Chat-Quellen geändert: «event: chat» an die Seiten des Overlays
+    void chatChanged(const QUuid &overlayId);
 
     Status status() const { return m_status; }
     int port() const { return m_port; }
@@ -166,6 +172,7 @@ private:
     void sendGone(QTcpSocket *socket);
     void sendOverlayEvent(QTcpSocket *socket, Connection &c);
     void sendLiveEvent(QTcpSocket *socket, Connection &c);
+    void sendChatEvent(QTcpSocket *socket, const Connection &c);
     void checkStreams(const QUuid &overlayId);
     void heartbeat();
     void noteInvalid(const QTcpSocket *socket, const QString &address);

@@ -1,8 +1,12 @@
 #include "chatcore.h"
 
+#include "configpaths.h"
+#include "coreservice.h"
 #include "overlaystore.h"
 
 #include <QCryptographicHash>
+#include <QFile>
+#include <QJsonObject>
 #include <QTimer>
 
 #include <algorithm>
@@ -26,6 +30,17 @@ QByteArray contentTypeOf(const QByteArray &bytes)
     return "application/octet-stream";
 }
 
+QString platformName(dss::ChatPlatform platform)
+{
+    return platform == dss::ChatPlatform::YouTube ? QStringLiteral("youtube") : QStringLiteral("twitch");
+}
+
+// Datei des Plattform-Symbols (dieselben zwei Namen wie …/symbol/ im Overlay-Server)
+QString symbolFileName(dss::ChatPlatform platform)
+{
+    return platformName(platform) + QStringLiteral("-farbig.svg");
+}
+
 bool validKey(const QString &key)
 {
     return key.size() == 64 && std::all_of(key.cbegin(), key.cend(), [](QChar c) {
@@ -36,8 +51,8 @@ bool validKey(const QString &key)
 } // namespace
 
 ChatCore::ChatCore(dss::events::EventBus *bus, const dss::OverlayStore *store, const Options &options, QObject *parent)
-    : QObject(parent), m_store(store), m_loader(new dss::EmoteLoader(options.cacheDir, options.endpoints, this)),
-      m_timer(new QTimer(this))
+    : QObject(parent), m_store(store), m_symbolDirs(options.symbolDirs),
+      m_loader(new dss::EmoteLoader(options.cacheDir, options.endpoints, this)), m_timer(new QTimer(this))
 {
     m_clock.start();
     m_timer->setSingleShot(true);
@@ -45,6 +60,7 @@ ChatCore::ChatCore(dss::events::EventBus *bus, const dss::OverlayStore *store, c
     connect(m_loader, &dss::EmoteLoader::indexChanged, this, [this](const dss::EmoteIndex &index) {
         m_index = index;
         updateImages();
+        refresh(); // Wörter werden zu Emotes: neuer Umbruch
     });
     connect(m_loader, &dss::EmoteLoader::imageLoaded, this, &ChatCore::onLoaded);
     connect(m_loader, &dss::EmoteLoader::gifLoaded, this, &ChatCore::onLoaded);
@@ -73,8 +89,10 @@ std::optional<ChatCore::Image> ChatCore::image(const QUuid &overlayId, const QSt
 {
     if (!validKey(key))
         return std::nullopt;
-    if (syncFeeds())
+    if (syncFeeds()) {
         updateImages();
+        refresh();
+    }
     if (!m_overlayImages.value(overlayId).contains(key))
         return std::nullopt;
     const auto it = m_images.constFind(key);
@@ -100,6 +118,7 @@ void ChatCore::onEvent(const dss::events::Event &event)
     }
     if (changed) {
         updateImages();
+        refresh();
         schedule();
     }
 }
@@ -116,9 +135,10 @@ bool ChatCore::syncFeeds()
             seen.insert(s.id);
             auto it = m_feeds.find(s.id);
             if (it == m_feeds.end()) {
-                it = m_feeds.insert(s.id, Feed{o.id, {}});
+                it = m_feeds.insert(s.id, Feed{o.id, {}, s, {}});
                 changed = true;
             }
+            it->source = s;
             changed = it->feed.setProperties(s.chat) || changed;
         }
     }
@@ -127,6 +147,7 @@ bool ChatCore::syncFeeds()
             ++it;
             continue;
         }
+        m_dirty.insert(it->overlayId); // Quelle gelöscht: Stand ohne sie schicken
         it = m_feeds.erase(it);
         changed = true;
     }
@@ -202,6 +223,8 @@ void ChatCore::onLoaded(const QString &url, const QByteArray &bytes)
         return;
     it->loaded = true;
     it->bytes = bytes;
+    if (it->gif)
+        refresh(); // Grösse aus dem Kopf der Datei: neue Lage
 }
 
 void ChatCore::schedule()
@@ -226,7 +249,186 @@ void ChatCore::tick()
     const qint64 now = nowMs();
     for (Feed &f : m_feeds)
         changed = f.feed.removeExpired(now) || changed;
-    if (changed)
+    if (changed) {
         updateImages();
+        refresh();
+    }
     schedule();
+}
+
+// --- P16 A5: fertiger Stand für overlay_chat und SSE chat (Plan P16, 3.2) ---
+
+void ChatCore::overlaysChanged()
+{
+    // Auch ohne Änderung an der Liste: Kasten, Schrift oder Grösse ändern den Umbruch
+    if (syncFeeds())
+        updateImages();
+    refresh();
+    schedule();
+}
+
+const dss::ChatFont *ChatCore::font(const QString &reference)
+{
+    if (const auto it = m_fonts.constFind(reference); it != m_fonts.cend())
+        return &*it;
+    if (reference.isEmpty() || m_badFonts.contains(reference))
+        return nullptr;
+    // Verweise media/<sha256>.<endung>: die Datei ändert sich unter demselben Namen nie
+    QFile f(m_store->dataDir() + QLatin1Char('/') + reference);
+    dss::ChatFont font;
+    if (!f.open(QIODevice::ReadOnly) || !font.load(f.readAll())) {
+        m_badFonts.insert(reference);
+        qWarning("Chat-Quelle: Schrift %s nicht lesbar, keine Nachrichten", qPrintable(reference));
+        return nullptr;
+    }
+    return &*m_fonts.insert(reference, font);
+}
+
+QSize ChatCore::gifSize(const QString &url) const
+{
+    // Logischer Bildschirm im Kopf der GIF-Datei: Breite und Höhe in Bytes 6 bis 9, little endian
+    // (https://www.w3.org/Graphics/GIF/spec-gif89a.txt, «Logical Screen Descriptor»)
+    const QByteArray bytes = m_images.value(imageKey(url)).bytes;
+    if (bytes.size() < 10 || !bytes.startsWith("GIF8"))
+        return {};
+    const auto u16 = [&bytes](int i) { return int(uchar(bytes.at(i))) | int(uchar(bytes.at(i + 1))) << 8; };
+    const QSize size(u16(6), u16(8));
+    return size.width() > 0 && size.height() > 0 ? size : QSize();
+}
+
+dss::ChatSourceInfo ChatCore::layoutSource(const Feed &f)
+{
+    dss::ChatSourceInfo info;
+    info.overlayId = f.overlayId;
+    info.source = f.source.id;
+    const dss::ChatProperties &p = f.source.chat;
+    const dss::ChatFont *textFont = font(p.fontFile);
+    const dss::ChatFont *nameFont = font(p.nameFontFile);
+    if (!textFont || !nameFont)
+        return info;
+    dss::ChatLayoutParams params;
+    params.boxWidth = f.source.width;
+    params.boxHeight = f.source.height;
+    params.fontSize = p.fontSize;
+    params.maxMessages = p.maxMessages;
+    params.platformIcon = p.platformIcon;
+    const QList<dss::ChatFeedMessage> &messages = f.feed.messages();
+    QList<dss::ChatMessageLayout> layouts;
+    QList<double> heights;
+    for (const dss::ChatFeedMessage &m : messages) {
+        const bool iconShown = !dss::findSymbolFile(symbolFileName(m.platform), m_symbolDirs).isEmpty();
+        layouts.append(dss::layoutChatMessage(m, m_index, *textFont, *nameFont, params, iconShown,
+                                              [this](const QString &url) { return gifSize(url); }));
+        heights.append(layouts.last().height);
+    }
+    const dss::ChatBoxLayout box = dss::chatBoxLayout(heights, params);
+    for (int i = 0; i < box.count(); ++i) {
+        const dss::ChatFeedMessage &m = messages.at(box.first + i);
+        const dss::ChatMessageLayout &l = layouts.at(box.first + i);
+        dss::ChatMessageInfo out;
+        out.id = platformName(m.platform) + QLatin1Char(':') + m.messageId;
+        out.platform = platformName(m.platform);
+        out.name = l.name;
+        out.nameColor = m.nameColor;
+        out.icon = l.icon;
+        out.iconSize = l.iconSize;
+        out.nameX = l.nameX;
+        out.lineHeight = l.lineHeight;
+        out.nameBaseline = l.nameBaseline;
+        out.textBaseline = l.textBaseline;
+        out.height = l.height;
+        out.top = box.tops.at(i);
+        out.ageMs = m.arrivedMs; // Ankunft; sources() rechnet das Alter
+        if (p.fadeAfterS > 0)
+            out.fadeAtMs = qint64(p.fadeAfterS) * 1000;
+        for (const dss::ChatLayoutLine &line : l.lines) {
+            dss::ChatLineInfo li{line.y, {}};
+            for (const dss::ChatLayoutRun &run : line.runs) {
+                dss::ChatRunInfo r{run.text, {}, run.x, run.width, 0, false, false};
+                const QUrl url = run.emote ? dss::emoteImageUrl(*run.emote, true, true) : QUrl();
+                if (!url.isEmpty()) {
+                    r.emote = imageKey(url.toString());
+                    r.height = run.height;
+                    r.animated = run.emote->animated;
+                    r.overlay = run.overlay;
+                    info.images.insert(r.emote, url.toString());
+                }
+                li.runs.append(r);
+            }
+            out.lines.append(li);
+        }
+        for (const dss::ChatLayoutGif &g : l.gifs) {
+            const QString key = imageKey(g.gif.url);
+            out.gifs.append({key, g.x, g.y, g.width, g.height});
+            info.images.insert(key, g.gif.url);
+        }
+        info.messages.append(out);
+    }
+    return info;
+}
+
+void ChatCore::refresh()
+{
+    QSet<QUuid> changedOverlays = std::exchange(m_dirty, {});
+    for (Feed &f : m_feeds) {
+        dss::ChatSourceInfo state = layoutSource(f);
+        if (state == f.state)
+            continue;
+        f.state = state;
+        changedOverlays.insert(f.overlayId);
+    }
+    for (const QUuid &id : std::as_const(changedOverlays))
+        emit changed(id);
+}
+
+QList<dss::ChatSourceInfo> ChatCore::sources()
+{
+    return sources(QUuid());
+}
+
+QList<dss::ChatSourceInfo> ChatCore::sources(const QUuid &overlayId)
+{
+    // Reihenfolge wie im Speicher (Overlays, dann Quellen); Alter auf jetzt. Null = alle Overlays.
+    if (syncFeeds()) {
+        updateImages();
+        refresh();
+    }
+    const qint64 now = nowMs();
+    QList<dss::ChatSourceInfo> result;
+    for (const dss::Overlay &o : m_store->overlays()) {
+        if (!overlayId.isNull() && o.id != overlayId)
+            continue;
+        for (const dss::Source &s : o.sources) {
+            const auto it = m_feeds.constFind(s.id);
+            if (it == m_feeds.cend())
+                continue;
+            dss::ChatSourceInfo info = it->state;
+            for (dss::ChatMessageInfo &m : info.messages)
+                m.ageMs = std::max<qint64>(0, now - m.ageMs);
+            result.append(info);
+        }
+    }
+    return result;
+}
+
+QJsonObject ChatCore::pageData(const QUuid &overlayId)
+{
+    // SSE chat: {"sources": {"<quelle>": {"messages": […]}}}; ohne Chat-Quelle leer
+    QJsonObject result;
+    for (const dss::ChatSourceInfo &s : sources(overlayId))
+        result.insert(s.source.toString(QUuid::WithoutBraces), dss::chatSourceToJson(s, false));
+    return result.isEmpty() ? QJsonObject() : QJsonObject{{QStringLiteral("sources"), result}};
+}
+
+// --- P16 A5: Anschluss an CoreService (eigene Datei je Spur, Plan P16, 8.2) ---
+
+void CoreService::setChatCore(ChatCore *chat)
+{
+    m_chat = chat;
+    connect(chat, &ChatCore::changed, this, [this] { broadcast(overlayChatMessage()); });
+}
+
+QJsonObject CoreService::overlayChatMessage() const
+{
+    return dss::overlayChatMessage(m_chat ? m_chat->sources() : QList<dss::ChatSourceInfo>());
 }

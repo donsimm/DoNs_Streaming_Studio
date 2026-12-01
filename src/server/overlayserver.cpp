@@ -621,6 +621,7 @@ void OverlayServer::startEvents(QTcpSocket *socket, Connection &c, const QUuid &
                                            {QStringLiteral("media"), QJsonObject()}})
                      .toJson(QJsonDocument::Compact);
     sendLiveEvent(socket, c);
+    sendChatEvent(socket, c); // P16 A5: nur mit Chat-Quelle
     qInfo("Browserquelle verbunden: %s von %s", qPrintable(browserSourceLogPath(c.address)),
           qPrintable(c.peer));
     updateStatus();
@@ -657,6 +658,27 @@ void OverlayServer::liveChanged(const QUuid &overlayId)
         Connection &c = **it;
         if (c.events && c.overlayId == overlayId)
             sendLiveEvent(it.key(), c);
+    }
+}
+
+void OverlayServer::sendChatEvent(QTcpSocket *socket, const Connection &c)
+{
+    // Kein Vergleich mit dem letzten Stand: age_ms ist bei jedem Senden anders, und ChatCore meldet
+    // nur echte Änderungen
+    if (!m_options.chatData)
+        return;
+    const QJsonObject data = m_options.chatData(c.overlayId);
+    if (data.isEmpty())
+        return;
+    socket->write("event: chat\ndata: " + QJsonDocument(data).toJson(QJsonDocument::Compact) + "\n\n");
+}
+
+void OverlayServer::chatChanged(const QUuid &overlayId)
+{
+    for (auto it = m_connections.begin(); it != m_connections.end(); ++it) {
+        const Connection &c = **it;
+        if (c.events && c.overlayId == overlayId)
+            sendChatEvent(it.key(), c);
     }
 }
 

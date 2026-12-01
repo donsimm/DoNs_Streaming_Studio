@@ -350,7 +350,9 @@ int main(int argc, char *argv[])
     ChatCore::Options chatOptions;
     chatOptions.cacheDir = dss::emoteCoreCacheDir();
     chatOptions.endpoints = emoteEndpoints;
+    chatOptions.symbolDirs = {dss::userSymbolDir(), QStringLiteral(DSS_SYMBOL_DIR)}; // P16 A5
     ChatCore chatCore(service.eventBus(), &store, chatOptions);
+    service.setChatCore(&chatCore); // P16 A5: overlay_chat
 
 #if DSS_CORE_OVERLAY_SERVER
     // Overlay-Server für die Browserquelle (P10, Teil A)
@@ -364,7 +366,9 @@ int main(int argc, char *argv[])
             return std::nullopt;
         return dss::OverlayServer::ChatImage{image->bytes, image->contentType, !image->gif};
     };
-    serverOptions.symbolDirs = {dss::userSymbolDir(), QStringLiteral(DSS_SYMBOL_DIR)};
+    serverOptions.symbolDirs = chatOptions.symbolDirs;
+    // P16 A5: Stand der Chat-Quellen für «event: chat»
+    serverOptions.chatData = [&chatCore](const QUuid &overlayId) { return chatCore.pageData(overlayId); };
     serverOptions.webDir = QStringLiteral(DSS_WEB_DIR);
     // Ort der Version im Einsatz (scripts/installieren.sh), für die Meldung «Port belegt»
     serverOptions.installedDir = QDir::homePath() + QStringLiteral("/.local/opt/dons-streaming-studio");
@@ -373,6 +377,7 @@ int main(int argc, char *argv[])
 #endif
     dss::OverlayServer overlayServer(&store, serverOptions);
     service.setOverlayServer(&overlayServer);
+    QObject::connect(&chatCore, &ChatCore::changed, &overlayServer, &dss::OverlayServer::chatChanged);
 #endif
 
     // Verbindung zu OBS (P10c): standardmässig aus (kern.ini, Abschnitt [obs]). Das Passwort liegt

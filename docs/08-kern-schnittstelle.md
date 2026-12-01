@@ -1,8 +1,12 @@
 # 08 – Schnittstelle Kern–Fenster
 
-Stand: 2026-11-17 (P14 b3, t und d zusammengeführt, z1b, e2-2; P15 d2, e4, f1, f2a ohne neue Version). Version der Schnittstelle: **20** (seit P16 G2). Massgebend ist der Code: Nachrichten in `src/common/protocol.h/.cpp` (Aktionssystem in `src/common/actionprotocol.h/.cpp`, Kern-Seite in `src/core/actionservice.cpp`, seit P14 b3; Kamera-Dienst in `src/common/cameraprotocol.h/.cpp`, Verbindung in `src/camera/`, seit P15 d2), Kern in `src/core/coreservice.cpp`, Ereignisfluss und Typenliste in `src/events/` (seit P13), Fenster-Seite in `src/common/coreclient.cpp`, verzögertes Speichern in `src/common/savescheduler.h/.cpp`, Overlay-Server in `src/server/`, Seite der Browserquelle in `web/`, Anbindung an OBS in `src/obs/`, Ton der Videos in `src/core/videoaudio.cpp`, `src/audio/` und `src/media/audiodecoder.cpp` (seit P12b). Tests: `tst_protocol` und `tst_aenderungen` (alle Nachrichten lesen und schreiben, Abweisungen, Zusammenfassen, ohne Qt Gui), `tst_kernverbindung` und `tst_bearbeiten` (Kern als eigener Prozess, Zusammenspiel, zwei Fenster, Neustart), `tst_kerneinstellungen` (kern.ini ohne Kern), `tst_medienliste` (`medien.json` ohne Kern, seit P10b), `tst_medien` (Medienliste, Videoformate und `dss-cli` mit Kern als eigenem Prozess), `tst_uebernehmen` (Übernehmen von Dateien im eigenen Thread), `tst_overlayserver` (Overlay-Server ohne Fenster), `tst_browserquelle` (Seite in Qt WebEngine über die Adresse im Heimnetz, Stufe 1), `tst_obsprotokoll`, `tst_obsverbindung`, `tst_obspasswort`, `tst_obsquellen` (Anbindung an OBS gegen einen Testserver auf `127.0.0.1`, seit P10c), `tst_tondecoder`, `tst_tonmischer` (ohne Gerät), `tst_tonausgang` (PipeWire mit einer virtuellen Senke), `tst_kernton` (Kern als eigener Prozess mit Ersatzausgang, seit P12b), `tst_ereignisfluss` (Fluss ohne Kern, seit P13), `tst_kernaktionen` (Aktionssystem mit Kern und `dss-cli` als eigenen Prozessen, seit P14 b3), `tst_zuschauerimport` (Zuschauer-Import ohne Kern, seit P14 z1b auch über Kern, `dss-cli` und `scripts/zuschauer-import.sh`), `tst_laufzustand` (Laufzustand, Platzhalter, Profilbilder gegen einen Testserver auf `127.0.0.1`, Kern und `dss-cli live…`, seit P14 d), `tst_kameradienst` (Verbindung zum Kamera-Dienst ohne Kern) und `tst_kernkamera` (Nachrichten, feste Liste, Kern und `dss-cli kamera-…` gegen den Kamera-Dienst in der Attrappe auf `127.0.0.1`, seit P15 d2); dazu `scripts/tonpruefung.py` (ganzer Weg Seite → Kern → PipeWire, unhörbar, nicht in `ctest`).
+Stand: 2026-11-17 (P14 b3, t und d zusammengeführt, z1b, e2-2; P15 d2, e4, f1, f2a ohne neue Version). Version der Schnittstelle: **21** (seit P16 A5). Massgebend ist der Code: Nachrichten in `src/common/protocol.h/.cpp` (Aktionssystem in `src/common/actionprotocol.h/.cpp`, Kern-Seite in `src/core/actionservice.cpp`, seit P14 b3; Kamera-Dienst in `src/common/cameraprotocol.h/.cpp`, Verbindung in `src/camera/`, seit P15 d2), Kern in `src/core/coreservice.cpp`, Ereignisfluss und Typenliste in `src/events/` (seit P13), Fenster-Seite in `src/common/coreclient.cpp`, verzögertes Speichern in `src/common/savescheduler.h/.cpp`, Overlay-Server in `src/server/`, Seite der Browserquelle in `web/`, Anbindung an OBS in `src/obs/`, Ton der Videos in `src/core/videoaudio.cpp`, `src/audio/` und `src/media/audiodecoder.cpp` (seit P12b). Tests: `tst_protocol` und `tst_aenderungen` (alle Nachrichten lesen und schreiben, Abweisungen, Zusammenfassen, ohne Qt Gui), `tst_kernverbindung` und `tst_bearbeiten` (Kern als eigener Prozess, Zusammenspiel, zwei Fenster, Neustart), `tst_kerneinstellungen` (kern.ini ohne Kern), `tst_medienliste` (`medien.json` ohne Kern, seit P10b), `tst_medien` (Medienliste, Videoformate und `dss-cli` mit Kern als eigenem Prozess), `tst_uebernehmen` (Übernehmen von Dateien im eigenen Thread), `tst_overlayserver` (Overlay-Server ohne Fenster), `tst_browserquelle` (Seite in Qt WebEngine über die Adresse im Heimnetz, Stufe 1), `tst_obsprotokoll`, `tst_obsverbindung`, `tst_obspasswort`, `tst_obsquellen` (Anbindung an OBS gegen einen Testserver auf `127.0.0.1`, seit P10c), `tst_tondecoder`, `tst_tonmischer` (ohne Gerät), `tst_tonausgang` (PipeWire mit einer virtuellen Senke), `tst_kernton` (Kern als eigener Prozess mit Ersatzausgang, seit P12b), `tst_ereignisfluss` (Fluss ohne Kern, seit P13), `tst_kernaktionen` (Aktionssystem mit Kern und `dss-cli` als eigenen Prozessen, seit P14 b3), `tst_zuschauerimport` (Zuschauer-Import ohne Kern, seit P14 z1b auch über Kern, `dss-cli` und `scripts/zuschauer-import.sh`), `tst_laufzustand` (Laufzustand, Platzhalter, Profilbilder gegen einen Testserver auf `127.0.0.1`, Kern und `dss-cli live…`, seit P14 d), `tst_kameradienst` (Verbindung zum Kamera-Dienst ohne Kern) und `tst_kernkamera` (Nachrichten, feste Liste, Kern und `dss-cli kamera-…` gegen den Kamera-Dienst in der Attrappe auf `127.0.0.1`, seit P15 d2); dazu `scripts/tonpruefung.py` (ganzer Weg Seite → Kern → PipeWire, unhörbar, nicht in `ctest`).
 
 Seit P08 kann das Fenster über die Schnittstelle **ändern** (Abschnitt «Änderungen»). Jede Änderung geht als Nachricht an den Kern; nur der Kern schreibt Dateien (K-03). Der **Token** eines Overlays steht seit P10 nur in der Adresse der Browserquelle (`browser_source`), und die bekommt nur die Verbindung, die danach fragt; geändert wird er mit `new_token`. In Overlays, Listen und im Protokoll steht er nie (CLAUDE.md Regel 12).
+
+### Version 21 (P16 A5)
+
+Neu ist `overlay_chat` (Kern → Fenster, Abschnitt «Chat-Quelle»): der fertige Stand jeder Chat-Quelle, nach `hello` und bei jeder Änderung an alle. Ein Fenster der Version 20 übergeht die Nachricht und zeigt keinen Chat; die Seite bekommt denselben Stand als `event: chat`. Darum stieg die Version.
 
 ### Version 20 (P16 G2)
 
@@ -127,6 +131,7 @@ Fenster                                 Kern
    | <--- audio_outputs ------------------ |   seit Version 12 (P12b)
    | <--- camera_service ----------------- |   seit Version 19 (P15 d2)
    | <--- overlay_live ------------------- |   seit Version 16 (P14 d)
+   | <--- overlay_chat ------------------- |   seit Version 21 (P16 A5)
    | <--- stats (letzte Messung) --------- |
    | <--- stats ------------------------- |   einmal pro Sekunde
    | ---- get_overlay {id} --------------> |
@@ -168,9 +173,9 @@ Fenster                                 Kern
 ```
 
 1. Beide Seiten schicken ihr `hello` sofort nach dem Verbinden, ohne auf die andere zu warten.
-2. Das Fenster gilt als verbunden, sobald das `hello` des Kerns mit `protocol_version` = 20 da ist. Bei einer anderen Version trennt das Fenster und zeigt «Kern hat Schnittstelle Version X, das Fenster kennt Version 20».
+2. Das Fenster gilt als verbunden, sobald das `hello` des Kerns mit `protocol_version` = 21 da ist. Bei einer anderen Version trennt das Fenster und zeigt «Kern hat Schnittstelle Version X, das Fenster kennt Version 21».
 3. Der Kern prüft das `hello` des Fensters. Bei einer anderen Version schickt er `error` mit `protocol_version` und trennt. Andere Nachrichten vor dem `hello` beantwortet er mit `error` `hello_missing` und übergeht sie.
-4. Nach dem `hello` schickt der Kern `overlay_list`, `media_list` (seit Version 10; hat sie sich seit der letzten geändert, zum Beispiel weil eine Datei in `media/` fehlt, an alle), `import_progress` (nur während einer Übernahme), `connections`, `server_status`, `obs_status`, `obs_sources` (beide seit Version 11), `audio_outputs` (seit Version 12), `camera_service` (seit Version 19, P15 d2), `actions_config` und `actions_status` (seit Version 15, P14 b3), `overlay_live` (seit Version 16, P14 d) und, falls schon gemessen, die letzte `stats`.
+4. Nach dem `hello` schickt der Kern `overlay_list`, `media_list` (seit Version 10; hat sie sich seit der letzten geändert, zum Beispiel weil eine Datei in `media/` fehlt, an alle), `import_progress` (nur während einer Übernahme), `connections`, `server_status`, `obs_status`, `obs_sources` (beide seit Version 11), `audio_outputs` (seit Version 12), `camera_service` (seit Version 19, P15 d2), `actions_config` und `actions_status` (seit Version 15, P14 b3), `overlay_live` (seit Version 16, P14 d), `overlay_chat` (seit Version 21, P16 A5) und, falls schon gemessen, die letzte `stats`.
 5. Danach schickt der Kern jede Sekunde `stats`, bei Änderungen `overlay_changed`, `overlay_removed`, `overlay_list`, `media_list` (wenn sich die Medienliste geändert hat, auch durch eine Änderung an einem Overlay: «verwendet in»), `import_progress` und (wenn eine neue Schriftdatei dazukam) `font_list` an **alle** begrüssten Verbindungen.
 6. Unbekannte Typen: Der Kern antwortet mit `error` `unknown_type`. Das Fenster übergeht unbekannte Typen (Protokollzeile).
 7. Verbindung getrennt: Der Kern vergisst die Verbindung. Das Fenster leert alle Daten vom Kern (Docks leer, Werte «–», Verbindungsknöpfe grau), zeigt «Kern-Dienst: nicht verbunden» und versucht es alle 2 s wieder.
@@ -517,7 +522,7 @@ Ein fehlender oder verschwundener Ausgang ergibt `missing`: Der Kern spielt dann
 
 | Typ | Felder | Antwort des Kerns |
 |---|---|---|
-| `hello` | `program` (Text, Fenster: `dss-app`, Werkzeug: `dss-cli`), `version` (Text), `protocol_version` (ganze Zahl, `19`) | `overlay_list`, `media_list`, `import_progress` (nur während einer Übernahme), `connections`, `server_status`, `obs_status`, `obs_sources`, `audio_outputs`, `camera_service`, `overlay_live`, `actions_config`, `actions_status`, `stats` |
+| `hello` | `program` (Text, Fenster: `dss-app`, Werkzeug: `dss-cli`), `version` (Text), `protocol_version` (ganze Zahl, `21`) | `overlay_list`, `media_list`, `import_progress` (nur während einer Übernahme), `connections`, `server_status`, `obs_status`, `obs_sources`, `audio_outputs`, `camera_service`, `overlay_live`, `overlay_chat`, `actions_config`, `actions_status`, `stats` |
 | `get_overlay_list` | – | `overlay_list` |
 | `get_overlay` | `id` (Text, Kennung) | `overlay` oder `error` `unknown_overlay` |
 | `get_fonts` | – | `font_list` |
@@ -971,6 +976,9 @@ Alles liegt unter `/o/<adresse>/<token>/` (`<adresse>` aus der Overlay-Datei, `<
 | `…/events` | GET | Server-Sent Events: zuerst `retry: 1000`, dann `event: overlay` mit `data: {"overlay": <Overlay im Dateiformat ohne Token>, "media": {"media/…": {"orientation": 1 bis 8}}, "fonts": {"media/….ttf": {"units_per_em", "ascent", "descent", "leading"}}}` bei jeder Änderung (immer das ganze Overlay, K-02), ein neues `overlay` nur, wenn sich die Daten geändert haben; alle 15 s eine Kommentarzeile `:` (tote Verbindungen erkennen) |
 | `…/media/<sha256>.<endung>` | GET, HEAD | nur Dateien, die das Overlay benutzt; `Range` (206, 416), `Cache-Control: max-age=31536000, immutable` (Dateien heissen nach ihrem Inhalt). Bei JPEG/PNG steht die EXIF-Ausrichtung in den gelieferten Bytes auf 1 (PNG mit neuer CRC des Blocks `eXIf`), bei MP4/MOV die Matrix in `mvhd` und `tkhd` auf der Einheitsmatrix, bei WebM (Matroska) `ProjectionPoseYaw` und `ProjectionPoseRoll` jeder Videospur auf 0.0 (nur Projektion «rechteckig», gleiche Länge, seit P11, Punkt 80): Die Seite dreht selbst nach `media[…].orientation`, unabhängig davon, ob die Chromium-Version es selbst täte. Die Datei im Datenordner bleibt unverändert |
 | `…/events` (Laufzustand) | GET | seit P14 d: nach `overlay` und bei jeder Änderung `event: live` mit `data: {"elements": {"<quelle>": {"visible": true|false|null, "text": Text|null, "image": "media/…"|"live/…"|null}}, "media": {"media/…"|"live/…": {"orientation": 1 bis 8}}}`; `null` = wie im Overlay. Neue Verbindungen bekommen `live` nur, wenn der Laufzustand nicht leer ist; nach dem Zurücksetzen kommt ein leeres `elements` (Abschnitt «Laufzustand») |
+| `…/events` (Chat) | GET | seit P16 A5: nur in Overlays mit Chat-Quelle nach `overlay` und `live` und bei jeder Änderung `event: chat` mit `data: {"sources": {"<quelle>": {"messages": […]}}}`, je Quelle wie in `overlay_chat`, aber ohne `images` (Abschnitt «Chat-Quelle»). Jede Änderung schickt neu (`age_ms` ist jedes Mal anders) |
+| `…/chat-bild/<key>` | GET, HEAD | seit P16 A3: Emote oder GIF einer Nachricht, `<key>` = SHA-256 der echten Adresse (64 Zeichen hex, klein), nur in Overlays mit Chat-Quelle und nur, solange eine Nachricht das Bild zeigt und es geladen ist (sonst 404). Typ nach den ersten Bytes; Emotes `Cache-Control: max-age=86400`, GIFs `no-store` (nur im Arbeitsspeicher des Kerns) |
+| `…/symbol/twitch-farbig.svg`, `…/symbol/youtube-farbig.svg` | GET, HEAD | seit P16 A3: Plattform-Symbol, zuerst aus `~/.config/dons-streaming-studio/symbole/`, dann das mitgelieferte; nur in Overlays mit Chat-Quelle, andere Namen 404 |
 | `…/live/<sha256>.<png\|jpg>` | GET, HEAD | seit P14 d: Profilbild des Laufzustands aus `<Datenordner>/live-bilder/`, nur solange der Laufzustand dieses Overlays es benutzt (sonst 404), Ausrichtung neutralisiert wie bei `media/`, `Cache-Control` wie `media/`. Eine Datei aus `media/`, die nur der Laufzustand benutzt, liefert `…/media/…` in dieser Zeit ebenfalls |
 | `…/events/<page>` | GET | seit P12b b4: wie `…/events`, dazu kennt der Server die Seite (`<page>` = `[a-z0-9]{8,32}`, von der Seite beim Laden gewählt). Beginn und Ende der Verbindung gehen an den Kern (Stopp «Seite getrennt», Rückfall `obs_active`). Ungültige Adresse: `event: gone` wie `…/events`. Nur dorthin schickt der Kern `event: obs_active` mit `data: {"active": true|false}` (unten, «Ton der Videos») |
 | `…/clock` | POST | seit P12b b4: Meldungen der Uhr der Seite in OBS (unten, «Ton der Videos»). Antworten: 204 angenommen, 400 falsche Daten (auch eine Quelle, die keine Videoquelle dieses Overlays ist), 413 zu gross (über 2048 Byte), 429 über der Grenze, 404 falscher Token, 405 andere Methode |
@@ -989,6 +997,47 @@ Der Token wird mit gleichbleibender Laufzeit verglichen (`constantTimeEquals` in
 ### Seite (zweiter Zeichner)
 
 `web/overlay.js` zeichnet aus dem Overlay dasselbe wie der Editor (K-07): Kästen als `div` mit `rotate(θ) scale(±1, ±1)` um die Mitte, darin Bild bzw. Video gestreckt mit der Ausrichtung aus `media` (zuerst spiegeln, dann drehen, bei 5 bis 8 Breite und Höhe getauscht), Text als SVG mit derselben Schriftdatei (`FontFace`), Grundlinien aus `fonts` wie Qt 6.8 (`fontMetricPixels`, `src/render/sourcegeometry.h`), abgeschnitten am Kasten, waagrecht ausgerichtet. Videos stumm, beginnen immer von vorne (Einblenden, Laden, Ausgabe ein, andere Datei), Ende wie im Editor (`loop`, `hold_at_end`, sonst leer). Ausgabe aus: nichts gezeichnet, Verbindung bleibt. Bricht die Verbindung ab, bleibt das letzte Bild stehen, und `EventSource` verbindet sich nach 1 s wieder. Für Prüfungen steht der Zustand in `window.dssState` (`applied`, `output`, `connected`, `reports`, seit P14 d `live` = Anzahl empfangener `live`). Den Laufzustand legt die Seite vor dem Zeichnen über das Overlay (sichtbar, Text, Datei), nach jedem Neuverbinden beginnt sie ohne Laufzustand. Abweichungen zum Editor in Zahlen: Bericht P10.
+
+## Chat-Quelle (P16 A5, seit Version 21)
+
+Nachrichten des Chats für die Quellen der Art `chat` (Plan `docs/archiv/prompts/P16-overlays.md`, 3.2 und 4). Code: `src/common/chatfeed.h/.cpp` (Liste je Quelle, Moderation, Namensfarbe, Zeiten), `src/common/chatlayout.h/.cpp` (Zeilenumbruch), `src/core/chatcore.h/.cpp` (Kern: Ereignisse, Emotes, Bilder, fertiger Stand), Nachricht in `src/common/protocol.h/.cpp`. Tests: `tst_chatfeed`, `tst_chatumbruch`, `tst_protocol`, `tst_overlayserver`, `tst_kernchat`.
+
+- **Nur im Speicher:** Die Nachrichten sind Laufdaten, nie in einer Datei; nach einem Neustart des Kerns ist jede Liste leer. Je Quelle höchstens 50 Nachrichten, gefiltert nach `platforms`.
+- **Der Kern bricht um (K-04):** Er rechnet je Nachricht die Lage von Symbol, Name, Text, Emotes und GIFs und welche Nachrichten in den Kasten passen; die Zeichner (Editor und Seite) zeichnen jedes Stück an seiner Stelle und brechen nie selbst um. Ändern sich Kasten, Schriften, Schriftgrösse, Höchstzahl oder Symbol der Quelle, rechnet der Kern alles neu und schickt den neuen Stand.
+- **Wann:** nach `hello` und bei jeder Änderung (neue oder entfernte Nachricht, Ende des Ausblendens, Emote-Listen oder GIF geladen, Quelle geändert, neu oder gelöscht). Für Einblenden, Ausblenden und Nachrücken schickt der Kern nichts: Das rechnen die Zeichner aus `age_ms` (`chatMessageOpacity`, `chatRiseProgress`, gleiche Formeln in `web/chat.js`, K-06).
+- **Bilder:** Emotes und GIFs stehen als Schlüssel (SHA-256 der echten Adresse, hex). Die Seite lädt `…/chat-bild/<key>` vom Kern (Abschnitt «Overlay-Server»), das Fenster lädt selbst über die echte Adresse aus `images` (vorhandener `EmoteLoader`). Ist ein Bild noch nicht geladen, zeichnen die Zeichner den Text des Stücks (`text`) an seiner Stelle oder lassen den Platz frei.
+- **Symbol:** `icon` ist `true`, wenn die Quelle das Symbol zeigen soll (`platform_icon`) und die Datei `twitch-farbig.svg` bzw. `youtube-farbig.svg` vorhanden ist (zuerst `~/.config/dons-streaming-studio/symbole/`, dann die mitgelieferte).
+
+### `overlay_chat` (Kern → Fenster)
+
+`sources`: Liste aller Chat-Quellen aller Overlays (Reihenfolge wie in der Overlay-Liste), je
+
+| Feld | Inhalt |
+|---|---|
+| `overlay_id`, `source` | Kennungen |
+| `messages` | nur die Nachrichten, die in den Kasten passen, älteste zuerst (Tabelle unten) |
+| `images` | Objekt Schlüssel → echte Adresse aller Emotes und GIFs dieser Nachrichten (nur im Fenster; die Seite bekommt es nicht) |
+
+Je Nachricht (alle Lagen in Pixeln des Overlays, Kommazahlen, relativ zur Ecke links oben der Nachricht, x ab dem linken Rand des Kastens):
+
+| Feld | Inhalt |
+|---|---|
+| `id` | `twitch:<message_id>` bzw. `youtube:<id>` |
+| `platform` | `twitch` oder `youtube` |
+| `name` | Name, wenn nötig mit «…» gekürzt |
+| `name_color` | `#RRGGBB`, schon aufgehellt (OKLab L mindestens 0,62) |
+| `icon`, `icon_size` | Symbol zeigen; quadratischer Platz links in der Kopfzeile |
+| `name_x` | linker Rand des Namens, zugleich Einzug der Textzeilen und GIFs |
+| `line_height` | Höhe der Kopfzeile und jeder Textzeile |
+| `name_baseline`, `text_baseline` | Grundlinie ab der Oberkante der Zeile (Name bzw. Text) |
+| `lines` | Textzeilen unter der Kopfzeile, je `{"y": Oberkante, "runs": […]}`; ein Stück ist Text `{"text", "x", "width"}` oder Emote `{"text": Name, "x", "width", "emote": Schlüssel, "height": Bildhöhe (senkrecht mittig in der Zeile), "animated", "overlay": Zero-Width über dem vorigen Emote}` |
+| `gifs` | je GIF eine eigene Zeile: `{"gif": Schlüssel, "x", "y", "width", "height"}`, oben bündig; Grösse aus dem Kopf der GIF-Datei, solange sie fehlt quadratisch |
+| `height` | Höhe der ganzen Nachricht |
+| `top` | Oberkante im Kasten ohne Nachrücken (die neueste unten bündig) |
+| `age_ms` | Alter beim Senden; das Fenster zählt ab dem Empfang weiter (`CoreClient::chat`) |
+| `fade_at_ms` | Alter, ab dem die Nachricht ausblendet (`fade_after_s` × 1000), oder `null` (nie) |
+
+Text der Stücke: Farbe `text_color` und Schatten `shadow` aus der Quelle, Schrift `font_file` (Text) bzw. `name_font_file` (Name) in `font_size` Pixeln.
 
 ## Laufzustand (P14 d)
 

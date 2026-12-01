@@ -138,7 +138,7 @@ private slots:
         QString error;
         QVERIFY2(parseHello(o, &back, &error), qPrintable(error));
         QCOMPARE(back, h);
-        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 20); // seit P16 G2 (Chat und Hintergrund)
+        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 21); // seit P16 A5 (overlay_chat)
         QVERIFY(!o.contains(QStringLiteral("data_dir")));
 
         // P09: Datenordner des Kerns für die Dateien der Quellen (nur vom Kern)
@@ -1152,6 +1152,105 @@ private slots:
             QVERIFY2(parseActionsStatus(message, &back, &error), qPrintable(error));
             QCOMPARE(back, status);
         }
+    }
+
+    // P16 A5: overlay_chat hin und zurück (über die Zeile), Text, Emote mit Zero-Width, GIF,
+    // fade_at_ms null; die Seite bekommt dieselbe Quelle ohne images
+    void overlayChatMessages()
+    {
+        ChatSourceInfo source;
+        source.overlayId = QUuid::fromString(QStringLiteral("2b0b3c39-4d0c-4c39-9a0e-6f1f0a3c1d11"));
+        source.source = QUuid::fromString(QStringLiteral("7d1e8f20-1111-4c39-9a0e-6f1f0a3c1d22"));
+        const QString emote = QString(64, QLatin1Char('a'));
+        const QString zeroWidth = QString(64, QLatin1Char('b'));
+        const QString gif = QString(64, QLatin1Char('c'));
+        ChatMessageInfo m;
+        m.id = QStringLiteral("twitch:abc-1");
+        m.platform = QStringLiteral("twitch");
+        m.name = QStringLiteral("Zuschauer_DSSTest");
+        m.nameColor = QStringLiteral("#1E90FF");
+        m.icon = true;
+        m.iconSize = 26;
+        m.nameX = 36.4;
+        m.lineHeight = 37.7;
+        m.nameBaseline = 26.25;
+        m.textBaseline = 26.5;
+        m.lines = {{37.7,
+                    {{QStringLiteral("Grüezi "), {}, 36.4, 80.125, 0, false, false},
+                     {QStringLiteral("Kappa"), emote, 116.5, 37.7, 37.7, false, false},
+                     {QStringLiteral("SoSnowy"), zeroWidth, 116.5, 37.7, 37.7, true, true}}}};
+        m.gifs = {{gif, 36.4, 75.4, 150.8, 150.8}};
+        m.height = 226.2;
+        m.top = 12.5;
+        m.ageMs = 1234;
+        m.fadeAtMs = 60000;
+        ChatMessageInfo youtube = m;
+        youtube.id = QStringLiteral("youtube:xyz");
+        youtube.platform = QStringLiteral("youtube");
+        youtube.lines = {};
+        youtube.gifs = {};
+        youtube.fadeAtMs.reset();
+        source.messages = {m, youtube};
+        source.images = {{emote, QStringLiteral("https://static-cdn.jtvnw.net/emoticons/v2/25/static/dark/1.0")},
+                         {gif, QStringLiteral("https://media4.giphy.com/media/dsstest/giphy.gif")}};
+        ChatSourceInfo empty;
+        empty.overlayId = source.overlayId;
+        empty.source = QUuid::fromString(QStringLiteral("7d1e8f20-2222-4c39-9a0e-6f1f0a3c1d33"));
+
+        const QJsonObject o = roundTrip(overlayChatMessage({source, empty}));
+        QCOMPARE(messageType(o), QStringLiteral("overlay_chat"));
+        QList<ChatSourceInfo> back;
+        QString error;
+        QVERIFY2(parseOverlayChat(o, &back, &error), qPrintable(error));
+        QCOMPARE(back, (QList<ChatSourceInfo>{source, empty}));
+        const QJsonObject first = o.value(QStringLiteral("sources")).toArray().at(0).toObject();
+        const QJsonObject message = first.value(QStringLiteral("messages")).toArray().at(1).toObject();
+        QCOMPARE(message.value(QStringLiteral("fade_at_ms")), QJsonValue(QJsonValue::Null));
+        // Textstück ohne Felder eines Emotes
+        const QJsonObject text = first.value(QStringLiteral("messages")).toArray().at(0).toObject()
+                                     .value(QStringLiteral("lines")).toArray().at(0).toObject()
+                                     .value(QStringLiteral("runs")).toArray().at(0).toObject();
+        QVERIFY(!text.contains(QStringLiteral("emote")));
+        QVERIFY(!text.contains(QStringLiteral("height")));
+
+        const QJsonObject page = chatSourceToJson(source, false);
+        QVERIFY(!page.contains(QStringLiteral("images")));
+        QVERIFY(!page.contains(QStringLiteral("overlay_id")));
+        QCOMPARE(page.value(QStringLiteral("messages")), first.value(QStringLiteral("messages")));
+
+        // Ungültig: falsche Plattform, Lage kein Zahl, Bild-Adresse kein Text, fehlende Liste
+        const auto withMessage = [&](const std::function<void(QJsonObject &)> &change) {
+            QJsonObject bad = o;
+            QJsonArray sources = bad.value(QStringLiteral("sources")).toArray();
+            QJsonObject s = sources.at(0).toObject();
+            QJsonArray messages = s.value(QStringLiteral("messages")).toArray();
+            QJsonObject msg = messages.at(0).toObject();
+            change(msg);
+            messages[0] = msg;
+            s.insert(QStringLiteral("messages"), messages);
+            sources[0] = s;
+            bad.insert(QStringLiteral("sources"), sources);
+            return bad;
+        };
+        QVERIFY(!parseOverlayChat(withMessage([](QJsonObject &m) { m.insert(QStringLiteral("platform"), QStringLiteral("kick")); }), &back, &error));
+        QVERIFY(!parseOverlayChat(withMessage([](QJsonObject &m) { m.insert(QStringLiteral("top"), QStringLiteral("12")); }), &back, &error));
+        QVERIFY(!parseOverlayChat(withMessage([](QJsonObject &m) { m.insert(QStringLiteral("age_ms"), -1); }), &back, &error));
+        QVERIFY(!parseOverlayChat(withMessage([](QJsonObject &m) { m.remove(QStringLiteral("lines")); }), &back, &error));
+        QVERIFY(!parseOverlayChat(withMessage([](QJsonObject &m) {
+            m.insert(QStringLiteral("lines"), QJsonArray{QJsonObject{{QStringLiteral("y"), 0},
+                                                                     {QStringLiteral("runs"), QJsonArray{QJsonObject{{QStringLiteral("text"), QStringLiteral("x")}}}}}});
+        }), &back, &error));
+        QJsonObject bad = o;
+        QJsonArray sources = bad.value(QStringLiteral("sources")).toArray();
+        QJsonObject s = sources.at(0).toObject();
+        s.insert(QStringLiteral("images"), QJsonObject{{emote, 1}});
+        sources[0] = s;
+        bad.insert(QStringLiteral("sources"), sources);
+        QVERIFY(!parseOverlayChat(bad, &back, &error));
+        bad.remove(QStringLiteral("sources"));
+        QVERIFY(!parseOverlayChat(bad, &back, &error));
+        QVERIFY(parseOverlayChat(overlayChatMessage({}), &back, &error));
+        QVERIFY(back.isEmpty());
     }
 };
 

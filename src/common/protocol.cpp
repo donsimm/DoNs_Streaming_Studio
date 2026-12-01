@@ -2145,4 +2145,237 @@ bool parseServerStatus(const QJsonObject &message, ServerStatusInfo *info, QStri
     return true;
 }
 
+// --- P16 A5: Chat-Quelle (Version 21) ---
+
+namespace {
+
+// Lage in Pixeln: endliche Zahl (Kommastellen erlaubt, die Zeichner runden selbst)
+bool requireNumber(const QJsonObject &o, const QString &key, double *value, QString *error)
+{
+    const QJsonValue v = o.value(key);
+    if (!v.isDouble() || !std::isfinite(v.toDouble())) {
+        *error = QStringLiteral("Feld %1 fehlt oder ist keine Zahl").arg(key);
+        return false;
+    }
+    *value = v.toDouble();
+    return true;
+}
+
+bool requireArray(const QJsonObject &o, const QString &key, QJsonArray *value, QString *error)
+{
+    const QJsonValue v = o.value(key);
+    if (!v.isArray()) {
+        *error = QStringLiteral("Feld %1 fehlt oder ist keine Liste").arg(key);
+        return false;
+    }
+    *value = v.toArray();
+    return true;
+}
+
+bool requireObjects(const QJsonArray &array, const QString &key, QString *error)
+{
+    for (const QJsonValue &v : array) {
+        if (!v.isObject()) {
+            *error = QStringLiteral("Feld %1 enthält etwas anderes als Objekte").arg(key);
+            return false;
+        }
+    }
+    return true;
+}
+
+QJsonObject chatRunToJson(const ChatRunInfo &r)
+{
+    QJsonObject o{{QStringLiteral("text"), r.text}, {QStringLiteral("x"), r.x}, {QStringLiteral("width"), r.width}};
+    if (!r.emote.isEmpty()) {
+        o.insert(QStringLiteral("emote"), r.emote);
+        o.insert(QStringLiteral("height"), r.height);
+        o.insert(QStringLiteral("animated"), r.animated);
+        o.insert(QStringLiteral("overlay"), r.overlay);
+    }
+    return o;
+}
+
+bool parseChatRun(const QJsonObject &o, ChatRunInfo *run, QString *error)
+{
+    ChatRunInfo r;
+    if (!requireString(o, QStringLiteral("text"), &r.text, error)
+        || !requireNumber(o, QStringLiteral("x"), &r.x, error)
+        || !requireNumber(o, QStringLiteral("width"), &r.width, error))
+        return false;
+    if (o.contains(QStringLiteral("emote"))
+        && (!requireString(o, QStringLiteral("emote"), &r.emote, error)
+            || !requireNumber(o, QStringLiteral("height"), &r.height, error)
+            || !requireBool(o, QStringLiteral("animated"), &r.animated, error)
+            || !requireBool(o, QStringLiteral("overlay"), &r.overlay, error)))
+        return false;
+    *run = r;
+    return true;
+}
+
+bool parseChatMessage(const QJsonObject &o, ChatMessageInfo *message, QString *error)
+{
+    ChatMessageInfo m;
+    if (!requireString(o, QStringLiteral("id"), &m.id, error)
+        || !requireString(o, QStringLiteral("platform"), &m.platform, error)
+        || !requireString(o, QStringLiteral("name"), &m.name, error)
+        || !requireString(o, QStringLiteral("name_color"), &m.nameColor, error)
+        || !requireBool(o, QStringLiteral("icon"), &m.icon, error)
+        || !requireNumber(o, QStringLiteral("icon_size"), &m.iconSize, error)
+        || !requireNumber(o, QStringLiteral("name_x"), &m.nameX, error)
+        || !requireNumber(o, QStringLiteral("line_height"), &m.lineHeight, error)
+        || !requireNumber(o, QStringLiteral("name_baseline"), &m.nameBaseline, error)
+        || !requireNumber(o, QStringLiteral("text_baseline"), &m.textBaseline, error)
+        || !requireNumber(o, QStringLiteral("height"), &m.height, error)
+        || !requireNumber(o, QStringLiteral("top"), &m.top, error)
+        || !requireInt(o, QStringLiteral("age_ms"), 0, qint64(1) << 53, &m.ageMs, error))
+        return false;
+    if (m.platform != QLatin1String("twitch") && m.platform != QLatin1String("youtube")) {
+        *error = QStringLiteral("Feld platform ist weder twitch noch youtube");
+        return false;
+    }
+    if (!o.value(QStringLiteral("fade_at_ms")).isNull()) {
+        qint64 fade = 0;
+        if (!requireInt(o, QStringLiteral("fade_at_ms"), 0, qint64(1) << 53, &fade, error))
+            return false;
+        m.fadeAtMs = fade;
+    }
+    QJsonArray lines;
+    QJsonArray gifs;
+    if (!requireArray(o, QStringLiteral("lines"), &lines, error) || !requireObjects(lines, QStringLiteral("lines"), error)
+        || !requireArray(o, QStringLiteral("gifs"), &gifs, error) || !requireObjects(gifs, QStringLiteral("gifs"), error))
+        return false;
+    for (const QJsonValue &v : std::as_const(lines)) {
+        const QJsonObject l = v.toObject();
+        ChatLineInfo line;
+        QJsonArray runs;
+        if (!requireNumber(l, QStringLiteral("y"), &line.y, error)
+            || !requireArray(l, QStringLiteral("runs"), &runs, error)
+            || !requireObjects(runs, QStringLiteral("runs"), error))
+            return false;
+        for (const QJsonValue &r : std::as_const(runs)) {
+            ChatRunInfo run;
+            if (!parseChatRun(r.toObject(), &run, error))
+                return false;
+            line.runs.append(run);
+        }
+        m.lines.append(line);
+    }
+    for (const QJsonValue &v : std::as_const(gifs)) {
+        const QJsonObject g = v.toObject();
+        ChatGifInfo gif;
+        if (!requireString(g, QStringLiteral("gif"), &gif.gif, error)
+            || !requireNumber(g, QStringLiteral("x"), &gif.x, error)
+            || !requireNumber(g, QStringLiteral("y"), &gif.y, error)
+            || !requireNumber(g, QStringLiteral("width"), &gif.width, error)
+            || !requireNumber(g, QStringLiteral("height"), &gif.height, error))
+            return false;
+        m.gifs.append(gif);
+    }
+    *message = m;
+    return true;
+}
+
+} // namespace
+
+QJsonObject chatSourceToJson(const ChatSourceInfo &info, bool withImages)
+{
+    QJsonArray messages;
+    for (const ChatMessageInfo &m : info.messages) {
+        QJsonArray lines;
+        for (const ChatLineInfo &l : m.lines) {
+            QJsonArray runs;
+            for (const ChatRunInfo &r : l.runs)
+                runs.append(chatRunToJson(r));
+            lines.append(QJsonObject{{QStringLiteral("y"), l.y}, {QStringLiteral("runs"), runs}});
+        }
+        QJsonArray gifs;
+        for (const ChatGifInfo &g : m.gifs)
+            gifs.append(QJsonObject{{QStringLiteral("gif"), g.gif},
+                                    {QStringLiteral("x"), g.x},
+                                    {QStringLiteral("y"), g.y},
+                                    {QStringLiteral("width"), g.width},
+                                    {QStringLiteral("height"), g.height}});
+        messages.append(QJsonObject{
+            {QStringLiteral("id"), m.id},
+            {QStringLiteral("platform"), m.platform},
+            {QStringLiteral("name"), m.name},
+            {QStringLiteral("name_color"), m.nameColor},
+            {QStringLiteral("icon"), m.icon},
+            {QStringLiteral("icon_size"), m.iconSize},
+            {QStringLiteral("name_x"), m.nameX},
+            {QStringLiteral("line_height"), m.lineHeight},
+            {QStringLiteral("name_baseline"), m.nameBaseline},
+            {QStringLiteral("text_baseline"), m.textBaseline},
+            {QStringLiteral("lines"), lines},
+            {QStringLiteral("gifs"), gifs},
+            {QStringLiteral("height"), m.height},
+            {QStringLiteral("top"), m.top},
+            {QStringLiteral("age_ms"), m.ageMs},
+            {QStringLiteral("fade_at_ms"), m.fadeAtMs ? QJsonValue(*m.fadeAtMs) : QJsonValue(QJsonValue::Null)}});
+    }
+    QJsonObject o{{QStringLiteral("messages"), messages}};
+    if (withImages) {
+        QJsonObject images;
+        for (auto it = info.images.cbegin(); it != info.images.cend(); ++it)
+            images.insert(it.key(), it.value());
+        o.insert(QStringLiteral("images"), images);
+    }
+    return o;
+}
+
+QJsonObject overlayChatMessage(const QList<ChatSourceInfo> &sources)
+{
+    QJsonArray list;
+    for (const ChatSourceInfo &s : sources) {
+        QJsonObject o = chatSourceToJson(s, true);
+        o.insert(QStringLiteral("overlay_id"), idText(s.overlayId));
+        o.insert(QStringLiteral("source"), idText(s.source));
+        list.append(o);
+    }
+    QJsonObject message = typed(msg::kOverlayChat);
+    message.insert(QStringLiteral("sources"), list);
+    return message;
+}
+
+bool parseOverlayChat(const QJsonObject &message, QList<ChatSourceInfo> *sources, QString *error)
+{
+    QJsonArray list;
+    if (!requireArray(message, QStringLiteral("sources"), &list, error)
+        || !requireObjects(list, QStringLiteral("sources"), error))
+        return false;
+    QList<ChatSourceInfo> result;
+    for (const QJsonValue &v : std::as_const(list)) {
+        const QJsonObject o = v.toObject();
+        ChatSourceInfo s;
+        QJsonArray messages;
+        if (!requireUuid(o, QStringLiteral("overlay_id"), &s.overlayId, error)
+            || !requireUuid(o, QStringLiteral("source"), &s.source, error)
+            || !requireArray(o, QStringLiteral("messages"), &messages, error)
+            || !requireObjects(messages, QStringLiteral("messages"), error))
+            return false;
+        for (const QJsonValue &m : std::as_const(messages)) {
+            ChatMessageInfo info;
+            if (!parseChatMessage(m.toObject(), &info, error))
+                return false;
+            s.messages.append(info);
+        }
+        const QJsonValue images = o.value(QStringLiteral("images"));
+        if (!images.isObject()) {
+            *error = QStringLiteral("Feld images fehlt oder ist kein Objekt");
+            return false;
+        }
+        const QJsonObject imageMap = images.toObject();
+        for (auto it = imageMap.constBegin(); it != imageMap.constEnd(); ++it) {
+            if (!it.value().isString()) {
+                *error = QStringLiteral("Feld images enthält etwas anderes als Text");
+                return false;
+            }
+            s.images.insert(it.key(), it.value().toString());
+        }
+        result.append(s);
+    }
+    *sources = result;
+    return true;
+}
+
 } // namespace dss
