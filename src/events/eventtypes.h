@@ -197,6 +197,17 @@ inline constexpr EventField kChatDropped[] = {
     {"truncated", "isTruncated"}, {"code", "dropCode"}, {"message", "dropMessage"},
 };
 
+// P16 A1: Moderation im Chat (Plan P16, 3.5), Herkunft «twitch», kein Auslöser in P16. Für die
+// Chat-Quelle: Nachricht gelöscht (channel.chat.message_delete), alle Nachrichten eines Zuschauers
+// weg nach Bann oder Timeout (channel.chat.clear_user_messages), ganzer Chat geleert
+// (channel.chat.clear, ohne Felder). user_id ist target_user_id von Twitch. Eigene Namen.
+inline constexpr EventField kChatMessageDeleted[] = {
+    {"message_id", "msgId"}, {"user_id", "userId"},
+};
+inline constexpr EventField kChatUserCleared[] = {
+    {"user_id", "userId"},
+};
+
 // P15 d2: Kamera-Dienst (Plan P15, 7.), kein Auslöser in P15. Eigene Namen. cameras und lights wie
 // in GET status des Dienstes (docs/09-kamera-dienst.md), je der ganze neue Stand.
 inline constexpr EventField kCameraStateChanged[] = {
@@ -231,6 +242,9 @@ inline constexpr EventType kEventTypes[] = {
     {"twitch.stream_offline", "twitch", true, detail::kStreamOffline, {}},
     {"twitch.chat_sent", "twitch", false, detail::kChatSent, {}},
     {"twitch.chat_dropped", "twitch", false, detail::kChatDropped, {}},
+    {"twitch.chat_message_deleted", "twitch", false, detail::kChatMessageDeleted, {}},
+    {"twitch.chat_user_cleared", "twitch", false, detail::kChatUserCleared, {}},
+    {"twitch.chat_cleared", "twitch", false, {}, {}},
     {"obs.scene_changed", "obs", false, detail::kObsSceneChanged, {}},
     {"actions.run_started", "actions", false, detail::kActionRun, {}},
     {"actions.run_changed", "actions", false, detail::kActionRun, {}},

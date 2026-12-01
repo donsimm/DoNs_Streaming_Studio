@@ -440,6 +440,16 @@ std::optional<Event> toEvent(const Message &message, const Context &context, QSt
         event.type = QStringLiteral("twitch.stream_offline");
         // stream.offline hat keine Zeit; die Nachricht von Twitch schon (UTC, ms).
         data.insert(QStringLiteral("ended_at"), message.timestamp.toString(Qt::ISODateWithMs));
+    } else if (subscription == QLatin1String("channel.chat.message_delete")) {
+        // P16 A1: Moderation im Chat; der betroffene Zuschauer steht in target_user_id.
+        event.type = QStringLiteral("twitch.chat_message_deleted");
+        data.insert(QStringLiteral("message_id"), reader.string("message_id"));
+        data.insert(QStringLiteral("user_id"), reader.string("target_user_id"));
+    } else if (subscription == QLatin1String("channel.chat.clear_user_messages")) {
+        event.type = QStringLiteral("twitch.chat_user_cleared");
+        data.insert(QStringLiteral("user_id"), reader.string("target_user_id"));
+    } else if (subscription == QLatin1String("channel.chat.clear")) {
+        event.type = QStringLiteral("twitch.chat_cleared");
     } else {
         *error = QStringLiteral("Abo «%1» gehört nicht zu P13").arg(subscription);
         return std::nullopt;
@@ -475,7 +485,7 @@ QJsonObject subscriptionRequest(const SubscriptionSpec &spec, const QString &bro
         condition.insert(QStringLiteral("to_broadcaster_user_id"), broadcasterUserId);
     } else {
         condition.insert(QStringLiteral("broadcaster_user_id"), broadcasterUserId);
-        if (type == QLatin1String("channel.chat.message"))
+        if (type.startsWith(QLatin1String("channel.chat.")))
             condition.insert(QStringLiteral("user_id"), broadcasterUserId);
         else if (type == QLatin1String("channel.follow"))
             condition.insert(QStringLiteral("moderator_user_id"), broadcasterUserId);

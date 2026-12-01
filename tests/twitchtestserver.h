@@ -22,6 +22,9 @@
 //   bleiben), session_keepalive in diesem Abstand, ohne Abo nach unusedTimeout Close 4003. Ein Abo
 //   gilt nur mit der session_id einer offenen Verbindung (sonst 400). session_reconnect nennt
 //   /ws?reconnect=<session_id>; die neue Verbindung behält session_id und Abos.
+//   Abos channel.chat.* (P13 und P16 A1): condition.user_id muss der Nutzer des Tokens sein und
+//   das Token das Recht user:read:chat haben, sonst 403
+//   (https://dev.twitch.tv/docs/eventsub/eventsub-subscription-types/).
 //   https://dev.twitch.tv/docs/eventsub/handling-websocket-events/,
 //   https://dev.twitch.tv/docs/eventsub/websocket-reference/
 //
@@ -732,13 +735,19 @@ private:
                 error(socket, rejectSubscriptions.value(type), QStringLiteral("subscription missing proper authorization"));
                 return;
             }
+            const QJsonObject condition = subscription.value(QStringLiteral("condition")).toObject();
+            if (type.startsWith(QLatin1String("channel.chat."))
+                && (!token->scopes.contains(QLatin1String("user:read:chat"))
+                    || condition.value(QStringLiteral("user_id")).toString() != token->user.id)) {
+                error(socket, 403, QStringLiteral("subscription missing proper authorization"));
+                return;
+            }
             if (!openSession(sessionId)) {
                 error(socket, 400, QStringLiteral("websocket transport session does not exist or has already disconnected"));
                 return;
             }
             subscriptions.append({type, subscription.value(QStringLiteral("version")).toString(), sessionId,
-                                  subscription.value(QStringLiteral("condition")).toObject(),
-                                  QDateTime::currentDateTimeUtc()});
+                                  condition, QDateTime::currentDateTimeUtc()});
             for (const std::unique_ptr<WsSession> &s : sessions) {
                 if (s->id == sessionId) {
                     s->subscribed = true;

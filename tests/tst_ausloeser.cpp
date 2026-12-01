@@ -269,7 +269,8 @@ private slots:
             e.type = name;
             const Arguments args = dss::actions::eventArguments(e);
             const QStringList expected = dss::events::eventArgumentNames(name);
-            QVERIFY2(!expected.isEmpty(), qPrintable(name));
+            // Ohne Felder und gebildete Argumente auch ohne Argumente (P16 A1: twitch.chat_cleared)
+            QVERIFY2(expected.isEmpty() == (type.fields.empty() && type.derived.empty()), qPrintable(name));
             QCOMPARE(QSet<QString>(expected.cbegin(), expected.cend()).size(), expected.size());
             QStringList keys = args.keys();
             keys.sort();

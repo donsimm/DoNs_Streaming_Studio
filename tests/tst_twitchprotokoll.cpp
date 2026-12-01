@@ -1,7 +1,8 @@
 // Protokoll von EventSub und «erste Nachricht in diesem Stream» (P13, Commit 4): Nachrichten lesen,
 // Benachrichtigungen in Ereignisse nach eventtypes.h umsetzen (Rollen, Bot-Konto, Geschenke getrennt,
 // anonym), Abos bauen; ChatSession mit erster Nachricht je Zuschauer, Leeren bei offline, Neustart
-// mit twitch-sitzung.json im selben und in einem neuen Stream. Ohne Verbindung, ohne Qt Gui.
+// mit twitch-sitzung.json im selben und in einem neuen Stream. P16 A1: Moderation im Chat
+// (gelöscht, Zuschauer geleert, Chat geleert). Ohne Verbindung, ohne Qt Gui.
 // Testdaten: tests/daten/twitch/ (nachgebaut nach Doku, LIESMICH.md).
 
 #include "chatsession.h"
@@ -14,6 +15,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 
 using namespace dss::twitch;
 using dss::events::Event;
@@ -409,6 +411,36 @@ private slots:
         QCOMPARE(offline.data.value(QStringLiteral("ended_at")).toString(), QStringLiteral("2026-11-15T21:00:00.500Z"));
     }
 
+    // P16 A1: Moderation im Chat → twitch.chat_message_deleted, chat_user_cleared, chat_cleared
+    void chatModeration()
+    {
+        const Event deleted = eventFrom(QStringLiteral("chat_nachricht_geloescht.json"));
+        QCOMPARE(deleted.type, QStringLiteral("twitch.chat_message_deleted"));
+        QCOMPARE(deleted.origin, QStringLiteral("twitch"));
+        QCOMPARE(deleted.originId, QStringLiteral("nachricht-0060"));
+        QCOMPARE(deleted.data, (QJsonObject{{"message_id", "chat-0001"}, {"user_id", "100000101"}}));
+
+        const Event userCleared = eventFrom(QStringLiteral("chat_nutzer_geleert.json"));
+        QCOMPARE(userCleared.type, QStringLiteral("twitch.chat_user_cleared"));
+        QCOMPARE(userCleared.data, (QJsonObject{{"user_id", "100000102"}}));
+
+        const Event cleared = eventFrom(QStringLiteral("chat_geleert.json"));
+        QCOMPARE(cleared.type, QStringLiteral("twitch.chat_cleared"));
+        QVERIFY(cleared.data.isEmpty());
+        QCOMPARE(cleared.time, QDateTime(QDate(2026, 11, 15), QTime(18, 12, 0, 123), QTimeZone::UTC));
+
+        // Fehlt der Zuschauer, gibt es kein Ereignis; die Meldung nennt nur das Feld.
+        Message message = parse(QStringLiteral("chat_nachricht_geloescht.json"));
+        message.event.remove(QStringLiteral("target_user_id"));
+        QString error;
+        QVERIFY(!toEvent(message, {kChannel, kBot}, &error));
+        QCOMPARE(error, QStringLiteral("Feld «target_user_id»: Text erwartet"));
+        message = parse(QStringLiteral("chat_nutzer_geleert.json"));
+        message.event.insert(QStringLiteral("target_user_id"), QJsonValue::Null);
+        QVERIFY(!toEvent(message, {kChannel, kBot}, &error));
+        QCOMPARE(error, QStringLiteral("Feld «target_user_id»: Text erwartet"));
+    }
+
     void streamStateAtStart()
     {
         const QJsonArray live = QJsonDocument::fromJson(readData(QStringLiteral("streams_live.json")))
@@ -434,7 +466,8 @@ private slots:
                                 "chat_gif.json", "chat_gif_changelog.json", "follow.json", "subscribe.json",
                                 "subscribe_geschenk.json", "resubscribe.json", "gift_bomb.json",
                                 "gift_bomb_anonym.json", "cheer.json", "cheer_anonym.json", "raid.json",
-                                "reward_redemption.json", "stream_online.json", "stream_offline.json"};
+                                "reward_redemption.json", "stream_online.json", "stream_offline.json",
+                                "chat_nachricht_geloescht.json", "chat_nutzer_geleert.json", "chat_geleert.json"};
         EventBus bus;
         for (const QString &file : files)
             QVERIFY2(bus.publish(eventFrom(file)), qPrintable(file));
@@ -483,14 +516,21 @@ private slots:
     void subscriptions()
     {
         const QList<QJsonObject> requests = subscriptionRequests(kChannel, QStringLiteral("sitzung"));
-        QCOMPARE(requests.size(), 10);
+        QCOMPARE(requests.size(), 13); // 10 von P13, 3 von P16 A1
         QHash<QString, QJsonObject> byType;
         for (const QJsonObject &request : requests) {
             byType.insert(request.value(QStringLiteral("type")).toString(), request);
             QCOMPARE(request.value(QStringLiteral("transport")).toObject(),
                      (QJsonObject{{"method", "websocket"}, {"session_id", "sitzung"}}));
         }
-        QCOMPARE(byType.size(), 10);
+        QCOMPARE(byType.size(), 13);
+        // P16 A1: Version 1, lesen als Kanal wie channel.chat.message
+        for (const char *type : {"channel.chat.message_delete", "channel.chat.clear_user_messages", "channel.chat.clear"}) {
+            QVERIFY2(byType.contains(QLatin1String(type)), type);
+            QCOMPARE(byType.value(QLatin1String(type)).value("version").toString(), QStringLiteral("1"));
+            QCOMPARE(byType.value(QLatin1String(type)).value("condition").toObject(),
+                     (QJsonObject{{"broadcaster_user_id", kChannel}, {"user_id", kChannel}}));
+        }
         QCOMPARE(byType.value("channel.chat.message").value("condition").toObject(),
                  (QJsonObject{{"broadcaster_user_id", kChannel}, {"user_id", kChannel}}));
         QCOMPARE(byType.value("channel.follow").value("version").toString(), QStringLiteral("2"));

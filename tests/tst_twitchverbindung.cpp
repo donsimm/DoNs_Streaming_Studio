@@ -2,7 +2,8 @@
 // auf 127.0.0.1: Abos innerhalb von 10 s, ein Abo abgewiesen; Keepalive verpasst, session_reconnect
 // (alte Verbindung erst nach dem Welcome der neuen zu), Wechsel ohne Welcome; Close-Codes 4000 bis
 // 4007, revocation, doppelte message_id, Wartezeiten; Stream-Zustand beim Start (at_start);
-// QSslSocket::supportsSsl. Ohne Netz und ohne Qt Gui; Nachrichten aus tests/daten/twitch/.
+// QSslSocket::supportsSsl; P16 A1: Abos der Moderation im Chat, deren Ereignisse und das Recht
+// user:read:chat. Ohne Netz und ohne Qt Gui; Nachrichten aus tests/daten/twitch/.
 
 #include "eventbus.h"
 #include "eventsubconnection.h"
@@ -36,6 +37,8 @@ namespace {
 constexpr int kWait = 10000;
 const TwitchTestUser kChannelUser{QStringLiteral("100000001"), QStringLiteral("testkanal")};
 const QString kBotUserId = QStringLiteral("100000002");
+// 10 Abos von P13, 3 von P16 A1 (Moderation im Chat)
+constexpr qsizetype kSubscriptionCount = 13;
 
 struct LogEntry
 {
@@ -178,7 +181,7 @@ private slots:
         QVERIFY(!c->m_retryTimer->isActive());
     }
 
-    // Alle 10 Abos mit der session_id, innerhalb von 10 s nach dem Welcome; Bedingungen je Typ.
+    // Alle 13 Abos mit der session_id, innerhalb von 10 s nach dem Welcome; Bedingungen je Typ.
     void subscribesWithinTenSeconds()
     {
         auto c = connection();
@@ -190,7 +193,7 @@ private slots:
         QCOMPARE(QUrlQuery(s->requestUrl).queryItemValue(QStringLiteral("keepalive_timeout_seconds")), QStringLiteral("10"));
         const QList<TwitchTestServer::SubscriptionRecord> subs = m_server->subscriptionsFor(s->id);
         QCOMPARE(subs.size(), qsizetype(std::size(dss::twitch::kSubscriptions)));
-        QCOMPARE(subs.size(), 10);
+        QCOMPARE(subs.size(), kSubscriptionCount);
         QStringList types;
         for (const auto &r : subs) {
             types << r.type;
@@ -199,13 +202,18 @@ private slots:
                 QCOMPARE(r.condition.value(QStringLiteral("to_broadcaster_user_id")).toString(), kChannelUser.id);
             else
                 QCOMPARE(r.condition.value(QStringLiteral("broadcaster_user_id")).toString(), kChannelUser.id);
+            // Chat-Abos (P13 und P16 A1) lesen als Kanal
+            if (r.type.startsWith(QLatin1String("channel.chat.")))
+                QCOMPARE(r.condition.value(QStringLiteral("user_id")).toString(), kChannelUser.id);
         }
         types.sort();
         types.removeDuplicates();
-        QCOMPARE(types.size(), 10);
+        QCOMPARE(types.size(), kSubscriptionCount);
+        for (const char *type : {"channel.chat.message_delete", "channel.chat.clear_user_messages", "channel.chat.clear"})
+            QVERIFY2(types.contains(QLatin1String(type)), type);
         QVERIFY(c->allSubscriptionsOk());
         QVERIFY(c->message().isEmpty());
-        QCOMPARE(c->subscriptions().size(), 10);
+        QCOMPARE(c->subscriptions().size(), kSubscriptionCount);
         QVERIFY(!changed.isEmpty());
         QVERIFY(!c->isLive());
         QVERIFY(eventsOf(QStringLiteral("twitch.stream_online")).isEmpty());
@@ -223,7 +231,7 @@ private slots:
         auto c = connection();
         c->start(&m_token, kChannelUser.id);
         QVERIFY(waitConnected(*c));
-        QCOMPARE(m_server->subscriptionsFor(c->sessionId()).size(), 9);
+        QCOMPARE(m_server->subscriptionsFor(c->sessionId()).size(), kSubscriptionCount - 1);
         QVERIFY(!c->allSubscriptionsOk());
         int ok = 0;
         for (const EventSubConnection::Subscription &s : c->subscriptions()) {
@@ -234,7 +242,7 @@ private slots:
                 ok += s.ok ? 1 : 0;
             }
         }
-        QCOMPARE(ok, 9);
+        QCOMPARE(ok, kSubscriptionCount - 1);
         QVERIFY(c->message().contains(QStringLiteral("channel.follow")));
         QVERIFY(logContains(QStringLiteral("Abo channel.follow abgewiesen"), QtWarningMsg));
     }
@@ -270,6 +278,46 @@ private slots:
             QVERIFY(c->remember(QStringLiteral("andere-%1").arg(i)));
         QVERIFY(c->remember(QStringLiteral("doppelt-1")));
         QVERIFY(!c->remember(QStringLiteral("andere-499")));
+    }
+
+    // P16 A1: Moderation im Chat kommt über die Verbindung auf den Fluss, in der Reihenfolge von Twitch.
+    void chatModeration()
+    {
+        auto c = connection();
+        c->start(&m_token, kChannelUser.id);
+        QVERIFY(waitConnected(*c));
+        TwitchTestServer::WsSession *s = m_server->latestSession();
+        m_server->sendNotification(s, testFile(QStringLiteral("chat_message.json")), QStringLiteral("mod-1"));
+        m_server->sendNotification(s, testFile(QStringLiteral("chat_nachricht_geloescht.json")), QStringLiteral("mod-2"));
+        m_server->sendNotification(s, testFile(QStringLiteral("chat_nutzer_geleert.json")), QStringLiteral("mod-3"));
+        m_server->sendNotification(s, testFile(QStringLiteral("chat_geleert.json")), QStringLiteral("mod-4"));
+        QVERIFY(QTest::qWaitFor([this] { return !eventsOf(QStringLiteral("twitch.chat_cleared")).isEmpty(); }, kWait));
+        QStringList order;
+        for (const Event &e : std::as_const(m_events))
+            order << e.type;
+        QCOMPARE(order, (QStringList{"twitch.chat_message", "twitch.chat_message_deleted", "twitch.chat_user_cleared",
+                                     "twitch.chat_cleared"}));
+        QCOMPARE(eventsOf(QStringLiteral("twitch.chat_message_deleted")).first().data.value(QStringLiteral("message_id")),
+                 QStringLiteral("chat-0001"));
+        QCOMPARE(eventsOf(QStringLiteral("twitch.chat_user_cleared")).first().data.value(QStringLiteral("user_id")),
+                 QStringLiteral("100000102"));
+        QCOMPARE(eventsOf(QStringLiteral("twitch.chat_cleared")).first().originId, QStringLiteral("mod-4"));
+        QCOMPARE(m_bus->rejectedCount(), 0);
+    }
+
+    // Ohne user:read:chat weist Twitch die Chat-Abos ab (Testserver wie Twitch); die übrigen bleiben.
+    void chatSubscriptionsNeedScope()
+    {
+        QStringList scopes = dss::twitch::channelScopes();
+        scopes.removeAll(QStringLiteral("user:read:chat"));
+        m_token.token = m_server->addToken(kChannelUser, scopes);
+        auto c = connection();
+        c->start(&m_token, kChannelUser.id);
+        QVERIFY(waitConnected(*c));
+        QCOMPARE(m_server->subscriptionsFor(c->sessionId()).size(), kSubscriptionCount - 4);
+        for (const EventSubConnection::Subscription &sub : c->subscriptions())
+            QCOMPARE(sub.ok, !sub.type.startsWith(QLatin1String("channel.chat.")));
+        QVERIFY(c->message().contains(QStringLiteral("channel.chat.clear")));
     }
 
     // Stream läuft schon beim Verbinden: einmal twitch.stream_online mit at_start true.
@@ -322,7 +370,7 @@ private slots:
         QVERIFY(waitConnected(*c, 2));
         QVERIFY2(timer.elapsed() >= 1000, qPrintable(QString::number(timer.elapsed())));
         QVERIFY(c->sessionId() != first);
-        QCOMPARE(m_server->subscriptionsFor(c->sessionId()).size(), 10);
+        QCOMPARE(m_server->subscriptionsFor(c->sessionId()).size(), kSubscriptionCount);
         QVERIFY(logContains(QStringLiteral("Keepalive"), QtWarningMsg));
         QVERIFY(QTest::qWaitFor([this] { return m_server->sessions.front()->closed; }, kWait));
 
@@ -359,7 +407,7 @@ private slots:
         m_server->sendWelcome(next);
         QVERIFY(QTest::qWaitFor([old] { return old->closed; }, kWait));
         QVERIFY(!next->closed);
-        QCOMPARE(m_server->subscriptions.size(), 10);
+        QCOMPARE(m_server->subscriptions.size(), kSubscriptionCount);
         QCOMPARE(c->state(), State::Connected);
         m_server->sendNotification(next, testFile(QStringLiteral("raid.json")), QStringLiteral("neu-1"));
         QVERIFY(QTest::qWaitFor([this] { return eventsOf(QStringLiteral("twitch.raid")).size() == 1; }, kWait));
@@ -380,7 +428,7 @@ private slots:
         m_server->autoWelcome = true;
         QVERIFY(waitConnected(*c, 3));
         QVERIFY(!m_server->latestSession()->reconnected);
-        QCOMPARE(m_server->subscriptionsFor(c->sessionId()).size(), 10);
+        QCOMPARE(m_server->subscriptionsFor(c->sessionId()).size(), kSubscriptionCount);
         QVERIFY(m_server->sessions.at(0)->closed);
         QVERIFY(m_server->sessions.at(1)->closed);
         QVERIFY(logContains(QStringLiteral("ohne Begrüssung"), QtWarningMsg));
@@ -413,7 +461,7 @@ private slots:
         QVERIFY2(c->message().contains(QString::number(code)), qPrintable(c->message()));
         QVERIFY(logContains(QStringLiteral("Verbindung beendet (%1").arg(code), QtMsgType(type)));
         QVERIFY(waitConnected(*c, 2));
-        QCOMPARE(m_server->subscriptionsFor(c->sessionId()).size(), 10);
+        QCOMPARE(m_server->subscriptionsFor(c->sessionId()).size(), kSubscriptionCount);
     }
 
     // Alle Abos abgewiesen: Twitch beendet nach der Frist mit 4003 (Testserver wie Twitch), der
@@ -428,7 +476,7 @@ private slots:
         QVERIFY(QTest::qWaitFor([this] { return m_server->sessions.size() >= 2; }, kWait));
         QVERIFY(m_server->sessions.front()->closed);
         QVERIFY(logContains(QStringLiteral("Verbindung beendet (4003"), QtCriticalMsg));
-        QVERIFY(c->subscriptions().size() == 10);
+        QVERIFY(c->subscriptions().size() == kSubscriptionCount);
         m_server->rejectSubscriptions.clear();
         QVERIFY(QTest::qWaitFor([&] { return c->allSubscriptionsOk(); }, kWait));
         const qsizetype sessions = m_server->sessions.size();

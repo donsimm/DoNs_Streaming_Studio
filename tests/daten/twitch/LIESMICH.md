@@ -4,6 +4,8 @@ Nachrichten von EventSub über WebSocket und eine Antwort der API, für `tst_twi
 
 **Nachgebaut nach Doku.** Beim Bau gab es keinen Webzugang. Die Dateien folgen den Feldern im Bericht zu Schritt 0 (`docs/archiv/recherchen/2026-11-15-schritt0-twitch-streamerbot.md`, gelesen am 15.11.2026) und dem Plan `docs/archiv/prompts/P13-twitch.md`, Abschnitt 1.3. Sie sind keine Mitschnitte echter Nachrichten. Ein Vergleich mit echten Nachrichten steht aus (Handtest L2, `[OFFEN]`).
 
+Die drei Dateien der Moderation im Chat (P16 A1) sind am 2026-12-01 ebenso ohne Webzugang nachgebaut, nach `build/vorlage-p16/recherche-apis.md` (Abschnitt 2) und dem Plan `docs/archiv/prompts/P16-overlays.md`, Abschnitt 3.5.
+
 Nur Platzhalter: Kanal `testkanal` (100000001), Bot `testbot` (100000002), Zuschauer 1000001xx, raidender Kanal 100000201. Keine echten Namen, Konten oder Tokens.
 
 ## Aufbau
@@ -43,5 +45,8 @@ Jede Nachricht hat `metadata` (`message_id`, `message_type`, `message_timestamp`
 | `reward_redemption.json` | Kanalpunkte eingelöst | https://dev.twitch.tv/docs/eventsub/reference/channel-points#channel-channel-points-custom-reward-redemption-add |
 | `stream_online.json` | Stream gestartet | https://dev.twitch.tv/docs/eventsub/reference/stream#stream-online |
 | `stream_offline.json` | Stream beendet | https://dev.twitch.tv/docs/eventsub/reference/stream#stream-offline |
+| `chat_nachricht_geloescht.json` | einzelne Nachricht gelöscht (P16 A1) | https://dev.twitch.tv/docs/eventsub/reference/chat (Felder `target_user_*`, `message_id` ohne Netz nach `build/vorlage-p16/recherche-apis.md`, dort «[Wissen, nicht belegt]») |
+| `chat_nutzer_geleert.json` | Bann oder Timeout: alle Nachrichten eines Zuschauers weg (P16 A1) | dieselbe |
+| `chat_geleert.json` | ganzer Chat geleert (P16 A1) | dieselbe |
 | `streams_live.json` | Antwort von `GET /helix/streams`, Stream läuft | https://dev.twitch.tv/docs/api/reference/streams#get-streams |
 | `streams_offline.json` | dieselbe Antwort ohne Stream (leeres `data`, laut Doku nur sinngemäss) | dieselbe |

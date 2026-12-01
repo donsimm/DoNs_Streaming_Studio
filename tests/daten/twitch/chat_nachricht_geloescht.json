@@ -1,0 +1,30 @@
+{
+  "metadata": {
+    "message_id": "nachricht-0060",
+    "message_type": "notification",
+    "message_timestamp": "2026-11-15T18:10:00.123456789Z",
+    "subscription_type": "channel.chat.message_delete",
+    "subscription_version": "1"
+  },
+  "payload": {
+    "subscription": {
+      "id": "abo-0060",
+      "status": "enabled",
+      "type": "channel.chat.message_delete",
+      "version": "1",
+      "cost": 0,
+      "condition": {"broadcaster_user_id": "100000001", "user_id": "100000001"},
+      "transport": {"method": "websocket", "session_id": "AgoQ-testsitzung-0001"},
+      "created_at": "2026-11-15T17:59:00.000000000Z"
+    },
+    "event": {
+      "broadcaster_user_id": "100000001",
+      "broadcaster_user_login": "testkanal",
+      "broadcaster_user_name": "TestKanal",
+      "target_user_id": "100000101",
+      "target_user_login": "zuschauer_eins",
+      "target_user_name": "Zuschauer_Eins",
+      "message_id": "chat-0001"
+    }
+  }
+}

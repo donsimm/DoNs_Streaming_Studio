@@ -52,9 +52,10 @@ private slots:
     void typeListIsConsistent()
     {
         // Plan 1.3: 12 Typen von Twitch und obs.scene_changed; P14 b3: drei Typen actions.run_*;
-        // P14 c1a: twitch.chat_sent und twitch.chat_dropped; P15 d2: camera.state_changed, light.changed
+        // P14 c1a: twitch.chat_sent und twitch.chat_dropped; P15 d2: camera.state_changed, light.changed;
+        // P16 A1: twitch.chat_message_deleted, twitch.chat_user_cleared, twitch.chat_cleared
         const QStringList names = eventTypeNames();
-        QCOMPARE(names.size(), 20);
+        QCOMPARE(names.size(), 23);
         QCOMPARE(QSet<QString>(names.begin(), names.end()).size(), names.size());
         for (const EventType &type : kEventTypes) {
             const QString name = QString::fromLatin1(type.type);
@@ -116,6 +117,40 @@ private slots:
         QVERIFY(!findEventType(QStringLiteral("twitch.reward_redeemed"))->trigger);
         QVERIFY(!findEventType(QStringLiteral("obs.scene_changed"))->trigger);
         QVERIFY(findEventType(QStringLiteral("twitch.follow"))->trigger);
+    }
+
+    // P16 A1 (Plan P16, 3.5): Moderation im Chat, Herkunft twitch, kein Auslöser; Felder genau so.
+    void chatModerationTypes()
+    {
+        const auto fieldsOf = [](const char *type) {
+            QStringList result;
+            for (const EventField &field : findEventType(QLatin1String(type))->fields)
+                result << QString::fromLatin1(field.name);
+            return result;
+        };
+        for (const char *type : {"twitch.chat_message_deleted", "twitch.chat_user_cleared", "twitch.chat_cleared"}) {
+            const EventType *spec = findEventType(QLatin1String(type));
+            QVERIFY2(spec, type);
+            QCOMPARE(QLatin1String(spec->origin), QLatin1String("twitch"));
+            QVERIFY2(!spec->trigger, type);
+            QVERIFY(matchesFilter(QLatin1String(type), QStringLiteral("twitch.")));
+        }
+        QCOMPARE(fieldsOf("twitch.chat_message_deleted"), (QStringList{"message_id", "user_id"}));
+        QCOMPARE(fieldsOf("twitch.chat_user_cleared"), (QStringList{"user_id"}));
+        QVERIFY(fieldsOf("twitch.chat_cleared").isEmpty());
+        QCOMPARE(eventArgumentNames(QStringLiteral("twitch.chat_message_deleted")), (QStringList{"msgId", "userId"}));
+        QVERIFY(eventArgumentNames(QStringLiteral("twitch.chat_cleared")).isEmpty());
+
+        // Der Fluss nimmt sie an; ein zusätzliches Feld bei chat_cleared wird abgewiesen.
+        EventBus bus;
+        QVERIFY(bus.publish(makeEvent(QStringLiteral("twitch.chat_message_deleted"),
+                                      {{QStringLiteral("message_id"), QStringLiteral("1")}, {QStringLiteral("user_id"), QStringLiteral("2")}})));
+        QVERIFY(bus.publish(makeEvent(QStringLiteral("twitch.chat_user_cleared"), {{QStringLiteral("user_id"), QStringLiteral("2")}})));
+        QVERIFY(bus.publish(makeEvent(QStringLiteral("twitch.chat_cleared"))));
+        QCOMPARE(bus.rejectedCount(), 0);
+        QVERIFY(!bus.publish(makeEvent(QStringLiteral("twitch.chat_cleared"), {{QStringLiteral("user_id"), QStringLiteral("2")}})));
+        QCOMPARE(bus.rejectedCount(), 1);
+        QCOMPARE(bus.history({QStringLiteral("twitch.chat_cleared")}).size(), 1);
     }
 
     void filters()
