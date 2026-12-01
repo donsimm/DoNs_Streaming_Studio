@@ -1,8 +1,350 @@
 #include "backgroundrenderer.h"
 
+#include "backgroundcolors.h"
+
+#include <QColor>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QImageReader>
+#include <QLinearGradient>
+#include <QPainter>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+// Quellen zu den Mischmodi und Masken (ohne Netz gesammelt, build/vorlage-p16/recherche-apis.md):
+//   Mischformeln overlay, hard-light, screen und Deckkraft: https://www.w3.org/TR/compositing-1/
+//   QPainter::CompositionMode (Overlay, HardLight, Screen, DestinationIn nach SVG Compositing):
+//   https://doc.qt.io/qt-6/qpainter.html#CompositionMode-enum
+//   Verlaufswinkel von linear-gradient(60deg, …) und Länge der Verlaufslinie:
+//   https://www.w3.org/TR/css-images-3/#linear-gradients
+//   background-size / mask-size «cover»: https://www.w3.org/TR/css-backgrounds-3/#background-size
+//   Unschärfe eines Schattens = Gauss mit Standardabweichung der halben Unschärfe:
+//   https://html.spec.whatwg.org/multipage/canvas.html#shadows
+
+namespace {
+
+QColor toQColor(const dss::Srgb &c)
+{
+    return QColor::fromRgbF(float(std::clamp(c.r, 0.0, 1.0)), float(std::clamp(c.g, 0.0, 1.0)),
+                            float(std::clamp(c.b, 0.0, 1.0)));
+}
+
+// «cover»: kleinster Massstab, der den Kasten füllt, mittig (center / cover)
+QRectF coverRect(const QSize &image, const QSize &box)
+{
+    const double scale = std::max(double(box.width()) / image.width(),
+                                  double(box.height()) / image.height());
+    const double w = image.width() * scale;
+    const double h = image.height() * scale;
+    return {(box.width() - w) / 2.0, (box.height() - h) / 2.0, w, h};
+}
+
+QImage coverImage(const QImage &source, const QSize &box, const QColor &fill)
+{
+    QImage out(box, QImage::Format_ARGB32_Premultiplied);
+    out.fill(fill);
+    if (!source.isNull()) {
+        QPainter p(&out);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(coverRect(source.size(), box), source);
+    }
+    return out;
+}
+
+// CSS linear-gradient(60deg, …): 0deg zeigt nach oben, Winkel im Uhrzeigersinn; die Verlaufslinie
+// geht durch die Mitte und ist |W sin a| + |H cos a| lang.
+QLinearGradient layerGradient(const QSize &box, const QList<dss::ColorStop> &stops)
+{
+    const double a = dss::kLayerGradientAngle * M_PI / 180.0;
+    const QPointF dir(std::sin(a), -std::cos(a));
+    const double length = std::abs(box.width() * std::sin(a)) + std::abs(box.height() * std::cos(a));
+    const QPointF center(box.width() / 2.0, box.height() / 2.0);
+    QLinearGradient gradient(center - dir * (length / 2), center + dir * (length / 2));
+    for (const dss::ColorStop &stop : stops)
+        gradient.setColorAt(stop.position, toQColor(stop.color));
+    return gradient;
+}
+
+// Eine Schicht: Verlauf durch die Maske beschnitten, mit Mischmodus und Deckkraft über target.
+void drawLayer(QImage *target, const QImage &mask, dss::BackgroundLayer layer, double hue,
+               const dss::BackgroundProperties &background, QPainter::CompositionMode mode)
+{
+    const double opacity = dss::layerOpacity(layer, background.saturation, background.glow);
+    if (opacity <= 0 || mask.isNull())
+        return;
+    QImage colored(target->size(), QImage::Format_ARGB32_Premultiplied);
+    {
+        QPainter p(&colored);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(colored.rect(), layerGradient(colored.size(),
+                                                 dss::layerStops(layer, hue, background.saturation)));
+        p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        p.drawImage(0, 0, mask);
+    }
+    QPainter p(target);
+    p.setCompositionMode(mode);
+    p.setOpacity(opacity);
+    p.drawImage(0, 0, colored);
+}
+
+// Gauss-Unschärfe auf dem Alpha eines schwarzen Bilds (getrennt waagrecht und senkrecht)
+void blurAlpha(QImage *image, double sigma)
+{
+    if (sigma <= 0)
+        return;
+    const int radius = int(std::ceil(3 * sigma));
+    std::vector<double> kernel(2 * radius + 1);
+    double sum = 0;
+    for (int i = -radius; i <= radius; ++i)
+        sum += kernel[i + radius] = std::exp(-(i * i) / (2 * sigma * sigma));
+    for (double &k : kernel)
+        k /= sum;
+
+    const int w = image->width();
+    const int h = image->height();
+    std::vector<double> alpha(size_t(w) * h);
+    std::vector<double> temp(alpha.size());
+    for (int y = 0; y < h; ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(image->constScanLine(y));
+        for (int x = 0; x < w; ++x)
+            alpha[size_t(y) * w + x] = qAlpha(line[x]);
+    }
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            double v = 0;
+            for (int i = -radius; i <= radius; ++i) {
+                const int xx = x + i;
+                if (xx >= 0 && xx < w)
+                    v += kernel[i + radius] * alpha[size_t(y) * w + xx];
+            }
+            temp[size_t(y) * w + x] = v;
+        }
+    for (int y = 0; y < h; ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(image->scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            double v = 0;
+            for (int i = -radius; i <= radius; ++i) {
+                const int yy = y + i;
+                if (yy >= 0 && yy < h)
+                    v += kernel[i + radius] * temp[size_t(yy) * w + x];
+            }
+            line[x] = qRgba(0, 0, 0, std::clamp(int(std::lround(v)), 0, 255));
+        }
+    }
+}
+
+// Farbleiste und Regler (Plan 5.2, Punkt 5; Entscheid Lotse 12). Der Regler steht bei
+// hue / 360 der Breite, mittig auf der Leiste. Er wird zusätzlich um eine Breite nach links und
+// rechts versetzt gezeichnet: Am Rand (Farbton um 0/360, auch während eines Übergangs über 0/360)
+// erscheint er so an beiden Rändern, das Bild beschneidet ihn.
+void drawBar(QImage *target, int barHeight, double hue)
+{
+    const int w = target->width();
+    const int h = target->height();
+    const double bh = barHeight;
+    QPainter p(target);
+    p.setRenderHint(QPainter::Antialiasing);
+
+    QLinearGradient bar(0, 0, w, 0);
+    for (const dss::ColorStop &stop : dss::barStops())
+        bar.setColorAt(stop.position, toQColor(stop.color));
+    p.fillRect(QRectF(0, h - bh, w, bh), bar);
+
+    const double radius = 1.25 * bh;   // Durchmesser 2,5 × Leistenhöhe
+    const double ring = 0.25 * bh;     // weisser Ring innerhalb des Durchmessers
+    const double sigma = 0.5 * bh / 2; // Unschärfe 0,5 × Leistenhöhe, Gauss mit halber Unschärfe
+    const int margin = int(std::ceil(3 * sigma)) + 1;
+    const int side = int(std::ceil(2 * radius)) + 2 * margin;
+    QImage shadow(side, side, QImage::Format_ARGB32_Premultiplied);
+    shadow.fill(Qt::transparent);
+    {
+        QPainter s(&shadow);
+        s.setRenderHint(QPainter::Antialiasing);
+        s.setPen(Qt::NoPen);
+        s.setBrush(Qt::black);
+        s.drawEllipse(QPointF(side / 2.0, side / 2.0), radius, radius);
+    }
+    blurAlpha(&shadow, sigma);
+
+    const double cy = h - bh / 2;
+    const double cx = dss::normalizeHue(hue) / 360.0 * w;
+    const QColor fill = toQColor(dss::barColor(hue));
+    for (const double x : {cx - w, cx, cx + w}) {
+        if (x + radius + margin < 0 || x - radius - margin > w)
+            continue;
+        p.setOpacity(0.4); // Schatten Schwarz 40 %
+        p.drawImage(QPointF(x - side / 2.0, cy - side / 2.0), shadow);
+        p.setOpacity(1);
+        p.setPen(Qt::NoPen);
+        p.setBrush(Qt::white);
+        p.drawEllipse(QPointF(x, cy), radius, radius);
+        p.setBrush(fill);
+        p.drawEllipse(QPointF(x, cy), radius - ring, radius - ring);
+    }
+}
+
+QImage loadImage(const QString &path)
+{
+    QImageReader reader(path);
+    reader.setAutoTransform(true); // Ausrichtung aus EXIF wie der Browser (image-orientation)
+    const QImage image = reader.read();
+    return image.isNull() ? image : image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+}
+
+qint64 monotonicMs()
+{
+    static QElapsedTimer timer;
+    if (!timer.isValid())
+        timer.start();
+    return timer.elapsed();
+}
+
+} // namespace
+
+BackgroundRenderer::BackgroundRenderer(QObject *parent)
+    : QObject(parent)
+    , m_clock(monotonicMs)
+{
+    m_frameTimer.setInterval(kTransitionFrameMs);
+    connect(&m_frameTimer, &QTimer::timeout, this, &BackgroundRenderer::onFrame);
+}
+
+void BackgroundRenderer::setFiles(const QString &dir, const dss::BackgroundFilesInfo &info)
+{
+    bool changedAny = false;
+    for (const dss::BackgroundFileKind kind : dss::kBackgroundFileKinds) {
+        const int index = int(kind); // gleiche Reihenfolge wie ImageIndex
+        const dss::BackgroundFileInfo &file = info.at(kind);
+        const QString sha = file.valid() ? file.sha256 : QString();
+        if (sha == m_loadedSha[index] && (sha.isEmpty() || !m_images[index].isNull()))
+            continue;
+        m_images[index] = sha.isEmpty()
+                              ? QImage()
+                              : loadImage(QDir(dir).filePath(dss::backgroundFileName(kind)));
+        m_loadedSha[index] = sha;
+        changedAny = true;
+    }
+    if (changedAny) {
+        ++m_serial;
+        emit changed();
+    }
+}
+
+void BackgroundRenderer::setImages(const QImage &image, const QImage &waves, const QImage &glow)
+{
+    const QImage images[kImageCount] = {image, waves, glow};
+    for (int i = 0; i < kImageCount; ++i) {
+        m_images[i] = images[i].isNull()
+                          ? QImage()
+                          : images[i].convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        m_loadedSha[i].clear();
+    }
+    ++m_serial;
+    emit changed();
+}
+
+bool BackgroundRenderer::hasImages() const
+{
+    return std::none_of(m_images.begin(), m_images.end(),
+                        [](const QImage &image) { return image.isNull(); });
+}
+
+void BackgroundRenderer::setVote(std::optional<double> hue, double fromHue, qint64 elapsedMs)
+{
+    m_voteHue = hue;
+    m_voteFrom = fromHue;
+    m_voteStart = m_clock() - std::max<qint64>(elapsedMs, 0);
+    if (transitionRunning())
+        m_frameTimer.start();
+    else
+        m_frameTimer.stop();
+    emit changed();
+}
+
+double BackgroundRenderer::currentHue(const dss::BackgroundProperties &background) const
+{
+    if (background.hueMode != dss::HueMode::Vote || !m_voteHue)
+        return background.hue;
+    return dss::transitionHue(m_voteFrom, *m_voteHue, m_clock() - m_voteStart);
+}
+
+bool BackgroundRenderer::transitionRunning() const
+{
+    return m_voteHue && m_clock() - m_voteStart < dss::kHueTransitionMs;
+}
+
+void BackgroundRenderer::setClock(Clock clock)
+{
+    m_clock = std::move(clock);
+}
+
+void BackgroundRenderer::onFrame()
+{
+    // Das letzte Bild nach dem Ende des Übergangs zeigt den Zielfarbton genau.
+    if (!transitionRunning())
+        m_frameTimer.stop();
+    emit changed();
+}
+
+BackgroundRenderer::Entry &BackgroundRenderer::entry(const dss::Source &source) const
+{
+    // Bilder gelöschter Quellen nicht ewig halten: nur wenige Quellen gleichzeitig
+    constexpr int kMaxEntries = 4;
+    if (!m_entries.contains(source.id) && m_entries.size() >= kMaxEntries)
+        m_entries.clear();
+    return m_entries[source.id];
+}
+
+const BackgroundRenderer::Prepared &BackgroundRenderer::prepared(const dss::Source &source) const
+{
+    Prepared &p = entry(source).prepared;
+    const QSize size(std::max(source.width, 1), std::max(source.height, 1));
+    if (p.size == size && p.serial == m_serial)
+        return p;
+    p.size = size;
+    p.serial = m_serial;
+    const QColor base(dss::kBackgroundBaseColor.r, dss::kBackgroundBaseColor.g,
+                      dss::kBackgroundBaseColor.b);
+    if (hasImages()) {
+        p.ground = coverImage(m_images[kImage], size, base);
+        p.waves = coverImage(m_images[kWaves], size, Qt::transparent);
+        p.glow = coverImage(m_images[kGlow], size, Qt::transparent);
+    } else {
+        p.ground = coverImage(QImage(), size, base);
+        p.waves = QImage();
+        p.glow = QImage();
+    }
+    return p;
+}
+
+QImage BackgroundRenderer::render(const dss::Source &source, double hue) const
+{
+    const Prepared &p = prepared(source);
+    const dss::BackgroundProperties &bg = source.background;
+    QImage image = p.ground.copy();
+    drawLayer(&image, p.waves, dss::BackgroundLayer::Base, hue, bg, QPainter::CompositionMode_Overlay);
+    drawLayer(&image, p.waves, dss::BackgroundLayer::Strong, hue, bg,
+              QPainter::CompositionMode_HardLight);
+    drawLayer(&image, p.glow, dss::BackgroundLayer::Glow, hue, bg, QPainter::CompositionMode_Screen);
+    if (bg.bar)
+        drawBar(&image, bg.barHeight, hue);
+    return image;
+}
+
 void BackgroundRenderer::paint(QPainter *painter, const dss::Source &source) const
 {
-    // Gerüst (P16 G2): Spur B zeichnet hier Wellenbild und Farbleiste.
-    Q_UNUSED(painter);
-    Q_UNUSED(source);
+    const double hue = currentHue(source.background);
+    const QSize size(std::max(source.width, 1), std::max(source.height, 1));
+    Drawn &d = entry(source).drawn;
+    if (d.image.isNull() || d.size != size || d.serial != m_serial
+        || d.background != source.background || d.hue != hue) {
+        d.image = render(source, hue);
+        d.size = size;
+        d.serial = m_serial;
+        d.background = source.background;
+        d.hue = hue;
+    }
+    painter->drawImage(QRectF(0, 0, source.width, source.height), d.image);
 }

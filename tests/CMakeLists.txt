@@ -587,3 +587,9 @@ endif()
 
 # P16 B
 dss_add_test(tst_hintergrundfarbe) # B1: Farbrechnung der Hintergrund-Quelle, ohne Qt Gui
+# B3: Zeichner der Hintergrund-Quelle im Editor, ohne Fenster (QImage, kein Qt Widgets)
+if(DSS_BUILD_APP AND DSS_APP_RENDERER)
+  qt_add_executable(tst_hintergrundzeichner tst_hintergrundzeichner.cpp)
+  target_link_libraries(tst_hintergrundzeichner PRIVATE dss_render dss_warnings Qt6::Test)
+  add_test(NAME tst_hintergrundzeichner COMMAND tst_hintergrundzeichner)
+endif()

@@ -1,0 +1,477 @@
+// Zeichner der Hintergrund-Quelle im Editor (P16 B3, Plan Abschnitt 5.2), ohne Fenster: Pixel an
+// festen Stellen gegen die Formeln aus Compositing Level 1 (overlay, hard-light, screen mit
+// Deckkraft) und die Stopps aus backgroundcolors.h.
+// Quellen: https://www.w3.org/TR/compositing-1/ (Mischformeln, «simple alpha compositing»),
+// https://www.w3.org/TR/css-images-3/#linear-gradients (Verlaufslinie),
+// https://www.w3.org/TR/css-backgrounds-3/#background-size («cover»).
+//
+// Testbilder entstehen im Speicher (kein ffmpeg nötig): bild 64 x 36 mit senkrechten Bändern
+// rot, grün, grau 100, weiss (je 16 px); Maske «Wellen» 64 x 36 mit waagrechten Bändern Alpha 0,
+// 128, 255 (je 12 px); Maske «Glow» 32 x 18, links Alpha 0, rechts 255. Grau statt Blau, weil
+// overlay reine Kanäle (0 und 1) nicht ändert. Im Kasten 128 x 72 wird alles verdoppelt.
+#include "backgroundcolors.h"
+#include "backgroundrenderer.h"
+
+#include <QElapsedTimer>
+#include <QPainter>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <cmath>
+
+namespace {
+
+constexpr int kBoxW = 128;
+constexpr int kBoxH = 72;
+
+QImage testImage()
+{
+    QImage image(64, 36, QImage::Format_RGB32);
+    const QColor bands[4] = {QColor(255, 0, 0), QColor(0, 255, 0), QColor(100, 100, 100),
+                             QColor(255, 255, 255)};
+    for (int i = 0; i < 4; ++i) {
+        QPainter p(&image);
+        p.fillRect(i * 16, 0, 16, 36, bands[i]);
+    }
+    return image;
+}
+
+QImage testWaves()
+{
+    QImage mask(64, 36, QImage::Format_ARGB32);
+    const int alpha[3] = {0, 128, 255};
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 64; ++x)
+            mask.setPixel(x, y, qRgba(255, 255, 255, alpha[y / 12]));
+    return mask;
+}
+
+QImage testGlow()
+{
+    QImage mask(32, 18, QImage::Format_ARGB32);
+    for (int y = 0; y < 18; ++y)
+        for (int x = 0; x < 32; ++x)
+            mask.setPixel(x, y, qRgba(255, 255, 255, x < 16 ? 0 : 255));
+    return mask;
+}
+
+dss::Source backgroundSource(int saturation, int glow, int hue = 195, bool bar = false)
+{
+    dss::Source s;
+    s.id = QUuid::createUuid();
+    s.kind = dss::SourceKind::Background;
+    s.width = kBoxW;
+    s.height = kBoxH;
+    s.background.hueMode = dss::HueMode::Fixed;
+    s.background.hue = hue;
+    s.background.saturation = saturation;
+    s.background.glow = glow;
+    s.background.bar = bar;
+    return s;
+}
+
+struct Rgb
+{
+    double r, g, b;
+};
+
+Rgb fromQColor(const QColor &c)
+{
+    return {c.redF(), c.greenF(), c.blueF()};
+}
+
+Rgb fromSrgb(const dss::Srgb &c)
+{
+    return {c.r, c.g, c.b};
+}
+
+Rgb pixel(const QImage &image, int x, int y)
+{
+    return fromQColor(QColor::fromRgba(image.pixel(x, y)));
+}
+
+// Farbe eines Verlaufs an einer Stelle 0 bis 1, Stopps linear in sRGB gemischt wie QGradient
+Rgb stopsAt(const QList<dss::ColorStop> &stops, double t)
+{
+    t = std::clamp(t, 0.0, 1.0);
+    for (qsizetype i = 1; i < stops.size(); ++i) {
+        if (t <= stops[i].position) {
+            const dss::ColorStop &a = stops[i - 1];
+            const dss::ColorStop &b = stops[i];
+            const double f = (t - a.position) / (b.position - a.position);
+            return {a.color.r + (b.color.r - a.color.r) * f, a.color.g + (b.color.g - a.color.g) * f,
+                    a.color.b + (b.color.b - a.color.b) * f};
+        }
+    }
+    return fromSrgb(stops.last().color);
+}
+
+// Stelle auf der Verlaufslinie von linear-gradient(60deg) für die Mitte des Pixels (x, y)
+double gradientPosition(int x, int y)
+{
+    const double a = 60 * M_PI / 180;
+    const double dx = std::sin(a), dy = -std::cos(a);
+    const double length = std::abs(kBoxW * dx) + std::abs(kBoxH * dy);
+    const double px = x + 0.5 - kBoxW / 2.0, py = y + 0.5 - kBoxH / 2.0;
+    return (px * dx + py * dy) / length + 0.5;
+}
+
+Rgb layerColor(dss::BackgroundLayer layer, int saturation, int x, int y, double hue = 195)
+{
+    return stopsAt(dss::layerStops(layer, hue, saturation), gradientPosition(x, y));
+}
+
+double multiply(double b, double s) { return b * s; }
+double screen(double b, double s) { return b + s - b * s; }
+double hardLight(double b, double s) { return s <= 0.5 ? multiply(b, 2 * s) : screen(b, 2 * s - 1); }
+double overlay(double b, double s) { return hardLight(s, b); }
+
+// Cr = (1 − a) · Cb + a · B(Cb, Cs) bei undurchsichtigem Grund
+template<typename Blend>
+Rgb composite(const Rgb &b, const Rgb &s, double a, Blend blend)
+{
+    auto one = [&](double cb, double cs) { return (1 - a) * cb + a * blend(cb, cs); };
+    return {one(b.r, s.r), one(b.g, s.g), one(b.b, s.b)};
+}
+
+void comparePixel(const Rgb &actual, const Rgb &expected, double tolerance, const char *where)
+{
+    const double d = std::max({std::abs(actual.r - expected.r), std::abs(actual.g - expected.g),
+                               std::abs(actual.b - expected.b)}) * 255;
+    if (d > tolerance + 0.01) // 0,01: Rundung von QColor (float)
+        QFAIL(qPrintable(QStringLiteral("%1: ist (%2, %3, %4), erwartet (%5, %6, %7)")
+                             .arg(QString::fromUtf8(where))
+                             .arg(actual.r * 255, 0, 'f', 1).arg(actual.g * 255, 0, 'f', 1)
+                             .arg(actual.b * 255, 0, 'f', 1).arg(expected.r * 255, 0, 'f', 1)
+                             .arg(expected.g * 255, 0, 'f', 1).arg(expected.b * 255, 0, 'f', 1)));
+}
+
+const Rgb kRed{1, 0, 0};
+const Rgb kGray{100 / 255.0, 100 / 255.0, 100 / 255.0};
+const Rgb kWhite{1, 1, 1};
+const Rgb kBase{0x0d / 255.0, 0x0b / 255.0, 0x0a / 255.0};
+
+} // namespace
+
+class TestBackgroundRenderer : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void missingImagesDrawBaseColor();
+    void saturationZeroShowsImageCovered();
+    void maskAlphaZeroKeepsImage();
+    void baseLayerOverlay();
+    void baseLayerHalfMask();
+    void strongLayerHardLight();
+    void glowLayerScreen();
+    void barAndKnob();
+    void barHidden();
+    void knobAtEdgeDrawnTwice();
+    void voteTransition();
+    void transitionFrames();
+    void paintUsesCachedImage();
+    void setFilesLoadsOnlyValid();
+    void renderTimeFullHd();
+
+private:
+    BackgroundRenderer *withImages(BackgroundRenderer *renderer)
+    {
+        renderer->setImages(testImage(), testWaves(), testGlow());
+        return renderer;
+    }
+};
+
+void TestBackgroundRenderer::missingImagesDrawBaseColor()
+{
+    BackgroundRenderer renderer;
+    renderer.setImages(testImage(), testWaves(), QImage()); // eine Datei fehlt
+    QVERIFY(!renderer.hasImages());
+    const QImage image = renderer.render(backgroundSource(100, 100), 195);
+    QCOMPARE(image.size(), QSize(kBoxW, kBoxH));
+    for (const QPoint p : {QPoint(0, 0), QPoint(20, 60), QPoint(90, 30), QPoint(127, 71)})
+        comparePixel(pixel(image, p.x(), p.y()), kBase, 0, "Grundfarbe");
+}
+
+void TestBackgroundRenderer::saturationZeroShowsImageCovered()
+{
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    const QImage image = renderer.render(backgroundSource(0, 100), 195);
+    comparePixel(pixel(image, 16, 36), kRed, 0, "rotes Band");
+    comparePixel(pixel(image, 48, 36), {0, 1, 0}, 0, "grünes Band");
+    comparePixel(pixel(image, 80, 36), kGray, 0, "graues Band");
+    comparePixel(pixel(image, 112, 36), kWhite, 0, "weisses Band");
+
+    // Kasten 128 x 128: Massstab 128/36, Bild 227,6 breit, mittig, links 49,8 abgeschnitten;
+    // die Grenze rot/grün liegt bei x = 7,1, grün/grau bei 64 (Mitte).
+    dss::Source square = backgroundSource(0, 0);
+    square.height = 128;
+    const QImage covered = renderer.render(square, 195);
+    QCOMPARE(covered.size(), QSize(128, 128));
+    comparePixel(pixel(covered, 2, 64), kRed, 0, "cover links");
+    comparePixel(pixel(covered, 40, 64), {0, 1, 0}, 0, "cover Mitte links");
+    comparePixel(pixel(covered, 90, 64), kGray, 0, "cover Mitte rechts");
+}
+
+void TestBackgroundRenderer::maskAlphaZeroKeepsImage()
+{
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    // oben Wellen-Alpha 0, links Glow-Alpha 0: kein Farbschicht wirkt
+    const QImage image = renderer.render(backgroundSource(200, 100), 195);
+    comparePixel(pixel(image, 16, 10), kRed, 0, "rot ohne Maske");
+    comparePixel(pixel(image, 50, 10), {0, 1, 0}, 0, "grün ohne Maske");
+}
+
+void TestBackgroundRenderer::baseLayerOverlay()
+{
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    const QImage image = renderer.render(backgroundSource(100, 0), 195);
+    for (const QPoint p : {QPoint(70, 52), QPoint(80, 60), QPoint(94, 70)}) {
+        const Rgb cs = layerColor(dss::BackgroundLayer::Base, 100, p.x(), p.y());
+        comparePixel(pixel(image, p.x(), p.y()), composite(kGray, cs, 1.0, overlay), 3,
+                     "Grund overlay auf grau");
+    }
+    // Weiss und Rot sind Fixpunkte von overlay
+    comparePixel(pixel(image, 112, 60), kWhite, 0, "weiss bleibt");
+    comparePixel(pixel(image, 16, 60), kRed, 0, "rot bleibt");
+
+    // Sättigung 50: Deckkraft 0,5
+    const QImage half = renderer.render(backgroundSource(50, 0), 195);
+    const Rgb cs = layerColor(dss::BackgroundLayer::Base, 50, 80, 60);
+    comparePixel(pixel(half, 80, 60), composite(kGray, cs, 0.5, overlay), 3, "Grund Deckkraft 0,5");
+}
+
+void TestBackgroundRenderer::baseLayerHalfMask()
+{
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    const QImage image = renderer.render(backgroundSource(100, 0), 195);
+    const Rgb cs = layerColor(dss::BackgroundLayer::Base, 100, 80, 36);
+    comparePixel(pixel(image, 80, 36), composite(kGray, cs, 128 / 255.0, overlay), 3,
+                 "Maske Alpha 128");
+}
+
+void TestBackgroundRenderer::strongLayerHardLight()
+{
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    // Sättigung 200: Grund mit Chroma × 2 deckend, darüber Kräftig mit 0,35 × 1
+    const QImage image = renderer.render(backgroundSource(200, 0), 195);
+    const Rgb base = layerColor(dss::BackgroundLayer::Base, 200, 80, 60);
+    const Rgb strong = layerColor(dss::BackgroundLayer::Strong, 200, 80, 60);
+    const Rgb afterBase = composite(kGray, base, 1.0, overlay);
+    comparePixel(pixel(image, 80, 60), composite(afterBase, strong, 0.35, hardLight), 4,
+                 "Kräftig hard-light");
+    QCOMPARE(dss::layerOpacity(dss::BackgroundLayer::Strong, 150, 0), 0.35 * 0.5);
+}
+
+void TestBackgroundRenderer::glowLayerScreen()
+{
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    // oben rechts: Wellen-Alpha 0, Glow-Alpha 255; Deckkraft 0,36 × g × min(s, 1)
+    const QImage image = renderer.render(backgroundSource(100, 100), 195);
+    const Rgb glow = layerColor(dss::BackgroundLayer::Glow, 100, 80, 10);
+    comparePixel(pixel(image, 80, 10), composite(kGray, glow, 0.36, screen), 3, "Glow screen");
+    const QImage low = renderer.render(backgroundSource(100, 20), 195);
+    comparePixel(pixel(low, 80, 10), composite(kGray, glow, 0.36 * 0.2, screen), 3, "Glow 20 %");
+}
+
+void TestBackgroundRenderer::barAndKnob()
+{
+    BackgroundRenderer renderer; // ohne Bilder: Grundfarbe und Leiste
+    dss::Source source = backgroundSource(100, 20, 195, true);
+    source.background.barHeight = 12;
+    const QImage image = renderer.render(source, 195);
+
+    // Leiste: unterste 12 Zeilen, Farbkreis 0 → 360 über die ganze Breite
+    const QList<dss::ColorStop> bar = dss::barStops();
+    for (const int x : {2, 30, 110, 125})
+        comparePixel(pixel(image, x, 68), stopsAt(bar, (x + 0.5) / kBoxW), 3, "Leiste");
+    comparePixel(pixel(image, 30, 40), kBase, 0, "über der Leiste");
+
+    // Regler bei 195/360 der Breite = 69,3, Mitte der Leiste y = 66; Radius 15, Ring 3
+    comparePixel(pixel(image, 69, 66), fromSrgb(dss::barColor(195)), 2, "Füllung des Reglers");
+    comparePixel(pixel(image, 69, 52), kWhite, 2, "Ring oben"); // Abstand 13,5
+    comparePixel(pixel(image, 69, 55), fromSrgb(dss::barColor(195)), 2, "innerhalb des Rings");
+    // Schatten: knapp ausserhalb des Kreises dunkler als die Grundfarbe, weit weg nicht
+    const Rgb shadow = pixel(image, 69, 49); // Abstand 16,5
+    QVERIFY2(shadow.r < kBase.r, "Schatten über dem Regler");
+    comparePixel(pixel(image, 69, 40), kBase, 0, "kein Schatten in 26 px Abstand");
+}
+
+void TestBackgroundRenderer::barHidden()
+{
+    BackgroundRenderer renderer;
+    const QImage image = renderer.render(backgroundSource(100, 20, 195, false), 195);
+    comparePixel(pixel(image, 69, 66), kBase, 0, "ohne Leiste");
+    comparePixel(pixel(image, 2, 71), kBase, 0, "ohne Leiste unten");
+}
+
+void TestBackgroundRenderer::knobAtEdgeDrawnTwice()
+{
+    BackgroundRenderer renderer;
+    const dss::Source source = backgroundSource(100, 20, 0, true);
+    const Rgb red = fromSrgb(dss::barColor(0));
+    const QImage atZero = renderer.render(source, 0);
+    comparePixel(pixel(atZero, 1, 66), red, 3, "Regler am linken Rand");
+    comparePixel(pixel(atZero, 126, 66), red, 3, "Regler am rechten Rand");
+
+    // Farbton 355: Mitte bei 126,2, das Stück über den rechten Rand erscheint links
+    const QImage near = renderer.render(source, 355);
+    const Rgb fill = fromSrgb(dss::barColor(355));
+    comparePixel(pixel(near, 126, 66), fill, 3, "Regler bei 355");
+    comparePixel(pixel(near, 4, 66), fill, 3, "Rest des Reglers links"); // Abstand 6,3
+
+    // Mitte der Leiste: kein zweiter Regler
+    const QImage middle = renderer.render(source, 180);
+    comparePixel(pixel(middle, 1, 66), stopsAt(dss::barStops(), 1.5 / kBoxW), 3, "Rand frei");
+    comparePixel(pixel(middle, 126, 66), stopsAt(dss::barStops(), 126.5 / kBoxW), 3, "Rand frei");
+}
+
+void TestBackgroundRenderer::voteTransition()
+{
+    BackgroundRenderer renderer;
+    qint64 now = 1000;
+    renderer.setClock([&now] { return now; });
+    dss::BackgroundProperties vote;
+    vote.hueMode = dss::HueMode::Vote;
+    vote.hue = 195;
+    dss::BackgroundProperties fixed = vote;
+    fixed.hueMode = dss::HueMode::Fixed;
+    fixed.hue = 40;
+
+    QCOMPARE(renderer.currentHue(vote), 195.0); // keine Stimme: Farbton der Quelle
+    QVERIFY(!renderer.transitionRunning());
+
+    // Übergang 350 → 10 über 0/360, beim Empfang schon 1 s alt
+    renderer.setVote(10.0, 350, 1000);
+    QVERIFY(renderer.transitionRunning());
+    QCOMPARE(renderer.currentHue(vote), dss::transitionHue(350, 10, 1000));
+    QCOMPARE(renderer.currentHue(fixed), 40.0); // fest: Abstimmung zählt nicht
+    now += 1000; // Mitte
+    QVERIFY(std::abs(renderer.currentHue(vote)) < 1e-9 || std::abs(renderer.currentHue(vote) - 360) < 1e-9);
+    now += 2000; // Ende
+    QVERIFY(!renderer.transitionRunning());
+    QCOMPARE(renderer.currentHue(vote), 10.0);
+
+    // Stand zurückgesetzt: wieder der Farbton der Quelle
+    renderer.setVote(std::nullopt, 10, 0);
+    QCOMPARE(renderer.currentHue(vote), 195.0);
+    QVERIFY(!renderer.transitionRunning());
+}
+
+void TestBackgroundRenderer::transitionFrames()
+{
+    BackgroundRenderer renderer;
+    qint64 now = 0;
+    renderer.setClock([&now] { return now; });
+    QSignalSpy spy(&renderer, &BackgroundRenderer::changed);
+    renderer.setVote(100.0, 0, 0);
+    QCOMPARE(spy.count(), 1);
+    // während des Übergangs ein Bild je 33 ms
+    QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 4, 1000);
+    now = dss::kHueTransitionMs; // Ende: noch ein Bild, dann Ruhe
+    QTest::qWait(100);
+    const qsizetype stopped = spy.count();
+    QTest::qWait(150);
+    QCOMPARE(spy.count(), stopped);
+
+    // Stimme, deren Übergang schon vorbei ist: ein Bild, kein Takt
+    spy.clear();
+    renderer.setVote(200.0, 100, dss::kHueTransitionMs + 10);
+    QTest::qWait(150);
+    QCOMPARE(spy.count(), 1);
+}
+
+void TestBackgroundRenderer::paintUsesCachedImage()
+{
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    const dss::Source source = backgroundSource(150, 40, 300, true);
+    const QImage expected = renderer.render(source, 300);
+
+    QImage canvas(kBoxW, kBoxH, QImage::Format_ARGB32_Premultiplied);
+    canvas.fill(Qt::transparent);
+    {
+        QPainter p(&canvas);
+        renderer.paint(&p, source);
+    }
+    QCOMPARE(canvas, expected);
+    {
+        QPainter p(&canvas);
+        renderer.paint(&p, source); // aus dem Zwischenspeicher, gleiches Bild
+    }
+    QCOMPARE(canvas, expected);
+
+    // Änderung des Farbtons zeichnet neu
+    dss::Source other = source;
+    other.background.hue = 120;
+    {
+        QPainter p(&canvas);
+        renderer.paint(&p, other);
+    }
+    QCOMPARE(canvas, renderer.render(other, 120));
+}
+
+void TestBackgroundRenderer::setFilesLoadsOnlyValid()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(testImage().save(dir.filePath(QStringLiteral("bild.jpg")), "JPG", 95));
+    QVERIFY(testWaves().save(dir.filePath(QStringLiteral("maske-wellen.png")), "PNG"));
+    QVERIFY(testGlow().save(dir.filePath(QStringLiteral("maske-glow.png")), "PNG"));
+
+    dss::BackgroundFilesInfo info;
+    for (const dss::BackgroundFileKind kind : dss::kBackgroundFileKinds) {
+        info.at(kind).present = true;
+        info.at(kind).sha256 = QStringLiteral("%1").arg(int(kind)).repeated(64).left(64);
+    }
+    info.at(dss::BackgroundFileKind::Glow).error = QStringLiteral("Maske ohne Alpha");
+
+    BackgroundRenderer renderer;
+    QSignalSpy spy(&renderer, &BackgroundRenderer::changed);
+    renderer.setFiles(dir.path(), info);
+    QVERIFY(!renderer.hasImages()); // ungültige Datei zählt als fehlend
+    QCOMPARE(spy.count(), 1);
+
+    info.at(dss::BackgroundFileKind::Glow).error.clear();
+    renderer.setFiles(dir.path(), info);
+    QVERIFY(renderer.hasImages());
+    QCOMPARE(spy.count(), 2);
+    renderer.setFiles(dir.path(), info); // gleicher Stand: nichts neu
+    QCOMPARE(spy.count(), 2);
+
+    // geladenes JPEG im Kasten: rotes Band bleibt (fast) rot bei Sättigung 0
+    const QImage image = renderer.render(backgroundSource(0, 0), 195);
+    comparePixel(pixel(image, 8, 36), kRed, 12, "JPEG rot");
+}
+
+// Zeit für ein Bild 1920 x 1080 mit allen Schichten und Leiste (ein Bild je Takt im Übergang).
+// Nur Ausgabe, keine Grenze: die Zeit hängt von der Last auf dem Rechner ab.
+void TestBackgroundRenderer::renderTimeFullHd()
+{
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    // Standard (50/20, Grund und Glow) und alle drei Schichten (150/40)
+    for (const auto &[saturation, glow] : {std::pair(50, 20), std::pair(150, 40)}) {
+        dss::Source source = backgroundSource(saturation, glow, 195, true);
+        source.width = 1920;
+        source.height = 1080;
+        renderer.render(source, 0); // Bilder einmal auf die Grösse bringen
+        QElapsedTimer timer;
+        timer.start();
+        constexpr int kFrames = 10;
+        for (int i = 0; i < kFrames; ++i)
+            renderer.render(source, i * 30);
+        qInfo("Bild 1920 x 1080, Sättigung %d, Glow %d: %.1f ms je Bild", saturation, glow,
+              double(timer.nsecsElapsed()) / kFrames / 1e6);
+    }
+}
+
+QTEST_GUILESS_MAIN(TestBackgroundRenderer)
+#include "tst_hintergrundzeichner.moc"
