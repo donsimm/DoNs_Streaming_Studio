@@ -234,4 +234,144 @@ double fontMetricPixels(int units, int pixelSize, int unitsPerEm)
     return double((val * 64 + b / 2) / b) / 64.0;
 }
 
+namespace {
+
+quint16 readU16(const QByteArray &t, qsizetype at)
+{
+    return qFromBigEndian<quint16>(reinterpret_cast<const uchar *>(t.constData()) + at);
+}
+
+quint32 readU32(const QByteArray &t, qsizetype at)
+{
+    return qFromBigEndian<quint32>(reinterpret_cast<const uchar *>(t.constData()) + at);
+}
+
+// Unicode-Tabelle aus cmap: zuerst Format 12 (ganzer Unicode), sonst Format 4 (nur BMP); nur
+// Plattform 0 (Unicode) und 3 mit Kodierung 1 oder 10 (Windows Unicode). Leer ohne.
+QByteArray unicodeSubtable(const QByteArray &cmap, int *format)
+{
+    // Kopf: version u16, numTables u16; je Eintrag platformID u16, encodingID u16, offset u32.
+    if (cmap.size() < 4)
+        return {};
+    const int count = readU16(cmap, 2);
+    if (4 + qsizetype(count) * 8 > cmap.size())
+        return {};
+    QByteArray best;
+    int bestFormat = 0;
+    for (int i = 0; i < count; ++i) {
+        const qsizetype record = 4 + qsizetype(i) * 8;
+        const int platform = readU16(cmap, record);
+        const int encoding = readU16(cmap, record + 2);
+        const quint32 offset = readU32(cmap, record + 4);
+        if (platform != 0 && !(platform == 3 && (encoding == 1 || encoding == 10)))
+            continue;
+        if (qsizetype(offset) + 8 > cmap.size())
+            continue;
+        const int f = readU16(cmap, offset);
+        // Länge: Format 4 u16 @2, Format 12 u32 @4
+        qsizetype length = 0;
+        if (f == 4)
+            length = readU16(cmap, offset + 2);
+        else if (f == 12)
+            length = readU32(cmap, offset + 4);
+        else
+            continue;
+        if (qsizetype(offset) + length > cmap.size())
+            continue;
+        if (f == 12 || (f == 4 && bestFormat == 0)) {
+            best = cmap.mid(offset, length);
+            bestFormat = f;
+        }
+        if (bestFormat == 12)
+            break;
+    }
+    *format = bestFormat;
+    return best;
+}
+
+} // namespace
+
+bool FontWidths::load(const QByteArray &fontFile)
+{
+    m_unitsPerEm = 0;
+    m_advances.clear();
+    const QByteArray head = sfntTable(fontFile, "head");
+    const QByteArray hhea = sfntTable(fontFile, "hhea");
+    const QByteArray maxp = sfntTable(fontFile, "maxp");
+    const QByteArray hmtx = sfntTable(fontFile, "hmtx");
+    if (head.size() < 54 || hhea.size() < 36 || maxp.size() < 6)
+        return false;
+    const int unitsPerEm = readU16(head, 18);
+    const int metricsCount = readU16(hhea, 34); // numberOfHMetrics
+    const int glyphCount = readU16(maxp, 4);    // numGlyphs
+    // hmtx: longHorMetric[numberOfHMetrics] (advanceWidth u16, lsb s16), danach nur lsb
+    if (unitsPerEm <= 0 || metricsCount <= 0 || hmtx.size() < qsizetype(metricsCount) * 4)
+        return false;
+    const auto advance = [&](quint32 glyph) {
+        return int(readU16(hmtx, qsizetype(std::min<quint32>(glyph, metricsCount - 1)) * 4));
+    };
+    int format = 0;
+    const QByteArray table = unicodeSubtable(sfntTable(fontFile, "cmap"), &format);
+    const auto add = [&](char32_t c, quint32 glyph) {
+        if (glyph != 0 && glyph < quint32(glyphCount) && c <= 0x10FFFF)
+            m_advances.insert(c, advance(glyph));
+    };
+    if (format == 12) {
+        // format u16, reserved u16, length u32, language u32, numGroups u32; je Gruppe
+        // startCharCode u32, endCharCode u32, startGlyphID u32
+        if (table.size() < 16)
+            return false;
+        const quint32 groups = readU32(table, 12);
+        if (16 + qsizetype(groups) * 12 > table.size())
+            return false;
+        // Grenze gegen Gruppen, die sich immer wieder überdecken: jedes Zeichen höchstens einmal
+        qint64 budget = 0x110000;
+        for (quint32 g = 0; g < groups && budget > 0; ++g) {
+            const qsizetype at = 16 + qsizetype(g) * 12;
+            const quint32 start = readU32(table, at);
+            const quint32 end = std::min<quint32>(readU32(table, at + 4), 0x10FFFF);
+            const quint32 glyph = readU32(table, at + 8);
+            for (quint32 c = start; c <= end && budget > 0; ++c, --budget)
+                add(c, glyph + (c - start));
+        }
+    } else if (format == 4) {
+        // format, length, language, segCountX2, searchRange, entrySelector, rangeShift (je u16),
+        // endCode[n], reservedPad u16, startCode[n], idDelta[n], idRangeOffset[n], glyphIdArray
+        if (table.size() < 14)
+            return false;
+        const qsizetype segments = readU16(table, 6) / 2;
+        const qsizetype ends = 14;
+        const qsizetype starts = ends + segments * 2 + 2;
+        const qsizetype deltas = starts + segments * 2;
+        const qsizetype rangeOffsets = deltas + segments * 2;
+        if (rangeOffsets + segments * 2 > table.size())
+            return false;
+        for (qsizetype s = 0; s < segments; ++s) {
+            const quint32 end = readU16(table, ends + s * 2);
+            const quint32 start = readU16(table, starts + s * 2);
+            const quint16 delta = readU16(table, deltas + s * 2);
+            const quint16 rangeOffset = readU16(table, rangeOffsets + s * 2);
+            for (quint32 c = start; c <= end && c != 0xFFFF; ++c) {
+                quint32 glyph = 0;
+                if (rangeOffset == 0) {
+                    glyph = quint16(c + delta);
+                } else {
+                    // Adresse relativ zum Eintrag idRangeOffset[s] (Spezifikation, Format 4)
+                    const qsizetype at = rangeOffsets + s * 2 + rangeOffset + (c - start) * 2;
+                    if (at + 2 > table.size())
+                        continue;
+                    glyph = readU16(table, at);
+                    if (glyph != 0)
+                        glyph = quint16(glyph + delta);
+                }
+                add(char32_t(c), glyph);
+            }
+        }
+    } else {
+        return false;
+    }
+    m_unitsPerEm = unitsPerEm;
+    return true;
+}
+
 } // namespace dss

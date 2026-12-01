@@ -601,3 +601,12 @@ if(DSS_CORE_OVERLAY_SERVER AND DSS_CORE_ACTIONS)
   add_dependencies(tst_kernchat dss-core)
   add_test(NAME tst_kernchat COMMAND tst_kernchat)
 endif()
+# A4: Zeilenumbruch im Kern (ChatLayout, ohne Qt Gui) und Messung der Abweichung zu Qt; Qt Gui nur
+# im Test (QRawFont, QFontMetricsF wie der Zeichner des Editors), ohne Fenster (offscreen)
+qt_add_executable(tst_chatumbruch tst_chatumbruch.cpp)
+target_link_libraries(tst_chatumbruch PRIVATE dss_common dss_twitch dss_warnings Qt6::Gui Qt6::Test)
+target_compile_definitions(tst_chatumbruch PRIVATE
+  DSS_TEST_TWITCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/twitch"
+  DSS_TEST_BUILTIN_FONT_DIR="${PROJECT_SOURCE_DIR}/src/common/schriften/be-vietnam-pro")
+add_test(NAME tst_chatumbruch COMMAND tst_chatumbruch)
+set_tests_properties(tst_chatumbruch PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

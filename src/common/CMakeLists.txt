@@ -48,6 +48,7 @@ add_library(dss_common STATIC
   cameraprotocol.h cameraprotocol.cpp # P15 d2: Nachrichten zum Kamera-Dienst
   cameraview.h cameraview.cpp # P15 e1: Ansichtslogik des Reiters «Kameras»
   chatfeed.h chatfeed.cpp # P16 A2: Nachrichten einer Chat-Quelle im Kern
+  chatlayout.h chatlayout.cpp # P16 A4: Zeilenumbruch der Chat-Quelle im Kern
 )
 # P14 f2: Platzhalterbild des Overlays «Chat-Bot», beim Bau von dss-platzhalterbild gezeichnet (Qt
 # Gui nur in diesem Werkzeug, dss_common bleibt ohne) und als Qt-Ressource

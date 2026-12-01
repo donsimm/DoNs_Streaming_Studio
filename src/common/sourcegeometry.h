@@ -5,6 +5,7 @@
 #include "windowdata.h" // rotationDegrees
 
 #include <QByteArray>
+#include <QHash>
 #include <QList>
 #include <QPointF>
 #include <QString>
@@ -106,5 +107,34 @@ bool fontLineMetrics(const QByteArray &fontFile, FontLineMetrics *metrics);
 // Wert in Pixeln wie Qt: QFixed (1/64 Pixel), QFixed::fromReal(units * pixelSize) / unitsPerEm
 // mit gerundeter Division.
 double fontMetricPixels(int units, int pixelSize, int unitsPerEm);
+
+// --- Breiten der Zeichen (P16 A4, Zeilenumbruch im Kern, K-04) ---
+
+// Vorschub je Zeichen aus der Schrift selbst, ohne Qt Gui: cmap (Format 4 und 12, Unicode) ordnet
+// dem Zeichen eine Glyphe zu, hmtx gibt ihren Vorschub (Glyphen nach numberOfHMetrics haben den
+// letzten Vorschub). Ohne Kerning, ohne Varianten variabler Schriften (HVAR); diese Abweichungen
+// deckt die Reserve des Umbruchs (chatlayout.h).
+// https://learn.microsoft.com/en-us/typography/opentype/spec/cmap,
+// https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx,
+// https://learn.microsoft.com/en-us/typography/opentype/spec/hhea,
+// https://learn.microsoft.com/en-us/typography/opentype/spec/maxp
+class FontWidths
+{
+public:
+    // false, wenn head, hhea, maxp, hmtx oder eine Unicode-Tabelle in cmap fehlen oder ungültig sind
+    bool load(const QByteArray &fontFile);
+    bool isValid() const { return m_unitsPerEm > 0; }
+    int unitsPerEm() const { return m_unitsPerEm; }
+    // Vorschub in Einheiten der Schrift; -1, wenn die Schrift das Zeichen nicht hat (Glyphe 0)
+    int advanceUnits(char32_t codePoint) const { return m_advances.value(codePoint, -1); }
+    // Anzahl der Zeichen mit Glyphe
+    qsizetype characterCount() const { return m_advances.size(); }
+    // Alle Zeichen mit Glyphe (für Tests)
+    QList<char32_t> characters() const { return m_advances.keys(); }
+
+private:
+    int m_unitsPerEm = 0;
+    QHash<char32_t, int> m_advances;
+};
 
 } // namespace dss
