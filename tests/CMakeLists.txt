@@ -584,3 +584,9 @@ if(DSS_CORE_OVERLAY_SERVER AND TARGET dss_media AND DSS_BUILD_APP AND DSS_APP_RE
     set_tests_properties(tst_bildvergleich PROPERTIES SKIP_RETURN_CODE 77)
   endif()
 endif()
+
+# P16 A
+# A2: Nachrichten einer Chat-Quelle (ChatFeed) ohne Qt Gui, Ereignisse aus tests/daten/twitch/
+dss_add_test(tst_chatfeed)
+target_link_libraries(tst_chatfeed PRIVATE dss_twitch)
+target_compile_definitions(tst_chatfeed PRIVATE DSS_TEST_TWITCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/twitch")
