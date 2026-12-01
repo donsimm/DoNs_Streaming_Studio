@@ -45,6 +45,12 @@ void HelixClient::deleteResource(TokenSource *token, const QString &path, const 
     send(Call{token, QByteArrayLiteral("DELETE"), path, query, std::nullopt, std::move(done)});
 }
 
+void HelixClient::patch(TokenSource *token, const QString &path, const QUrlQuery &query, const QJsonObject &body,
+                        Done done)
+{
+    send(Call{token, QByteArrayLiteral("PATCH"), path, query, body, std::move(done)});
+}
+
 void HelixClient::send(Call call)
 {
     QUrl url = m_endpoints.apiUrl(call.path);

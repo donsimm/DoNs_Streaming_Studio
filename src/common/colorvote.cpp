@@ -298,6 +298,13 @@ ColorVote::AddResult ColorVote::addRedemption(const QString &redemptionId, VoteC
     return AddResult::Counted;
 }
 
+void ColorVote::reset()
+{
+    m_data.weights = {};
+    m_data.hue.reset();
+    m_changed = true;
+}
+
 void ColorVote::setReward(VoteColor color, const ColorReward &reward)
 {
     if (m_data.rewards.value(color) == reward && m_data.rewards.contains(color))

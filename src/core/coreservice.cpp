@@ -203,6 +203,8 @@ bool CoreService::savePending(QString *error)
     // P14 b3: Variablen und Zuschauer des Aktionssystems
     if (m_actions && !m_actions->savePending(error))
         return false;
+    if (!saveColorVote(error)) // P16 B6 (colorcore.cpp)
+        return false;
     if (!m_store->hasPendingWrites())
         return true;
     return m_store->flushPendingWrites(error);
@@ -446,6 +448,7 @@ void CoreService::handleMessage(QLocalSocket *socket, Client &client, const QJso
         send(socket, audioOutputsMessage());
         send(socket, cameraServiceMessage()); // P15 d2
         send(socket, backgroundFilesMessage()); // P16 B2 (colorcore.cpp)
+        send(socket, colorVoteMessage());       // P16 B6 (colorcore.cpp)
         send(socket, dss::overlayLiveMessage(m_live->all())); // P14 d
         // P14 b3: Aktionssystem (actions_config, actions_status)
         if (m_actions) {
@@ -497,6 +500,8 @@ void CoreService::handleMessage(QLocalSocket *socket, Client &client, const QJso
         handleActionsRequest(socket, message);
     } else if (type == QLatin1String(dss::msg::kCameraCall)) {
         handleCameraCall(socket, message);
+    } else if (type == QLatin1String(dss::msg::kColorVoteReset) || type == QLatin1String(dss::msg::kColorRewardsCreate)) {
+        handleColorVoteRequest(socket, message); // P16 B6 (colorcore.cpp)
     } else if (type == QLatin1String(dss::msg::kTwitchLoginStart) || type == QLatin1String(dss::msg::kTwitchLoginCancel)
                || type == QLatin1String(dss::msg::kTwitchLogout)) {
         handleTwitchRequest(socket, message);
@@ -849,6 +854,7 @@ void CoreService::setTwitchService(dss::twitch::TwitchService *twitch)
     connect(twitch, &dss::twitch::TwitchService::stateChanged, this, &CoreService::onTwitchChanged);
     applyTwitchSettings();
     onTwitchChanged();
+    connectColorVoteTwitch(); // P16 B6 (colorcore.cpp)
 }
 #endif
 
@@ -1250,7 +1256,8 @@ void CoreService::handleSettingsUpdate(QLocalSocket *socket, const QJsonObject &
     const dss::CoreSettingsChange change{update.port,          update.homeAddress,    update.obsEnabled,
                                          update.obsHost,       update.obsPort,        update.audioRoutes,
                                          update.twitchEnabled, update.twitchClientId, update.cameraEnabled,
-                                         update.cameraHost,    update.cameraPort};
+                                         update.cameraHost,    update.cameraPort,
+                                         update.colorVoteCost, update.colorVoteHalfLifeMinutes}; // P16 B6
     if (update.twitchClientSecret && !m_twitch) {
         reject(QStringLiteral("Der Kern kann das Client Secret nicht ablegen (ohne Twitch gebaut)."));
         return;
@@ -1344,7 +1351,8 @@ void CoreService::finishSettingsUpdate(QLocalSocket *socket, const dss::Settings
     const dss::CoreSettingsChange change{update.port,          update.homeAddress,    update.obsEnabled,
                                          update.obsHost,       update.obsPort,        update.audioRoutes,
                                          update.twitchEnabled, update.twitchClientId, update.cameraEnabled,
-                                         update.cameraHost,    update.cameraPort};
+                                         update.cameraHost,    update.cameraPort,
+                                         update.colorVoteCost, update.colorVoteHalfLifeMinutes}; // P16 B6
     const dss::CoreSettings before = m_settings->settings();
     QString error;
     if (!change.isEmpty() && !m_settings->change(change, &error)) {
@@ -1360,6 +1368,7 @@ void CoreService::finishSettingsUpdate(QLocalSocket *socket, const dss::Settings
     applyObsSettings(passwordChanged);
     applyTwitchSettings();
     applyCameraSettings();
+    applyColorVoteSettings(); // P16 B6 (colorcore.cpp)
     // P12b b3: ebenso ein durch eine fremde Verbindung gesperrter Ausgang
     if (!update.audioRoutes.isEmpty())
         applyAudioSettings();
@@ -1389,6 +1398,7 @@ void CoreService::handleSettingsReset(QLocalSocket *socket, const QJsonObject &m
     applyObsSettings();
     applyTwitchSettings();
     applyCameraSettings();
+    applyColorVoteSettings(); // P16 B6 (colorcore.cpp)
     applyAudioSettings();
     send(socket, dss::changeResultMessage(
                      {requestId, true, QUuid(), QString(), QString(),

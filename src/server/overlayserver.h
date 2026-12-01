@@ -108,6 +108,11 @@ public:
     // …/hintergrund/<sha256>.<jpg|png> nur an Overlays mit einer Hintergrund-Quelle; nach jeder
     // Änderung bekommen deren Seiten das Overlay neu (pageData mit «background»).
     void setBackgroundFiles(BackgroundFileWatcher *files);
+    // P16 B6: Farbwahl als «event: hue» ({"hue", "from_hue", "transition_ms", "elapsed_ms"}) an die
+    // Seiten der Overlays mit Hintergrund-Quelle: beim Verbinden und nach hueChanged(). hue liefert
+    // den Stand zum Zeitpunkt des Sendens (elapsed_ms); ohne Aufruf kein Ereignis.
+    void setHueSource(std::function<QJsonObject()> hue) { m_hue = std::move(hue); }
+    void hueChanged();
 
     Status status() const { return m_status; }
     int port() const { return m_port; }
@@ -168,6 +173,8 @@ private:
     const OverlayStore *m_store;
     const OverlayLiveState *m_live = nullptr;
     QPointer<BackgroundFileWatcher> m_backgroundFiles; // P16 B2
+    std::function<QJsonObject()> m_hue;                // P16 B6
+    void sendHueEvent(QTcpSocket *socket, const Connection &c);
     Options m_options;
     int m_port = 0;
     QString m_homeAddress;

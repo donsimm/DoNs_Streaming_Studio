@@ -425,6 +425,72 @@ private slots:
         QCOMPARE(store.settings().cameraPort, 8094);
     }
 
+    // P16 B6: Abschnitt [farbwahl]. Ohne Abschnitt: Kosten 250, Halbwertszeit 30 min (Entscheid Lotse 10).
+    void parseColorVote()
+    {
+        const CoreSettings defaults{8081, QString()};
+        CoreSettings s;
+        QString error;
+        QVERIFY(parseCoreSettings("[overlay-server]\nport=8090\n", defaults, &s, &error));
+        QCOMPARE(s.colorVoteCost, 250);
+        QCOMPARE(s.colorVoteHalfLifeMinutes, 30);
+        QVERIFY2(parseCoreSettings("[farbwahl]\nkosten=1\nhalbwertszeit_min=1440\n", defaults, &s, &error), qPrintable(error));
+        QCOMPARE(s.colorVoteCost, 1);
+        QCOMPARE(s.colorVoteHalfLifeMinutes, 1440);
+        CoreSettings written{8090, QString()};
+        QVERIFY(serializeCoreSettings(written).contains("[farbwahl]\nkosten=250\nhalbwertszeit_min=30\n"));
+        written.colorVoteCost = 1000;
+        written.colorVoteHalfLifeMinutes = 5;
+        QVERIFY2(parseCoreSettings(serializeCoreSettings(written), defaults, &s, &error), qPrintable(error));
+        QCOMPARE(s, written);
+    }
+
+    void parseColorVoteInvalid_data()
+    {
+        QTest::addColumn<QByteArray>("text");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("Kosten 0") << QByteArray("[farbwahl]\nkosten=0\n") << QStringLiteral("erlaubt sind 1 bis 1000000");
+        QTest::newRow("Kosten gross") << QByteArray("[farbwahl]\nkosten=1000001\n") << QStringLiteral("erlaubt sind 1 bis 1000000");
+        QTest::newRow("Kosten Text") << QByteArray("[farbwahl]\nkosten=viel\n") << QStringLiteral("keine ganze Zahl");
+        QTest::newRow("Halbwertszeit 0") << QByteArray("[farbwahl]\nhalbwertszeit_min=0\n") << QStringLiteral("erlaubt sind 1 bis 1440 min");
+        QTest::newRow("Halbwertszeit gross") << QByteArray("[farbwahl]\nhalbwertszeit_min=1441\n") << QStringLiteral("erlaubt sind 1 bis 1440 min");
+        QTest::newRow("doppelt") << QByteArray("[farbwahl]\nkosten=1\nkosten=2\n") << QStringLiteral("«kosten» doppelt");
+        QTest::newRow("unbekannt") << QByteArray("[farbwahl]\nfarbe=rot\n") << QStringLiteral("unbekannte Angabe «farbe»");
+    }
+
+    void parseColorVoteInvalid()
+    {
+        QFETCH(QByteArray, text);
+        QFETCH(QString, message);
+        CoreSettings s;
+        QString error;
+        QVERIFY(!parseCoreSettings(text, {8081, QString()}, &s, &error));
+        QVERIFY2(error.contains(message), qPrintable(error));
+    }
+
+    void changeColorVote()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("kern.ini"));
+        int calls = 0;
+        CoreSettingsStore store(path, {8081, QString()}, FakeDetector{QString(), QStringLiteral("keine Route"), &calls});
+        QStringList log;
+        QStringList warnings;
+        store.load(&log, &warnings);
+        QString error;
+        CoreSettingsChange change;
+        change.colorVoteCost = 500;
+        change.colorVoteHalfLifeMinutes = 60;
+        QVERIFY(!change.isEmpty());
+        QVERIFY2(store.change(change, &error), qPrintable(error));
+        QVERIFY(readFile(path).contains("[farbwahl]\nkosten=500\nhalbwertszeit_min=60\n"));
+        CoreSettingsChange wrong;
+        wrong.colorVoteHalfLifeMinutes = 0;
+        QVERIFY(!store.change(wrong, &error));
+        QVERIFY2(error.contains(QStringLiteral("Halbwertszeit der Farbwahl 0 min ungültig")), qPrintable(error));
+        QCOMPARE(store.settings().colorVoteHalfLifeMinutes, 60);
+    }
+
     // P12b b3: Abschnitt [ton-video]. Ohne Abschnitt: kein Ausgang, Versatz 0 (Dateien von vor P12b).
     void parseAudio()
     {

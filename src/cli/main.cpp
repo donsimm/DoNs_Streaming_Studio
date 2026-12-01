@@ -143,6 +143,8 @@ const char *const kUsageTemplate =
     "  kamera-preset ID\n"
     "  licht-preset ID\n"
     "  kamera-aufruf METHODE PFAD [JSON]\n"
+    "  farbwahl\n"
+    "  farbwahl-zuruecksetzen\n"
     "\n"
     "--wiederholen: Video am Ende wieder von vorne (ohne: nicht wiederholen).\n"
     "--am-ende-anhalten: letztes Bild am Ende stehen lassen (ohne beides: Quelle wird leer).\n"
@@ -203,10 +205,13 @@ const char *const kUsageTemplate =
     "kamera-aufruf: Anfrage wie POST camera-presets/totale/recall oder PUT lights/all '{\"on\":\"toggle\"}';\n"
     "PFAD relativ zu /api/v1/ (oder mit /api/v1/ davor). Nur Anfragen aus der festen Liste des Kerns;\n"
     "die Antwort des Dienstes kommt als JSON.\n"
+    "Farbwahl mit Kanalpunkten (P16, über den laufenden Kern):\n"
+    "farbwahl: Ziel, Punkte je Farbe, Belohnungen auf Twitch, Kosten und Halbwertszeit.\n"
+    "farbwahl-zuruecksetzen: Punkte und Ziel leeren (ohne Rückfrage); Belohnungen bleiben.\n"
     "Ohne --verbindung: Verbindung des Kerns dieser Version ($XDG_RUNTIME_DIR/%1/kern.sock).\n"
     "Exit-Code: 0 = erfolgreich, 1 = Fehler, 2 = falscher Aufruf, 3 = Kern läuft (Datenordner\n"
     "gesperrt), 4 = Kern läuft nicht (einstellung-port, einstellung-adresse, Medien ändern, live,\n"
-    "ereignisse, Aktionssystem, Kamera-Dienst).\n";
+    "ereignisse, Aktionssystem, Kamera-Dienst, Farbwahl).\n";
 
 // Hilfe mit Datenordner und Einheit dieser Version (P10a, Teil B)
 QString usageText()
@@ -1622,6 +1627,57 @@ int runCamera(const Arguments &args)
     return kExitOk;
 }
 
+// P16 B6: farbwahl (Stand aus color_vote nach hello) und farbwahl-zuruecksetzen (color_vote_reset)
+int runColorVote(const Arguments &args)
+{
+    const QString command = args.positional.first();
+    if (args.positional.size() != 1) {
+        err() << "Fehler: " << command << ": keine Argumente erwartet.\n\n" << usageText();
+        return kExitUsage;
+    }
+    const QString socketPath = args.connection.isEmpty() ? dss::defaultConnectionPath() : args.connection;
+    dss::CoreSession session;
+    QString error;
+    bool notRunning = false;
+    if (!session.open(socketPath, QStringLiteral("dss-cli"), &error, &notRunning)) {
+        err() << "Fehler: " << error << ".\n";
+        if (!notRunning)
+            return kExitError;
+        err() << "Kern starten:  systemctl --user start " << dss::coreUnitName() << '\n';
+        return kExitCoreNotRunning;
+    }
+    if (command == QLatin1String("farbwahl-zuruecksetzen")) {
+        const std::optional<dss::ChangeResult> r =
+            session.request(dss::colorVoteRequestMessage(dss::msg::kColorVoteReset, 0), &error);
+        if (!r || !r->ok) {
+            err() << "Fehler: " << (r ? r->message : error) << '\n';
+            return kExitError;
+        }
+        out() << "Farbwahl zurückgesetzt.\n";
+        return kExitOk;
+    }
+    const std::optional<QJsonObject> message = session.waitForMessage(QString::fromLatin1(dss::msg::kColorVote), &error);
+    dss::ColorVoteInfo info;
+    if (!message || !dss::parseColorVoteMessage(*message, &info, &error)) {
+        err() << "Fehler: " << error << '\n';
+        return kExitError;
+    }
+    out() << "Ziel: " << (info.hue ? QStringLiteral("%1 Grad").arg(*info.hue, 0, 'f', 1) : QStringLiteral("keines"))
+          << '\n';
+    out() << "Kosten: " << info.cost << " Kanalpunkte, Halbwertszeit: " << info.halfLifeMinutes << " min\n";
+    for (dss::VoteColor color : dss::kVoteColors) {
+        const QString key = dss::voteColorKey(color);
+        const dss::ColorRewardInfo reward = info.rewards.value(key);
+        out() << dss::voteColorName(color) << ": " << info.points.value(key) << " Punkte, Belohnung " << reward.state;
+        if (!reward.message.isEmpty())
+            out() << " (" << reward.message << ')';
+        out() << '\n';
+    }
+    if (!info.fileError.isEmpty())
+        out() << "farbwahl.json ungültig: " << info.fileError << '\n';
+    return kExitOk;
+}
+
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
@@ -1687,6 +1743,18 @@ int main(int argc, char *argv[])
             return kExitUsage;
         }
         const int rc = runCamera(args);
+        out().flush();
+        err().flush();
+        return rc;
+    }
+    // P16 B6
+    if (args.positional.first() == QLatin1String("farbwahl") || args.positional.first() == QLatin1String("farbwahl-zuruecksetzen")) {
+        if (!args.dataDir.isEmpty()) {
+            err() << "Fehler: --datenordner gilt nicht für die Farbwahl (sie läuft im Kern; "
+                     "--verbindung wählt ihn).\n\n" << usageText();
+            return kExitUsage;
+        }
+        const int rc = runColorVote(args);
         out().flush();
         err().flush();
         return rc;

@@ -398,6 +398,10 @@ struct SettingsUpdate
     std::optional<bool> cameraEnabled = {};
     std::optional<QString> cameraHost = {};
     std::optional<int> cameraPort = {};
+    // P16 B6: Farbwahl ([farbwahl] kosten, halbwertszeit_min). Neue Kosten gehen auch an die
+    // Belohnungen auf Twitch, die das Studio angelegt hat.
+    std::optional<int> colorVoteCost = {};
+    std::optional<int> colorVoteHalfLifeMinutes = {};
 
     bool operator==(const SettingsUpdate &) const = default;
 };
@@ -657,5 +661,44 @@ inline constexpr char kBackgroundFiles[] = "background_files";
 }
 QJsonObject backgroundFilesMessage(const BackgroundFilesInfo &info);
 bool parseBackgroundFiles(const QJsonObject &message, BackgroundFilesInfo *info, QString *error);
+
+// P16 B6: Farbwahl mit Kanalpunkten (Version 22, Plan P16 3.3). color_vote (Kern → Fenster) nach
+// hello und bei jeder Änderung an alle. Fenster → Kern: color_vote_reset (Stand leeren; die Rückfrage
+// stellt das Fenster) und color_rewards_create (Belohnungen auf Twitch anlegen, nur per Knopf des
+// Nutzers), je mit request_id; Antwort change_result.
+namespace msg {
+inline constexpr char kColorVote[] = "color_vote";
+inline constexpr char kColorVoteReset[] = "color_vote_reset";
+inline constexpr char kColorRewardsCreate[] = "color_rewards_create";
+}
+// Zustand der Belohnung einer Farbe auf Twitch
+inline constexpr char kRewardMissing[] = "missing"; // keine
+inline constexpr char kRewardCreated[] = "created"; // vom Studio angelegt
+inline constexpr char kRewardForeign[] = "foreign"; // gleicher Titel schon da: zählen, nicht erledigen
+inline constexpr char kRewardError[] = "error";     // Anlegen gescheitert (message)
+struct ColorRewardInfo
+{
+    QString state;   // kReward*
+    QString message; // bei error die Meldung, sonst leer
+    bool operator==(const ColorRewardInfo &) const = default;
+};
+struct ColorVoteInfo
+{
+    std::optional<double> hue; // Zielfarbton 0 bis unter 360; leer ohne Stimme
+    double fromHue = 0;        // Farbton zu Beginn des Übergangs
+    qint64 transitionMs = 0;   // Dauer des Übergangs
+    qint64 elapsedMs = 0;      // seit Beginn des Übergangs, beim Senden
+    QMap<QString, qint64> points;            // Schlüssel der Farbe (voteColorKey) → verblasste Summe
+    QMap<QString, ColorRewardInfo> rewards;  // Schlüssel der Farbe → Belohnung
+    int halfLifeMinutes = 0;
+    int cost = 0;
+    QString fileError; // farbwahl.json ungültig (nicht überschrieben); leer, wenn gültig
+    bool operator==(const ColorVoteInfo &) const = default;
+};
+QJsonObject colorVoteMessage(const ColorVoteInfo &info);
+bool parseColorVoteMessage(const QJsonObject &message, ColorVoteInfo *info, QString *error);
+// type: msg::kColorVoteReset oder msg::kColorRewardsCreate
+QJsonObject colorVoteRequestMessage(const char *type, qint64 requestId);
+bool parseColorVoteRequest(const QJsonObject &message, qint64 *requestId, QString *error);
 
 } // namespace dss

@@ -614,6 +614,7 @@ void OverlayServer::startEvents(QTcpSocket *socket, Connection &c, const QUuid &
                                            {QStringLiteral("media"), QJsonObject()}})
                      .toJson(QJsonDocument::Compact);
     sendLiveEvent(socket, c);
+    sendHueEvent(socket, c); // P16 B6
     qInfo("Browserquelle verbunden: %s von %s", qPrintable(browserSourceLogPath(c.address)),
           qPrintable(c.peer));
     updateStatus();
@@ -642,6 +643,22 @@ void OverlayServer::sendLiveEvent(QTcpSocket *socket, Connection &c)
         return;
     c.lastLive = data;
     socket->write("event: live\ndata: " + data + "\n\n");
+}
+
+void OverlayServer::sendHueEvent(QTcpSocket *socket, const Connection &c)
+{
+    const Overlay *o = m_store->overlay(c.overlayId);
+    if (!m_hue || !o || !hasBackgroundSource(*o))
+        return;
+    socket->write("event: hue\ndata: " + QJsonDocument(m_hue()).toJson(QJsonDocument::Compact) + "\n\n");
+}
+
+void OverlayServer::hueChanged()
+{
+    for (auto it = m_connections.cbegin(); it != m_connections.cend(); ++it) {
+        if ((*it)->events)
+            sendHueEvent(it.key(), **it);
+    }
 }
 
 void OverlayServer::liveChanged(const QUuid &overlayId)
@@ -673,6 +690,7 @@ void OverlayServer::checkStreams(const QUuid &overlayId)
             continue;
         }
         sendOverlayEvent(it.key(), c);
+        sendHueEvent(it.key(), c); // P16 B6: auch für eine neu hinzugefügte Hintergrund-Quelle
     }
     // Erst nach der Schleife: disconnectFromHost kann disconnected() sofort auslösen.
     for (QTcpSocket *socket : std::as_const(close))

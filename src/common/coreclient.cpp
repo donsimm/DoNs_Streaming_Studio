@@ -648,6 +648,15 @@ void CoreClient::handleMessage(const QJsonObject &message)
         }
         m_backgroundFiles = info;
         emit backgroundFilesChanged();
+    } else if (type == QLatin1String(msg::kColorVote)) {
+        // P16 B6
+        ColorVoteInfo info;
+        if (!parseColorVoteMessage(message, &info, &error)) {
+            qWarning("Kern: color_vote ungültig: %s", qPrintable(error));
+            return;
+        }
+        m_colorVote = info;
+        emit colorVoteChanged();
     } else if (type == QLatin1String(msg::kCameraEvent)) {
         CameraEventInfo event;
         if (!parseCameraEvent(message, &event, &error)) {
@@ -895,6 +904,10 @@ void CoreClient::clearData()
     if (m_backgroundFiles) {
         m_backgroundFiles.reset();
         emit backgroundFilesChanged();
+    }
+    if (m_colorVote) { // P16 B6
+        m_colorVote.reset();
+        emit colorVoteChanged();
     }
     if (m_actionsStatus) {
         m_actionsStatus.reset();

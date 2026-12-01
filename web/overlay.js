@@ -439,6 +439,7 @@ function connect() {
     live = noLive; // neue Verbindung: Laufzustand kommt neu (oder gar nicht)
   });
   source.addEventListener('overlay', (event) => apply(JSON.parse(event.data)));
+  source.addEventListener('hue', (event) => { const v = JSON.parse(event.data); window.dssBackground.setVote(v.hue, v.from_hue, v.elapsed_ms); }); // P16 B6
   source.addEventListener('live', (event) => {
     live = JSON.parse(event.data);
     window.dssState.live += 1;

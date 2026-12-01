@@ -1,5 +1,6 @@
 #pragma once
 
+#include "colorvote.h"
 #include "configpaths.h"
 
 #include <QByteArray>
@@ -43,6 +44,9 @@
 //   aktiv=nein
 //   adresse=192.0.2.30
 //   port=8093
+//   [farbwahl]
+//   kosten=250
+//   halbwertszeit_min=30
 //
 // Das Passwort von OBS steht nie hier, sondern verschlüsselt in obs-passwort.cred (P10c, Regel 12).
 // P13: Token und Client Secret von Twitch ebenso nie (twitch-token.cred, twitch-bot-token.cred,
@@ -128,6 +132,9 @@ struct CoreSettings
     bool cameraEnabled = false;
     QString cameraHost = {};
     int cameraPort = kCameraServiceDefaultPort;
+    // P16 B6, Abschnitt [farbwahl]: Kosten der sechs Belohnungen und Halbwertszeit (Plan P16, 5.3).
+    int colorVoteCost = kColorVoteDefaultCost;
+    int colorVoteHalfLifeMinutes = kColorVoteDefaultHalfLifeMinutes;
 
     static QMap<QString, AudioRoute> defaultAudioRoutes();
     bool operator==(const CoreSettings &) const = default;
@@ -147,11 +154,14 @@ struct CoreSettingsChange
     std::optional<bool> cameraEnabled = {}; // P15 d2
     std::optional<QString> cameraHost = {};
     std::optional<int> cameraPort = {};
+    std::optional<int> colorVoteCost = {}; // P16 B6
+    std::optional<int> colorVoteHalfLifeMinutes = {};
 
     bool isEmpty() const
     {
         return !port && !homeAddress && !obsEnabled && !obsHost && !obsPort && audioRoutes.isEmpty()
-               && !twitchEnabled && !twitchClientId && !cameraEnabled && !cameraHost && !cameraPort;
+               && !twitchEnabled && !twitchClientId && !cameraEnabled && !cameraHost && !cameraPort
+               && !colorVoteCost && !colorVoteHalfLifeMinutes;
     }
 };
 
@@ -187,10 +197,16 @@ QString validateTwitchCombination(bool enabled, const QString &clientId);
 QString validateCameraHost(const QString &host);
 QString validateCameraPort(int port);
 QString validateCameraCombination(bool enabled, const QString &host);
+// P16 B6: Kosten einer Belohnung der Farbwahl (Kanalpunkte) und Halbwertszeit in Minuten
+// (kColorVoteMinHalfLifeMinutes bis kColorVoteMaxHalfLifeMinutes, colorvote.h).
+inline constexpr int kColorVoteMinCost = 1;
+inline constexpr int kColorVoteMaxCost = 1000000;
+QString validateColorVoteCost(int cost);
+QString validateColorVoteHalfLife(int minutes);
 
 // Text der Datei lesen bzw. schreiben. Fehlende Angaben gelten mit dem Standardwert; eine
-// unbekannte Angabe, ein Abschnitt ausser [overlay-server], [obs], [twitch], [kamera-dienst] und denen
-// aus kAudioPurposes, eine
+// unbekannte Angabe, ein Abschnitt ausser [overlay-server], [obs], [twitch], [kamera-dienst],
+// [farbwahl] und denen aus kAudioPurposes, eine
 // doppelte Angabe oder ein ungültiger Wert machen die Datei ungültig (false mit Meldung).
 bool parseCoreSettings(const QByteArray &text, const CoreSettings &defaults, CoreSettings *settings,
                        QString *error);

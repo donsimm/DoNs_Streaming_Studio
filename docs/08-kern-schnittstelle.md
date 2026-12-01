@@ -806,6 +806,9 @@ client-id=
 aktiv=nein
 adresse=
 port=8093
+[farbwahl]
+kosten=250
+halbwertszeit_min=30
 ```
 
 | Wert | Festlegung |
@@ -825,6 +828,8 @@ port=8093
 | `[kamera-dienst] aktiv` | seit P15 d2: `ja` oder `nein`, Standard `nein`. Braucht eine Adresse |
 | `[kamera-dienst] adresse` | seit P15 d2: Adresse des Kamera-Dienstes auf dem Streaming-PC, Regeln wie `[obs] adresse` (Tests nutzen `127.0.0.1`) |
 | `[kamera-dienst] port` | seit P15 d2: 1 bis 65535 wie `[obs] port`, Standard 8093. Neue Werte wirken sofort (neuer Versuch der Verbindung) |
+| `[farbwahl] kosten` | seit P16 B6: Kosten der sechs Belohnungen «Farbe: …» in Kanalpunkten, 1 bis 1 000 000, Standard 250 (Abschnitt «Hintergrund und Farbwahl») |
+| `[farbwahl] halbwertszeit_min` | seit P16 B6: Halbwertszeit des Gewichts in Minuten, 1 bis 1440, Standard 30 |
 
 Ein Abschnitt je Zweck: `[ton-video]` (Kennung des Zwecks in der Schnittstelle: `video`) und seit P14 t `[ton-aktionen]` (`aktionen`, Töne des Chat-Bots, Plan P14 Abschnitt 4.3). Weitere Zwecke (Musikplayer) kommen als eigene Abschnitte dazu (Antwort 2 des Nutzers vom 2026-11-09). Ein Kern vor P14 t liest eine `kern.ini` mit `[ton-aktionen]` nicht («unbekannter Abschnitt»). Programme vor P12b lesen eine `kern.ini` mit `[ton-video]` nicht («unbekannter Abschnitt»); das betrifft nur das Zurückgehen auf eine ältere Version.
 
@@ -850,6 +855,7 @@ Antwort auf `get_settings` und nach jeder Änderung an **alle** begrüssten Verb
 | `twitch_enabled`, `twitch_client_id` | wahr/falsch, Text | Abschnitt `[twitch]`, seit Version 14 |
 | `twitch_client_secret_set` | wahr/falsch | Ein Client Secret von Twitch ist gespeichert; der Wert geht nie an ein Fenster, seit Version 14 |
 | `camera_enabled`, `camera_host`, `camera_port` | wahr/falsch, Text, ganze Zahl | Abschnitt `[kamera-dienst]`, seit Version 19 |
+| `color_vote_cost`, `color_vote_half_life_min` | ganze Zahlen | Abschnitt `[farbwahl]`, seit Version 22 (P16 B6); auch in `update_settings` |
 
 ```json
 {"audio_offset_max_ms":500,"audio_offset_min_ms":-500,"audio_routes":{"aktionen":{"offset_ms":0,"output":""},"video":{"offset_ms":0,"output":""}},"camera_enabled":false,"camera_host":"","camera_port":8093,"file":"/home/benutzer/.config/dons-streaming-studio-entwicklung/kern.ini","home_address":"<Adresse im Heimnetz>","obs_enabled":false,"obs_host":"","obs_password_set":false,"obs_port":4455,"port":8081,"port_max":32767,"port_min":1024,"settings_error":null,"twitch_client_id":"","twitch_client_secret_set":false,"twitch_enabled":false,"type":"settings"}
@@ -941,7 +947,7 @@ Jedes Ereignis des Dienstes an alle, unverändert: `name` (`status`, `config`, `
 
 ## Hintergrund und Farbwahl (P16 B, seit Version 22)
 
-Code im Kern: `src/core/colorcore.cpp` (Teil von `CoreService`); Prüfen der Bilder in `src/common/backgroundfiles.h/.cpp` (ohne Qt Gui). Tests: `tst_overlayserver` (Prüfen, Liefern, Nachführen), `tst_protocol` (Nachricht), `tst_configpaths` (Ort).
+Code im Kern: `src/core/colorcore.cpp` (Teil von `CoreService`); Prüfen der Bilder in `src/common/backgroundfiles.h/.cpp` (ohne Qt Gui). Tests: `tst_overlayserver` (Prüfen, Liefern, Nachführen), `tst_protocol` (Nachricht), `tst_configpaths` (Ort). Seit B6: `tst_kernfarbwahl` (Kern als Prozess gegen den Testserver von Twitch), `tst_kerneinstellungen` (`[farbwahl]`), `tst_overlayserver` (`event: hue`), `tst_protocol` (`color_vote`), Helix in `src/twitch/helixrewards.h/.cpp`, Modell in `src/common/colorvote.h/.cpp`.
 
 ### Bilder des Nutzers (P16 B2)
 
@@ -959,6 +965,35 @@ Nach `hello` und bei jeder Änderung an alle:
 ```
 
 Gültig ist eine Datei mit `present` true und `error` null; nur dann stehen `sha256`, `width` und `height` (je über 0). Fehlt sie, ist alles leer; ist sie ungültig, steht nur die Meldung. Widersprüchliche Angaben weist `parseBackgroundFiles` ab. Fehlt eine Datei oder ist sie ungültig, zeichnen beide Zeichner die Grundfarbe `#0d0b0a` und die Leiste (Plan P16, 5.1).
+
+### Farbwahl mit Kanalpunkten (P16 B6)
+
+Sechs Belohnungen «Farbe: Rot», «Orange», «Grün», «Türkis», «Blau», «Violett» (Farbton 25, 60, 145, 195, 255, 305 Grad, OKLCH). Jede Einlösung legt ihre Kosten auf ihre Farbe; das Gewicht verblasst mit der Halbwertszeit. Ziel «Spitze mit Nachbarn» (Plan P16, 5.3). Neu gerechnet bei jeder Einlösung und jede Minute; ein neues Ziel gilt erst ab 2 Grad Änderung und beginnt einen Übergang von 4 s ab dem gerade gezeigten Farbton (das erste Ziel ohne früheres: ohne Übergang).
+
+- **Stand:** `<Datenordner>/farbwahl.json` (Format in `colorvote.h`), atomar, 1 s nach einer Änderung und beim Beenden. Ungültige Datei: Meldung im Protokoll und in `color_vote.file_error`, leerer Stand, die Datei wird nie überschrieben; Zurücksetzen und Anlegen werden dann abgewiesen.
+- **Einstellungen:** `kern.ini [farbwahl]` mit `kosten` (1 bis 1 000 000, Standard 250) und `halbwertszeit_min` (1 bis 1440, Standard 30); in `settings` und `update_settings` als `color_vote_cost` und `color_vote_half_life_min`. Neue Kosten gehen bei «OK» auch an die Belohnungen auf Twitch, die das Studio angelegt hat (nur wo die Kosten dort anders sind).
+- **Einlösungen:** `twitch.reward_redeemed` mit der Kennung einer der sechs Belohnungen wird gezählt (Zeitpunkt des Ereignisses), danach bei eigenen Belohnungen auf Twitch erledigt (`FULFILLED`), auch wenn die Einlösung schon gezählt war. Fremde Belohnungen (gleicher Titel, von einem anderen Programm angelegt) zählen, werden aber nicht erledigt: Twitch erlaubt das nur der App, die die Belohnung angelegt hat.
+- **Nachholen:** Sobald der Kanal angemeldet ist, liest der Kern je eigene Belohnung die offenen Einlösungen (`UNFULFILLED`, bis 10 Seiten zu 50), zählt sie mit ihrem Zeitpunkt und erledigt sie. Die letzten 500 gezählten Kennungen verhindern doppeltes Zählen.
+- **Anlegen** nur auf `color_rewards_create` (Knopf des Nutzers): Zuerst alle Belohnungen des Kanals; was es mit bekannter Kennung schon gibt, bleibt; gleicher Titel ohne bekannte Kennung gilt als fremd; die übrigen legt der Kern an (Kosten aus `[farbwahl]`, `background_color` = Farbe der Leiste, Text «Färbt den Hintergrund. Der Regler wandert dorthin, wo am meisten Kanalpunkte liegen.», ohne Eingabe, `should_redemptions_skip_request_queue` false).
+- **Helix** (Token des Kanals, Recht `channel:manage:redemptions`): `GET`/`POST`/`PATCH /helix/channel_points/custom_rewards`, `GET`/`PATCH /helix/channel_points/custom_rewards/redemptions`. Quellen in `src/twitch/helixrewards.h`.
+- **`dss-cli farbwahl`** zeigt Ziel, Punkte je Farbe, Belohnungen, Kosten und Halbwertszeit; **`dss-cli farbwahl-zuruecksetzen`** leert Punkte und Ziel ohne Rückfrage (Exit-Code 4, wenn der Kern nicht läuft).
+
+### `color_vote` (Kern → Fenster)
+
+Nach `hello` und bei jeder Änderung an alle (Punkte ganzzahlig gerundet; das Verblassen ändert sie höchstens einmal pro Minute):
+
+```json
+{"type":"color_vote","hue":145.0,"from_hue":25.0,"transition_ms":4000,"elapsed_ms":1200,
+ "points":{"red":250,"orange":0,"green":250,"turquoise":0,"blue":0,"violet":0},
+ "rewards":{"red":{"state":"created","message":null},"green":{"state":"foreign","message":null},…},
+ "half_life_min":30,"cost":250,"file_error":null}
+```
+
+`hue` ist `null` ohne Stimme (dann gilt der Farbton der Quelle). `rewards.<farbe>.state`: `missing` (keine), `created` (vom Studio), `foreign` (fremd, wird nicht erledigt), `error` (Anlegen gescheitert, `message` mit dem Grund). `message` kann auch bei `created` stehen (Kosten nicht geändert).
+
+### `color_vote_reset` und `color_rewards_create` (Fenster → Kern)
+
+Je `{"type": …, "request_id": N}`, Antwort `change_result`. `color_vote_reset` leert Gewichte und Ziel (die Rückfrage stellt das Fenster); Belohnungen und gezählte Kennungen bleiben. `color_rewards_create` braucht den angemeldeten Kanal (sonst `rejected`, «Der Kanal ist nicht bei Twitch angemeldet.»); scheitert eine Farbe, ist `ok` false und `message` nennt Farbe und Grund.
 
 ## Anbindung an OBS (P10c, T-05, E-29)
 
@@ -994,6 +1029,7 @@ Alles liegt unter `/o/<adresse>/<token>/` (`<adresse>` aus der Overlay-Datei, `<
 | `…/events` | GET | Server-Sent Events: zuerst `retry: 1000`, dann `event: overlay` mit `data: {"overlay": <Overlay im Dateiformat ohne Token>, "media": {"media/…": {"orientation": 1 bis 8}}, "fonts": {"media/….ttf": {"units_per_em", "ascent", "descent", "leading"}}}` bei jeder Änderung (immer das ganze Overlay, K-02), ein neues `overlay` nur, wenn sich die Daten geändert haben; alle 15 s eine Kommentarzeile `:` (tote Verbindungen erkennen) |
 | `…/media/<sha256>.<endung>` | GET, HEAD | nur Dateien, die das Overlay benutzt; `Range` (206, 416), `Cache-Control: max-age=31536000, immutable` (Dateien heissen nach ihrem Inhalt). Bei JPEG/PNG steht die EXIF-Ausrichtung in den gelieferten Bytes auf 1 (PNG mit neuer CRC des Blocks `eXIf`), bei MP4/MOV die Matrix in `mvhd` und `tkhd` auf der Einheitsmatrix, bei WebM (Matroska) `ProjectionPoseYaw` und `ProjectionPoseRoll` jeder Videospur auf 0.0 (nur Projektion «rechteckig», gleiche Länge, seit P11, Punkt 80): Die Seite dreht selbst nach `media[…].orientation`, unabhängig davon, ob die Chromium-Version es selbst täte. Die Datei im Datenordner bleibt unverändert |
 | `…/events` (Laufzustand) | GET | seit P14 d: nach `overlay` und bei jeder Änderung `event: live` mit `data: {"elements": {"<quelle>": {"visible": true|false|null, "text": Text|null, "image": "media/…"|"live/…"|null}}, "media": {"media/…"|"live/…": {"orientation": 1 bis 8}}}`; `null` = wie im Overlay. Neue Verbindungen bekommen `live` nur, wenn der Laufzustand nicht leer ist; nach dem Zurücksetzen kommt ein leeres `elements` (Abschnitt «Laufzustand») |
+| `…/events` (Farbwahl) | GET | seit P16 B6: nur an Overlays mit Hintergrund-Quelle, beim Verbinden, nach jeder Änderung des Overlays und bei jedem neuen Ziel `event: hue` mit `data: {"hue": Zahl|null, "from_hue", "transition_ms", "elapsed_ms"}` (Abschnitt «Hintergrund und Farbwahl»); die Seite gibt es an `dssBackground.setVote` |
 | `…/live/<sha256>.<png\|jpg>` | GET, HEAD | seit P14 d: Profilbild des Laufzustands aus `<Datenordner>/live-bilder/`, nur solange der Laufzustand dieses Overlays es benutzt (sonst 404), Ausrichtung neutralisiert wie bei `media/`, `Cache-Control` wie `media/`. Eine Datei aus `media/`, die nur der Laufzustand benutzt, liefert `…/media/…` in dieser Zeit ebenfalls |
 | `…/hintergrund/<sha256>.<jpg\|png>` | GET, HEAD | seit P16 B2: Bilder des Nutzers für die Hintergrund-Quelle (Abschnitt «Hintergrund und Farbwahl»), nur an Overlays mit einer Hintergrund-Quelle, nur der aktuelle gültige Stand (sonst 404), `Range` und `Cache-Control` wie `media/`, Bytes unverändert. Wurde die Datei seit der letzten Prüfung geändert (Änderungszeit oder Grösse), prüft der Kern sofort neu und liefert unter dem alten Namen nichts mehr. In `event: overlay` steht dazu `"background": {"image", "waves", "glow"}` je `"hintergrund/…"` oder `null` (fehlt oder ungültig), nur bei Overlays mit Hintergrund-Quelle; ändert sich ein Bild, bekommen deren Seiten das Overlay neu |
 | `…/events/<page>` | GET | seit P12b b4: wie `…/events`, dazu kennt der Server die Seite (`<page>` = `[a-z0-9]{8,32}`, von der Seite beim Laden gewählt). Beginn und Ende der Verbindung gehen an den Kern (Stopp «Seite getrennt», Rückfall `obs_active`). Ungültige Adresse: `event: gone` wie `…/events`. Nur dorthin schickt der Kern `event: obs_active` mit `data: {"active": true|false}` (unten, «Ton der Videos») |

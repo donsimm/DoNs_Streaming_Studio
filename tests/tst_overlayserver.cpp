@@ -648,6 +648,39 @@ private slots:
 
     // P16 B2: Ordner beobachten, Verweise in den Daten der Seite, Liefern nur an Overlays mit
     // Hintergrund, Nachführen nach einer Änderung (nie anderer Inhalt unter altem Namen).
+    // P16 B6: «event: hue» nur an Overlays mit Hintergrund-Quelle, beim Verbinden und nach hueChanged
+    void hueEvents()
+    {
+        QString error;
+        const QUuid id = m_store->createOverlay(QStringLiteral("Hintergrund Farbwahl"), 1920, 1080, &error);
+        QVERIFY2(!id.isNull(), qPrintable(error));
+        QVERIFY2(!m_store->addBackgroundSource(id, &error).isNull(), qPrintable(error));
+        m_server->overlayChanged(id);
+        QJsonObject hue{{QStringLiteral("hue"), QJsonValue::Null}, {QStringLiteral("from_hue"), 0},
+                        {QStringLiteral("transition_ms"), 4000}, {QStringLiteral("elapsed_ms"), 4000}};
+        m_server->setHueSource([&hue] { return hue; });
+        const QByteArray page = browserSourcePath(m_store->overlay(id)->address, m_store->token(id)).toUtf8();
+        EventClient events(m_port, page + "events");
+        QCOMPARE(events.next().first, QByteArray("overlay"));
+        auto e = events.next();
+        QCOMPARE(e.first, QByteArray("hue"));
+        QVERIFY(QJsonDocument::fromJson(e.second).object().value(QStringLiteral("hue")).isNull());
+        // Overlay ohne Hintergrund bekommt kein hue
+        EventClient plain(m_port, base() + "events");
+        QCOMPARE(plain.next().first, QByteArray("overlay"));
+        hue.insert(QStringLiteral("hue"), 145.0);
+        hue.insert(QStringLiteral("from_hue"), 25.0);
+        hue.insert(QStringLiteral("elapsed_ms"), 0);
+        m_server->hueChanged();
+        e = events.next();
+        QCOMPARE(e.first, QByteArray("hue"));
+        const QJsonObject data = QJsonDocument::fromJson(e.second).object();
+        QCOMPARE(data.value(QStringLiteral("hue")).toDouble(), 145.0);
+        QCOMPARE(data.value(QStringLiteral("from_hue")).toDouble(), 25.0);
+        QCOMPARE(plain.next(300).first, QByteArray());
+        m_server->setHueSource({});
+    }
+
     void backgroundFilesForThePage()
     {
         QTemporaryDir dir;

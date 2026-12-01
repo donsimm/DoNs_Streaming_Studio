@@ -110,6 +110,9 @@ public:
     // Farbe Punkte bekam (Nachholen beim Start), zählt die Einlösung entsprechend verblasst.
     AddResult addRedemption(const QString &redemptionId, VoteColor color, qint64 cost, const QDateTime &at);
     bool isCounted(const QString &redemptionId) const { return m_counted.contains(redemptionId); }
+    // P16 B6, color_vote_reset: Gewichte und Ziel leeren. Belohnungen und counted bleiben (eine schon
+    // gezählte Einlösung zählt auch nach dem Leeren nicht noch einmal).
+    void reset();
 
     void setReward(VoteColor color, const ColorReward &reward);
     std::optional<VoteColor> colorForReward(const QString &rewardId) const;

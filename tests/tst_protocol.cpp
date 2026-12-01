@@ -665,6 +665,60 @@ private slots:
                                            &parsed, &error));
     }
 
+    // P16 B6: color_vote hin und zurück, strenges Lesen, Anfragen color_vote_reset und color_rewards_create
+    void colorVoteMessages()
+    {
+        ColorVoteInfo info;
+        info.hue = 145.5;
+        info.fromHue = 25;
+        info.transitionMs = 4000;
+        info.elapsedMs = 1200;
+        info.halfLifeMinutes = 30;
+        info.cost = 250;
+        for (VoteColor color : kVoteColors) {
+            info.points.insert(voteColorKey(color), color == VoteColor::Green ? 250 : 0);
+            info.rewards.insert(voteColorKey(color), {QString::fromLatin1(kRewardCreated), QString()});
+        }
+        info.rewards.insert(QStringLiteral("green"), {QString::fromLatin1(kRewardError), QStringLiteral("Twitch antwortet mit 400")});
+        const QJsonObject o = colorVoteMessage(info);
+        QCOMPARE(messageType(o), QLatin1String(msg::kColorVote));
+        ColorVoteInfo back;
+        QString error;
+        QVERIFY2(parseColorVoteMessage(o, &back, &error), qPrintable(error));
+        QCOMPARE(back, info);
+        // ohne Stimme: hue null
+        info.hue.reset();
+        QVERIFY2(parseColorVoteMessage(colorVoteMessage(info), &back, &error), qPrintable(error));
+        QVERIFY(!back.hue.has_value());
+        // streng: Farbe fehlt, Zustand unbekannt, Farbton ausserhalb
+        QJsonObject wrong = o;
+        QJsonObject points = wrong.value(QStringLiteral("points")).toObject();
+        points.remove(QStringLiteral("violet"));
+        wrong.insert(QStringLiteral("points"), points);
+        QVERIFY(!parseColorVoteMessage(wrong, &back, &error));
+        wrong = o;
+        wrong.insert(QStringLiteral("rewards"), QJsonObject{{QStringLiteral("red"), QJsonObject{{QStringLiteral("state"), QStringLiteral("gross")}}}});
+        QVERIFY(!parseColorVoteMessage(wrong, &back, &error));
+        wrong = o;
+        wrong.insert(QStringLiteral("hue"), 360);
+        QVERIFY(!parseColorVoteMessage(wrong, &back, &error));
+        for (const char *type : {msg::kColorVoteReset, msg::kColorRewardsCreate}) {
+            const QJsonObject r = colorVoteRequestMessage(type, 7);
+            QCOMPARE(messageType(r), QLatin1String(type));
+            qint64 id = 0;
+            QVERIFY(parseColorVoteRequest(r, &id, &error));
+            QCOMPARE(id, 7);
+        }
+        // update_settings mit den Feldern der Farbwahl
+        SettingsUpdate update;
+        update.requestId = 3;
+        update.colorVoteCost = 500;
+        update.colorVoteHalfLifeMinutes = 60;
+        SettingsUpdate parsed;
+        QVERIFY2(parseSettingsUpdate(settingsUpdateMessage(update), &parsed, &error), qPrintable(error));
+        QCOMPARE(parsed, update);
+    }
+
     // P10-vor: Einstellungen des Kerns
     void settingsMessages()
     {
@@ -673,6 +727,7 @@ private slots:
         const QJsonObject o = settingsMessage(info);
         QCOMPARE(QString::fromUtf8(encodeMessage(o)),
                  QStringLiteral("{\"camera_enabled\":false,\"camera_host\":\"\",\"camera_port\":8093," // P15 d2
+                                "\"color_vote_cost\":250,\"color_vote_half_life_min\":30," // P16 B6
                                 "\"file\":\"/tmp/kern.ini\",\"home_address\":\"192.0.2.20\","
                                 "\"obs_enabled\":false,\"obs_host\":\"\",\"obs_password_set\":false,"
                                 "\"obs_port\":4455,\"port\":8081,"
