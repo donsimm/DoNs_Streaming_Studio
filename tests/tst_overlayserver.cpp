@@ -3,9 +3,11 @@
 // Adressen, Protokoll ohne Token, Änderungen über Server-Sent Events, Medien nur des Overlays mit
 // Bereichen und neutralisierter Ausrichtung, Port belegt (Meldung mit Programm), Adresse fehlt
 // (nur 127.0.0.1, später von selbst), nur IPv4 (ss -ltn), Meldungen der Seite.
+// P16 B2: Bilder des Hintergrunds prüfen, liefern und nachführen (Testbilder zur Laufzeit).
 // Daten: Bilder und Videos aus tests/daten/exif/ und tests/daten/video-drehung/ (wie im Handtest),
 // WebM mit Drehangabe aus tests/daten/bildvergleich/ (P11, Punkt 80).
 
+#include "backgroundfiles.h"
 #include "bildserver.h"
 #include "browsersource.h"
 #include "fontcatalog.h"
@@ -19,6 +21,7 @@
 #include "portowner.h"
 #include "sourcegeometry.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -160,6 +163,58 @@ quint16 freePort()
             return p;
     }
     return 0;
+}
+
+// P16 B2: kleine Testbilder zur Laufzeit (PNG mit zlib aus Qt Core, JPEG nur mit Kopf und SOF0,
+// mehr prüft der Kern nicht). Die eingefrorenen Bilder aus tests/daten/hintergrund/ (erzeugen.sh)
+// sind für die Zeichner.
+QByteArray be32(quint32 v)
+{
+    QByteArray b(4, '\0');
+    qToBigEndian(v, b.data());
+    return b;
+}
+
+QByteArray pngChunk(const QByteArray &type, const QByteArray &data)
+{
+    const QByteArray typeAndData = type + data;
+    return be32(quint32(data.size())) + typeAndData + be32(pngCrc32(typeAndData));
+}
+
+// colorType 6 = RGBA, 2 = RGB; trns: Chunk tRNS (für RGB eine durchsichtige Farbe)
+QByteArray makePng(int width, int height, int colorType, bool trns = false, quint8 fill = 0x80)
+{
+    const int channels = colorType == 6 ? 4 : 3;
+    QByteArray raw;
+    for (int y = 0; y < height; ++y)
+        raw += QByteArray(1, '\0') + QByteArray(width * channels, char(fill));
+    const QByteArray ihdr = be32(quint32(width)) + be32(quint32(height))
+                            + QByteArray::fromRawData("\x08\x00\x00\x00\x00", 5);
+    QByteArray header = ihdr;
+    header[9] = char(colorType);
+    QByteArray png = QByteArray("\x89PNG\r\n\x1a\n", 8) + pngChunk("IHDR", header);
+    if (trns)
+        png += pngChunk("tRNS", QByteArray(6, '\0'));
+    return png + pngChunk("IDAT", qCompress(raw).mid(4)) + pngChunk("IEND", {});
+}
+
+QByteArray makeJpeg(int width, int height)
+{
+    QByteArray j("\xff\xd8", 2);
+    j += QByteArray("\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00", 18);
+    QByteArray sof("\xff\xc0\x00\x11\x08", 5);
+    sof += char(height >> 8);
+    sof += char(height & 0xff);
+    sof += char(width >> 8);
+    sof += char(width & 0xff);
+    sof += QByteArray("\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01", 10);
+    return j + sof + QByteArray("\xff\xd9", 2);
+}
+
+bool writeFile(const QString &path, const QByteArray &data)
+{
+    QFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.write(data) == data.size();
 }
 
 } // namespace
@@ -533,6 +588,141 @@ private slots:
         // Schriften des Chats gehören nicht zum ersten Overlay
         QCOMPARE(request(m_port, "GET", base() + chat.chat.nameFontFile.toUtf8()).status, 404);
         QCOMPARE(d.value(QStringLiteral("overlay")).toObject().value(QStringLiteral("sources")).toArray().size(), 2);
+        QVERIFY(!d.value(QStringLiteral("background")).toObject().isEmpty());
+        QVERIFY(!m_server->pageData(m_id).contains(QStringLiteral("background")));
+        QVERIFY(m_store->removeOverlay(id, &error));
+    }
+
+    // P16 B2: Prüfen der Bilder nach den ersten Bytes, Grenzen, Alpha der Masken
+    void backgroundFileCheck()
+    {
+        QTemporaryDir dir;
+        const auto check = [&dir](BackgroundFileKind kind, const QByteArray &data) {
+            const QString path = dir.filePath(QStringLiteral("probe"));
+            QFile::remove(path);
+            return writeFile(path, data) ? checkBackgroundFile(kind, path) : BackgroundFileInfo();
+        };
+        const QByteArray jpeg = makeJpeg(64, 36);
+        BackgroundFileInfo i = check(BackgroundFileKind::Image, jpeg);
+        QVERIFY2(i.valid(), qPrintable(i.error));
+        QCOMPARE(i.width, 64);
+        QCOMPARE(i.height, 36);
+        QCOMPARE(i.sha256, QString::fromLatin1(QCryptographicHash::hash(jpeg, QCryptographicHash::Sha256).toHex()));
+        QCOMPARE(backgroundFileReference(BackgroundFileKind::Image, i), QStringLiteral("hintergrund/") + i.sha256 + QStringLiteral(".jpg"));
+        i = check(BackgroundFileKind::Waves, makePng(64, 36, 6));
+        QVERIFY2(i.valid(), qPrintable(i.error));
+        QCOMPARE(i.width, 64);
+        QCOMPARE(backgroundFileReference(BackgroundFileKind::Glow, i).right(4), QStringLiteral(".png"));
+        // RGB mit tRNS hat Alpha, RGB ohne nicht
+        QVERIFY(check(BackgroundFileKind::Glow, makePng(8, 4, 2, true)).valid());
+        i = check(BackgroundFileKind::Glow, makePng(8, 4, 2));
+        QVERIFY(i.present && !i.valid());
+        QVERIFY2(i.error.contains(QStringLiteral("ohne Alpha")), qPrintable(i.error));
+        QVERIFY(i.sha256.isEmpty() && i.width == 0);
+        // Art nach den ersten Bytes, nicht nach dem Namen
+        QVERIFY(check(BackgroundFileKind::Image, makePng(8, 4, 6)).error.contains(QStringLiteral("kein JPEG")));
+        QVERIFY(check(BackgroundFileKind::Waves, jpeg).error.contains(QStringLiteral("kein PNG")));
+        QVERIFY(!check(BackgroundFileKind::Image, "Text statt Bild").valid());
+        QVERIFY(!check(BackgroundFileKind::Image, jpeg.left(6)).valid());
+        QVERIFY(check(BackgroundFileKind::Image, makeJpeg(kBackgroundFileMaxSide + 1, 10)).error.contains(QStringLiteral("Masse")));
+        QVERIFY(!check(BackgroundFileKind::Waves, makePng(0, 4, 6)).valid());
+        // höchstens 20 MiB
+        {
+            const QString path = dir.filePath(QStringLiteral("gross.jpg"));
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(jpeg) == jpeg.size()
+                    && f.resize(kBackgroundFileMaxBytes + 1));
+            f.close();
+            QVERIFY(checkBackgroundFile(BackgroundFileKind::Image, path).error.contains(QStringLiteral("20 MiB")));
+            QVERIFY(f.resize(kBackgroundFileMaxBytes));
+            QVERIFY(checkBackgroundFile(BackgroundFileKind::Image, path).valid());
+        }
+        // fehlt
+        i = checkBackgroundFile(BackgroundFileKind::Image, dir.filePath(QStringLiteral("fehlt.jpg")));
+        QCOMPARE(i, BackgroundFileInfo());
+        // Ordner statt Datei
+        QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("ordner")));
+        i = checkBackgroundFile(BackgroundFileKind::Image, dir.filePath(QStringLiteral("ordner")));
+        QVERIFY(i.present && !i.valid());
+    }
+
+    // P16 B2: Ordner beobachten, Verweise in den Daten der Seite, Liefern nur an Overlays mit
+    // Hintergrund, Nachführen nach einer Änderung (nie anderer Inhalt unter altem Namen).
+    void backgroundFilesForThePage()
+    {
+        QTemporaryDir dir;
+        const QString image = dir.filePath(QStringLiteral("bild.jpg"));
+        const QString waves = dir.filePath(QStringLiteral("maske-wellen.png"));
+        const QByteArray jpeg = makeJpeg(64, 36);
+        const QByteArray png = makePng(64, 36, 6);
+        QVERIFY(writeFile(image, jpeg) && writeFile(waves, png));
+        BackgroundFileWatcher files(dir.path(), 100);
+        QSignalSpy changed(&files, &BackgroundFileWatcher::changed);
+        QVERIFY(files.info().at(BackgroundFileKind::Image).valid());
+        QVERIFY(files.info().at(BackgroundFileKind::Waves).valid());
+        QCOMPARE(files.info().at(BackgroundFileKind::Glow), BackgroundFileInfo());
+        QVERIFY(!files.check()); // nichts geändert
+
+        QString error;
+        const QUuid id = m_store->createOverlay(QStringLiteral("Hintergrund Seite"), 1920, 1080, &error);
+        QVERIFY2(!id.isNull(), qPrintable(error));
+        QVERIFY2(!m_store->addBackgroundSource(id, &error).isNull(), qPrintable(error));
+        const QByteArray page = browserSourcePath(m_store->overlay(id)->address, m_store->token(id)).toUtf8();
+        const QString imageRef = backgroundFileReference(BackgroundFileKind::Image, files.info().at(BackgroundFileKind::Image));
+        const QString wavesRef = backgroundFileReference(BackgroundFileKind::Waves, files.info().at(BackgroundFileKind::Waves));
+
+        // Ohne Bilder: null in den Daten, nichts geliefert
+        QCOMPARE(m_server->pageData(id).value(QStringLiteral("background")).toObject().value(QStringLiteral("image")),
+                 QJsonValue(QJsonValue::Null));
+        QCOMPARE(request(m_port, "GET", page + imageRef.toUtf8()).status, 404);
+        m_server->setBackgroundFiles(&files);
+
+        const QJsonObject background = m_server->pageData(id).value(QStringLiteral("background")).toObject();
+        QCOMPARE(background.value(QStringLiteral("image")).toString(), imageRef);
+        QCOMPARE(background.value(QStringLiteral("waves")).toString(), wavesRef);
+        QCOMPARE(background.value(QStringLiteral("glow")), QJsonValue(QJsonValue::Null));
+        Response r = request(m_port, "GET", page + imageRef.toUtf8());
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.body, jpeg);
+        QCOMPARE(r.headers.value("content-type"), QByteArray("image/jpeg"));
+        QCOMPARE(r.headers.value("cache-control"), QByteArray("max-age=31536000, immutable"));
+        r = request(m_port, "GET", page + wavesRef.toUtf8());
+        QCOMPARE(r.status, 200);
+        QCOMPARE(r.body, png);
+        // Overlay ohne Hintergrund-Quelle, falscher Name, andere Endung, Weg nach oben: 404
+        QCOMPARE(request(m_port, "GET", base() + imageRef.toUtf8()).status, 404);
+        QCOMPARE(request(m_port, "GET", page + "hintergrund/" + QByteArray(64, 'a') + ".jpg").status, 404);
+        QCOMPARE(request(m_port, "GET", page + imageRef.chopped(3).toUtf8() + "png").status, 404);
+        QCOMPARE(request(m_port, "GET", page + "hintergrund/bild.jpg").status, 404);
+        QCOMPARE(request(m_port, "GET", page + "hintergrund/../tokens.json").status, 404);
+
+        // Datei ersetzt: unter dem alten Namen nichts mehr, sofort neu geprüft, neuer Verweis
+        // (andere Länge: die Änderungszeit allein könnte in derselben Millisekunde liegen)
+        const QByteArray jpeg2 = makeJpeg(128, 72) + QByteArray(16, '\0');
+        QVERIFY(writeFile(image, jpeg2));
+        QCOMPARE(request(m_port, "GET", page + imageRef.toUtf8()).status, 404);
+        QCOMPARE(changed.size(), 1);
+        const BackgroundFileInfo now = files.info().at(BackgroundFileKind::Image);
+        QCOMPARE(now.width, 128);
+        const QString imageRef2 = backgroundFileReference(BackgroundFileKind::Image, now);
+        QVERIFY(imageRef2 != imageRef);
+        QCOMPARE(request(m_port, "GET", page + imageRef2.toUtf8()).body, jpeg2);
+
+        // Maske gelöscht, Glow ungültig: der Takt meldet es von selbst
+        QVERIFY(QFile::remove(waves));
+        QVERIFY(writeFile(dir.filePath(QStringLiteral("maske-glow.png")), makePng(32, 18, 2)));
+        QVERIFY(QTest::qWaitFor([&] { return changed.size() >= 2; }, 3000));
+        QVERIFY(!files.info().at(BackgroundFileKind::Waves).present);
+        QVERIFY(files.info().at(BackgroundFileKind::Glow).present);
+        QVERIFY(!files.info().at(BackgroundFileKind::Glow).error.isEmpty());
+        QCOMPARE(request(m_port, "GET", page + wavesRef.toUtf8()).status, 404);
+        const QJsonObject after = m_server->pageData(id).value(QStringLiteral("background")).toObject();
+        QCOMPARE(after.value(QStringLiteral("image")).toString(), imageRef2);
+        QCOMPARE(after.value(QStringLiteral("waves")), QJsonValue(QJsonValue::Null));
+        QCOMPARE(after.value(QStringLiteral("glow")), QJsonValue(QJsonValue::Null));
+
+        m_server->setBackgroundFiles(nullptr);
+        QCOMPARE(request(m_port, "GET", page + imageRef2.toUtf8()).status, 404);
         QVERIFY(m_store->removeOverlay(id, &error));
     }
 

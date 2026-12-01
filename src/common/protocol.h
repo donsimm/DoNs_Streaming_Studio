@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backgroundfiles.h"
 #include "connectionstate.h"
 #include "coresettings.h"
 #include "event.h"
@@ -59,8 +60,10 @@ namespace dss {
 //   cameraprotocol.h; settings und update_settings mit camera_*)
 // 20 seit P16 G2: Overlays im Format 6 (Arten chat und background), add_chat_source und
 //   add_background_source
+// 21 P16 Spur A (Chat, YouTube)
+// 22 seit P16 B2: Bilder des Hintergrunds (background_files); Spur B setzt gleich 22 (Plan P16, 3.1)
 // (Begründung: docs/08-kern-schnittstelle.md, «Version»).
-inline constexpr int kProtocolVersion = 20;
+inline constexpr int kProtocolVersion = 22;
 // Längste erlaubte Zeile (ohne Zeilenende). Längere Zeilen beenden die Verbindung.
 inline constexpr qsizetype kMaxMessageBytes = 16 * 1024 * 1024;
 
@@ -646,5 +649,13 @@ bool parseEventMessage(const QJsonObject &message, events::Event *event, QString
 inline constexpr qint64 kEventBacklogBytes = 1024 * 1024;
 QJsonObject eventsDroppedMessage(qint64 count);
 bool parseEventsDropped(const QJsonObject &message, qint64 *count, QString *error);
+
+// P16 B2: background_files (Kern → Fenster, Version 22), nach hello und bei jeder Änderung an alle:
+// je Datei ("image", "waves", "glow") present, sha256, width, height, error (backgroundfiles.h).
+namespace msg {
+inline constexpr char kBackgroundFiles[] = "background_files";
+}
+QJsonObject backgroundFilesMessage(const BackgroundFilesInfo &info);
+bool parseBackgroundFiles(const QJsonObject &message, BackgroundFilesInfo *info, QString *error);
 
 } // namespace dss

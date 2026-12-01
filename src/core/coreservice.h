@@ -237,6 +237,10 @@ private:
     // P10c: Werte aus den Einstellungen an die Verbindung zu OBS.
     void applyObsSettings(bool passwordChanged = false);
     QJsonObject obsStatusMessage() const;
+    // P16 B2 (colorcore.cpp): Bilder des Hintergrunds prüfen, background_files, an den Server geben
+    void setupBackgroundFiles();
+    QJsonObject backgroundFilesMessage() const;
+    void connectBackgroundFiles();
     void onObsChanged();
     // P10c, E-29: Quellen in OBS. Antwort als change_result, sobald OBS geantwortet hat.
     QJsonObject obsSourcesMessage() const;
@@ -268,6 +272,7 @@ private:
     QString m_socketPath;
     dss::CoreSettingsStore *m_settings = nullptr;
     dss::OverlayServer *m_overlayServer = nullptr;
+    dss::BackgroundFileWatcher *m_backgroundFiles = nullptr; // P16 B2
     dss::OverlayLiveState *m_live = nullptr; // P14 d
     dss::obs::ObsConnection *m_obs = nullptr;
     dss::obs::ObsSecretStore *m_obsSecrets = nullptr;

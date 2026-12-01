@@ -112,6 +112,9 @@ public:
     std::optional<TwitchStatusInfo> twitchStatus() const { return m_twitchStatus; }
     // Kamera-Dienst (P15 d2), nach hello und bei jeder Änderung; ohne Verbindung leer.
     std::optional<CameraServiceInfo> cameraService() const { return m_cameraService; }
+    // P16 B2: Bilder des Hintergrunds (background_files), nach hello und bei jeder Änderung; ohne
+    // Verbindung leer.
+    std::optional<BackgroundFilesInfo> backgroundFiles() const { return m_backgroundFiles; }
     // P15 e2: Anfrage an den Kamera-Dienst (camera_call); call.requestId wird hier vergeben. Die
     // Antwort kommt mit der Anfrage über cameraResultReceived. 0 = nicht verbunden.
     qint64 callCamera(CameraCall call);
@@ -217,6 +220,8 @@ signals:
     void twitchStatusChanged();
     // P15 d2: cameraService() hat sich geändert; Ereignis des Kamera-Dienstes (nicht gespeichert).
     void cameraServiceChanged();
+    // P16 B2: backgroundFiles() hat sich geändert.
+    void backgroundFilesChanged();
     void cameraEventReceived(const dss::CameraEventInfo &event);
     // P15 e2: Antwort camera_result auf callCamera, mit der Anfrage (nur an den Absender).
     void cameraResultReceived(const dss::CameraCall &call, const dss::CameraResult &result);
@@ -293,6 +298,7 @@ private:
     std::optional<TwitchStatusInfo> m_twitchStatus;
     QSet<qint64> m_twitchRequests;
     std::optional<CameraServiceInfo> m_cameraService; // P15 d2
+    std::optional<BackgroundFilesInfo> m_backgroundFiles; // P16 B2
     QHash<qint64, CameraCall> m_cameraCalls;           // P15 e2: camera_call unterwegs
     std::optional<ActionsStatus> m_actionsStatus;
     std::optional<ActionsConfigInfo> m_actionsConfig;

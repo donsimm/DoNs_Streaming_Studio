@@ -107,6 +107,7 @@ CoreService::CoreService(dss::OverlayStore *store, const QString &socketPath,
     m_events = new dss::events::EventBus(this);
     m_windowEvents = m_events->subscribe(this, dss::events::eventTypeNames(),
                                          [this](const dss::events::Event &event) { onEvent(event); });
+    setupBackgroundFiles(); // P16 B2 (colorcore.cpp)
 }
 
 CoreService::~CoreService()
@@ -444,6 +445,7 @@ void CoreService::handleMessage(QLocalSocket *socket, Client &client, const QJso
         send(socket, twitchStatusMessage());
         send(socket, audioOutputsMessage());
         send(socket, cameraServiceMessage()); // P15 d2
+        send(socket, backgroundFilesMessage()); // P16 B2 (colorcore.cpp)
         send(socket, dss::overlayLiveMessage(m_live->all())); // P14 d
         // P14 b3: Aktionssystem (actions_config, actions_status)
         if (m_actions) {
@@ -578,6 +580,7 @@ void CoreService::setOverlayServer(dss::OverlayServer *server)
 #if DSS_CORE_OVERLAY_SERVER
     m_overlayServer = server;
     server->setLiveState(m_live); // P14 d
+    connectBackgroundFiles();     // P16 B2 (colorcore.cpp)
     connect(server, &dss::OverlayServer::statusChanged, this,
             [this] { broadcast(serverStatusMessage()); });
     connect(server, &dss::OverlayServer::pageOpened, this, &CoreService::onPageOpened);

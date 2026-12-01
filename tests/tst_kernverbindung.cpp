@@ -207,7 +207,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(c->isConnected(), 3000);
         QCOMPARE(c->coreHello().program, QStringLiteral("dss-core"));
         QCOMPARE(c->coreHello().version, version());
-        QCOMPARE(c->coreHello().protocolVersion, 20); // seit P16 G2 (Chat und Hintergrund)
+        QCOMPARE(c->coreHello().protocolVersion, 22); // seit P16 B2 (background_files; 21 ist Spur A)
         QTRY_COMPARE_WITH_TIMEOUT(c->overlays().size(), 2, 3000);
         // Seit P08 in der Reihenfolge der Liste (liste.json): angelegt «Überblick Start», dann
         // «Chat Ecke».
@@ -223,6 +223,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(c->cameraService().has_value(), 3000);
         QCOMPARE(c->cameraService()->state, QStringLiteral("off"));
         QVERIFY(c->cameraService()->status.isEmpty());
+        // P16 B2: Bilder des Hintergrunds nach hello; im eigenen XDG_CONFIG_HOME fehlen alle
+        QTRY_VERIFY_WITH_TIMEOUT(c->backgroundFiles().has_value(), 3000);
+        QCOMPARE(*c->backgroundFiles(), BackgroundFilesInfo());
     }
 
     void wholeOverlayOnRequest()

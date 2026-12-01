@@ -138,7 +138,7 @@ private slots:
         QString error;
         QVERIFY2(parseHello(o, &back, &error), qPrintable(error));
         QCOMPARE(back, h);
-        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 20); // seit P16 G2 (Chat und Hintergrund)
+        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 22); // seit P16 B2 (background_files; 21 ist Spur A)
         QVERIFY(!o.contains(QStringLiteral("data_dir")));
 
         // P09: Datenordner des Kerns für die Dateien der Quellen (nur vom Kern)
@@ -1050,6 +1050,50 @@ private slots:
         bad = o;
         bad.remove(QStringLiteral("enabled"));
         QVERIFY(!parseServerStatus(bad, &back, &error));
+    }
+
+    // P16 B2: background_files hin und zurück; gültig, fehlt, ungültig; Widersprüche abgewiesen
+    void backgroundFilesMessages()
+    {
+        QCOMPARE(kProtocolVersion, 22);
+        BackgroundFilesInfo info;
+        info.at(BackgroundFileKind::Image) = {true, QString(64, QLatin1Char('a')), 1920, 1080, QString()};
+        info.at(BackgroundFileKind::Waves) = {true, QString(), 0, 0, QStringLiteral("maske-wellen.png: PNG ohne Alpha")};
+        const QJsonObject o = backgroundFilesMessage(info);
+        QCOMPARE(o.value(QStringLiteral("type")).toString(), QStringLiteral("background_files"));
+        const QJsonObject glow = o.value(QStringLiteral("glow")).toObject();
+        QCOMPARE(glow.value(QStringLiteral("present")), QJsonValue(false));
+        QCOMPARE(glow.value(QStringLiteral("sha256")), QJsonValue(QJsonValue::Null));
+        QCOMPARE(glow.value(QStringLiteral("error")), QJsonValue(QJsonValue::Null));
+        QCOMPARE(o.value(QStringLiteral("image")).toObject().value(QStringLiteral("width")).toInt(), 1920);
+        BackgroundFilesInfo back;
+        QString error;
+        QVERIFY2(parseBackgroundFiles(o, &back, &error), qPrintable(error));
+        QCOMPARE(back, info);
+        QVERIFY(back.at(BackgroundFileKind::Image).valid());
+        QVERIFY(!back.at(BackgroundFileKind::Waves).valid());
+
+        const auto changed = [&o](const char *file, const char *key, const QJsonValue &value) {
+            QJsonObject f = o.value(QLatin1String(file)).toObject();
+            f.insert(QLatin1String(key), value);
+            QJsonObject m = o;
+            m.insert(QLatin1String(file), f);
+            return m;
+        };
+        for (const QJsonObject &bad :
+             {changed("image", "sha256", QStringLiteral("ABC")),            // keine Prüfsumme
+              changed("image", "width", 0),                                 // gültig ohne Masse
+              changed("image", "width", kBackgroundFileMaxSide + 1),
+              changed("image", "present", QStringLiteral("ja")),
+              changed("waves", "sha256", QString(64, QLatin1Char('b'))),   // ungültig mit Prüfsumme
+              changed("glow", "error", QStringLiteral("fehlt")),            // fehlt mit Meldung
+              changed("glow", "height", 5)}) {
+            QVERIFY(!parseBackgroundFiles(bad, &back, &error));
+            QVERIFY(!error.isEmpty());
+        }
+        QJsonObject missing = o;
+        missing.remove(QStringLiteral("waves"));
+        QVERIFY(!parseBackgroundFiles(missing, &back, &error));
     }
 
     // P10b: media_list und import_progress hin und zurück, null für leere Angaben

@@ -45,6 +45,8 @@ private slots:
         QCOMPARE(configDir(Edition::Installed), m_config.path() + QStringLiteral("/dons-streaming-studio"));
         // Eigene Symbole: derselbe Ordner für beide Versionen
         QCOMPARE(userSymbolDir(), m_config.path() + QStringLiteral("/dons-streaming-studio/symbole"));
+        // P16 B2: Bilder des Hintergrunds, ebenfalls für beide Versionen
+        QCOMPARE(userBackgroundDir(), m_config.path() + QStringLiteral("/dons-streaming-studio/hintergrund"));
     }
 
     // P14 Emotes em-4: Zwischenspeicher unter XDG_CACHE_HOME, getrennt je Version

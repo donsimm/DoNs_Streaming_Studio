@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QSet>
 
 #include <cmath>
@@ -2142,6 +2143,64 @@ bool parseServerStatus(const QJsonObject &message, ServerStatusInfo *info, QStri
         i.pages.insert(id, count);
     }
     *info = i;
+    return true;
+}
+
+// P16 B2: background_files
+QJsonObject backgroundFilesMessage(const BackgroundFilesInfo &info)
+{
+    const auto textOrNull = [](const QString &text) {
+        return text.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text);
+    };
+    QJsonObject o = typed(msg::kBackgroundFiles);
+    for (BackgroundFileKind kind : kBackgroundFileKinds) {
+        const BackgroundFileInfo &f = info.at(kind);
+        o.insert(backgroundFileKey(kind), QJsonObject{{QStringLiteral("present"), f.present},
+                                                      {QStringLiteral("sha256"), textOrNull(f.sha256)},
+                                                      {QStringLiteral("width"), f.width},
+                                                      {QStringLiteral("height"), f.height},
+                                                      {QStringLiteral("error"), textOrNull(f.error)}});
+    }
+    return o;
+}
+
+bool parseBackgroundFiles(const QJsonObject &message, BackgroundFilesInfo *info, QString *error)
+{
+    static const QRegularExpression sha256(QStringLiteral("^[0-9a-f]{64}$"));
+    BackgroundFilesInfo result;
+    for (BackgroundFileKind kind : kBackgroundFileKinds) {
+        const QString key = backgroundFileKey(kind);
+        const QJsonValue v = message.value(key);
+        if (!v.isObject()) {
+            *error = QStringLiteral("Feld %1 fehlt oder ist kein Objekt").arg(key);
+            return false;
+        }
+        const QJsonObject o = v.toObject();
+        BackgroundFileInfo &f = result.at(kind);
+        if (!requireBool(o, QStringLiteral("present"), &f.present, error)
+            || !requireIntField(o, QStringLiteral("width"), 0, kBackgroundFileMaxSide, &f.width, error)
+            || !requireIntField(o, QStringLiteral("height"), 0, kBackgroundFileMaxSide, &f.height, error))
+            return false;
+        for (const auto &[name, text] : {std::pair{QStringLiteral("sha256"), &f.sha256},
+                                         std::pair{QStringLiteral("error"), &f.error}}) {
+            const QJsonValue t = o.value(name);
+            if (t.isString() && !t.toString().isEmpty()) {
+                *text = t.toString();
+            } else if (!t.isNull()) {
+                *error = QStringLiteral("Feld %1.%2 fehlt oder ist weder Text noch null").arg(key, name);
+                return false;
+            }
+        }
+        // Gültig: Prüfsumme und Masse; fehlt oder ungültig: nichts davon; Meldung nur, wenn vorhanden.
+        const bool consistent = f.valid() ? sha256.match(f.sha256).hasMatch() && f.width > 0 && f.height > 0
+                                          : f.sha256.isEmpty() && f.width == 0 && f.height == 0
+                                                && (f.present || f.error.isEmpty());
+        if (!consistent) {
+            *error = QStringLiteral("Feld %1 widersprüchlich (present, sha256, width, height, error)").arg(key);
+            return false;
+        }
+    }
+    *info = result;
     return true;
 }
 

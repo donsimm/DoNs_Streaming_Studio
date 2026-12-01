@@ -639,6 +639,15 @@ void CoreClient::handleMessage(const QJsonObject &message)
         }
         m_cameraService = info;
         emit cameraServiceChanged();
+    } else if (type == QLatin1String(msg::kBackgroundFiles)) {
+        // P16 B2
+        BackgroundFilesInfo info;
+        if (!parseBackgroundFiles(message, &info, &error)) {
+            qWarning("Kern: background_files ungültig: %s", qPrintable(error));
+            return;
+        }
+        m_backgroundFiles = info;
+        emit backgroundFilesChanged();
     } else if (type == QLatin1String(msg::kCameraEvent)) {
         CameraEventInfo event;
         if (!parseCameraEvent(message, &event, &error)) {
@@ -882,6 +891,10 @@ void CoreClient::clearData()
     if (m_cameraService) {
         m_cameraService.reset();
         emit cameraServiceChanged();
+    }
+    if (m_backgroundFiles) {
+        m_backgroundFiles.reset();
+        emit backgroundFilesChanged();
     }
     if (m_actionsStatus) {
         m_actionsStatus.reset();

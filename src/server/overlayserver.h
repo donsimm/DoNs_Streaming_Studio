@@ -1,5 +1,6 @@
 #pragma once
 
+#include "backgroundfiles.h"
 #include "clockreport.h"
 #include "mediapatch.h"
 
@@ -49,6 +50,7 @@ struct HttpRequest;
 // Rückfall nach M3: «obs_active» ({"active": true|false}) an eine Seite, sendPageEvent.
 // P14 d: Laufzustand (overlaylivestate.h) als «event: live» an die Seiten des Overlays und
 // …/live/<sha256>.<endung> (geladene Profilbilder, nur an Overlays, deren Laufzustand sie zeigt).
+// P16 B2: …/hintergrund/<sha256>.<jpg|png> (Bilder des Nutzers, nur an Overlays mit Hintergrund).
 // Server-Sent Events: https://html.spec.whatwg.org/multipage/server-sent-events.html
 class OverlayServer : public QObject
 {
@@ -102,11 +104,17 @@ public:
     void setLiveState(const OverlayLiveState *live) { m_live = live; }
     void liveChanged(const QUuid &overlayId);
 
+    // P16 B2: Bilder des Hintergrunds (nullptr = keine). Geliefert unter
+    // …/hintergrund/<sha256>.<jpg|png> nur an Overlays mit einer Hintergrund-Quelle; nach jeder
+    // Änderung bekommen deren Seiten das Overlay neu (pageData mit «background»).
+    void setBackgroundFiles(BackgroundFileWatcher *files);
+
     Status status() const { return m_status; }
     int port() const { return m_port; }
 
     // Daten für die Seite: Overlay im Format der Datei, Ausrichtung der Bilder und Videos,
-    // Zeilenmasse der Schriften (für Tests öffentlich).
+    // Zeilenmasse der Schriften (für Tests öffentlich). P16 B2: Mit Hintergrund-Quelle dazu
+    // «background»: {"image", "waves", "glow"} je Verweis "hintergrund/…" oder null.
     QJsonObject pageData(const QUuid &overlayId);
     // P14 d: Laufzustand für die Seite (event: live): {"elements": {"<Quelle>": {"visible",
     // "text", "image"}}, "media": {"<Pfad>": {"orientation"}}}; Bilder als Pfad der Seite
@@ -159,6 +167,7 @@ private:
 
     const OverlayStore *m_store;
     const OverlayLiveState *m_live = nullptr;
+    QPointer<BackgroundFileWatcher> m_backgroundFiles; // P16 B2
     Options m_options;
     int m_port = 0;
     QString m_homeAddress;
