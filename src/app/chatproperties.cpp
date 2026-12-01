@@ -38,6 +38,13 @@ void setSpin(QSpinBox *spin, int value, bool pending)
         spin->setValue(value);
 }
 
+// «1 Nachricht» im Singular, wie chatSourceNowText; setValue unter QSignalBlocker meldet
+// valueChanged nicht, darum ruft showChatProperties dies selbst auf.
+void setMessagesSuffix(QSpinBox *spin, int value)
+{
+    spin->setSuffix(value == 1 ? QStringLiteral(" Nachricht") : QStringLiteral(" Nachrichten"));
+}
+
 void setBox(QCheckBox *box, bool value, bool pending)
 {
     const QSignalBlocker block(box);
@@ -61,10 +68,14 @@ ChatPropertiesPage createChatPage(QStackedWidget *pages)
     r.font = new QLabel(QStringLiteral("Be Vietnam Pro"), r.page);
     r.font->setTextFormat(Qt::PlainText);
     r.fontSize = numberBox(dss::kChatFontSizeMin, dss::kChatFontSizeMax, QStringLiteral(" px"), r.page);
+    r.fontSize->setAccessibleName(QStringLiteral("Grösse"));
     // Der kleinste Wert steht für «kein Höchstwert» bzw. «nie» (wie «Standard» im Dialog
     // «Kamera einrichten»)
     r.maxMessages = numberBox(0, dss::kChatMaxMessagesMax, QStringLiteral(" Nachrichten"), r.page);
     r.maxMessages->setSpecialValueText(QStringLiteral("so viele wie passen"));
+    setMessagesSuffix(r.maxMessages, r.maxMessages->value());
+    QObject::connect(r.maxMessages, &QSpinBox::valueChanged, r.maxMessages,
+                     [box = r.maxMessages](int value) { setMessagesSuffix(box, value); });
     r.maxMessages->setAccessibleName(QStringLiteral("Höchstens"));
     r.fadeAfter = numberBox(0, dss::kChatFadeAfterMax, QStringLiteral(" s"), r.page);
     r.fadeAfter->setSpecialValueText(QStringLiteral("nie"));
@@ -124,6 +135,7 @@ void showChatProperties(const ChatPropertiesPage &page, const dss::ChatPropertie
     }
     setSpin(page.fontSize, chat.fontSize, pending(QStringLiteral("chatFontSize")));
     setSpin(page.maxMessages, chat.maxMessages, pending(QStringLiteral("chatMaxMessages")));
+    setMessagesSuffix(page.maxMessages, page.maxMessages->value());
     setSpin(page.fadeAfter, chat.fadeAfterS, pending(QStringLiteral("chatFadeAfterS")));
     int r = 0, g = 0, b = 0, a = 0;
     dss::colorParts(chat.textColor, &r, &g, &b, &a);
@@ -137,7 +149,7 @@ void showChatProperties(const ChatPropertiesPage &page, const dss::ChatPropertie
 
 void setChatPageEnabled(const ChatPropertiesPage &page, bool enabled)
 {
-    for (QWidget *w : std::initializer_list<QWidget *>{page.platforms, page.fontSize,
+    for (QWidget *w : std::initializer_list<QWidget *>{page.platforms, page.font, page.fontSize,
                                                        page.maxMessages, page.fadeAfter,
                                                        page.textColor, page.shadow,
                                                        page.platformIcon})
