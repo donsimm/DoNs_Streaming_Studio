@@ -1,6 +1,8 @@
 #pragma once
 
+#include "backgroundrenderer.h"
 #include "canvasview.h"
+#include "chatrenderer.h"
 #include "imageorientation.h"
 #include "overlay.h"
 #include "sourcegeometry.h"
@@ -71,6 +73,10 @@ public:
     QList<VideoInfo> videoInfo() const;
     bool imagesLoaded() const; // alle Bilder des Overlays geladen (oder mit Fehler)
 
+    // P16: Zeichner der Arten chat und background; die Spuren geben ihnen hier ihre Laufdaten.
+    ChatRenderer &chatRenderer() { return m_chat; }
+    BackgroundRenderer &backgroundRenderer() { return m_background; }
+
 signals:
     void changed();
 
@@ -111,6 +117,8 @@ private:
     QHash<QString, ImageEntry> m_images; // nach Verweis media/…
     std::map<QUuid, VideoEntry> m_videos; // nach Kennung der Quelle
     mutable QHash<QString, FontEntry> m_fonts; // nach Verweis media/…
+    ChatRenderer m_chat;
+    BackgroundRenderer m_background;
     void startTicks();
     void scheduleNextTick();
 

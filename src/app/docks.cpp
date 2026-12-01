@@ -87,6 +87,9 @@ SourcesDock createSourcesDock(QWidget *parent)
     result.addImage = menu->addAction(QStringLiteral("Bild …"));
     result.addVideo = menu->addAction(QStringLiteral("Video …"));
     result.addText = menu->addAction(QStringLiteral("Text"));
+    // P16: ohne «…», sie öffnen keinen Dialog (wie «Text»)
+    result.addChat = menu->addAction(QStringLiteral("Chat"));
+    result.addBackground = menu->addAction(QStringLiteral("Hintergrund"));
     result.add->setMenu(menu);
     result.add->setPopupMode(QToolButton::InstantPopup);
     result.remove = symbolButton(QStringLiteral("entfernen.svg"), QStringLiteral("–"),
@@ -303,6 +306,9 @@ PropertiesDock createPropertiesDock(QWidget *parent)
     g->setColumnStretch(3, 1);
     g->setRowStretch(6, 1);
     r.kindPages->addWidget(textPage);
+    // P16: Seiten «Chat» und «Hintergrund» in eigenen Dateien (kChatPage, kBackgroundPage)
+    r.chat = createChatPage(r.kindPages);
+    r.background = createBackgroundPage(r.kindPages);
     formColumn->addWidget(r.kindPages);
 
     // P14 d: Bereich «Chat-Bot» (Entwurf 5): Zustand im Laufzustand, Knopf «Ausblenden». Immer da,

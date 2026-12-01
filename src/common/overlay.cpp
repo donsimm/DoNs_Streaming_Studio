@@ -484,4 +484,13 @@ QStringList sourceMediaReferences(const Source &source)
     return {};
 }
 
+QRect chatSourceDefaultRect(int overlayWidth, int overlayHeight)
+{
+    if (overlayWidth >= kChatDefaultWidth && overlayHeight >= kChatDefaultHeight)
+        return QRect(overlayWidth - kChatDefaultWidth, overlayHeight - kChatDefaultHeight,
+                     kChatDefaultWidth, kChatDefaultHeight);
+    const int width = std::max(kSourceMinSize, overlayWidth / 2);
+    return QRect(overlayWidth - width, 0, width, overlayHeight);
+}
+
 } // namespace dss

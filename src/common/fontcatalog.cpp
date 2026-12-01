@@ -205,6 +205,11 @@ QString defaultTextFontFile()
     return builtinFontDir() + QStringLiteral("/BeVietnamPro-Regular.ttf");
 }
 
+QString defaultChatNameFontFile()
+{
+    return builtinFontDir() + QStringLiteral("/BeVietnamPro-SemiBold.ttf");
+}
+
 QStringList fontFilesIn(const QString &dir)
 {
     QStringList files;

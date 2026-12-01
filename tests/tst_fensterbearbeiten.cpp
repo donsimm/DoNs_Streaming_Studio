@@ -538,7 +538,9 @@ private slots:
         };
         QCOMPARE(titles(transform), QStringList{QStringLiteral("Transformation")});
         const QStringList kinds = {QString(), QStringLiteral("Bild"), QStringLiteral("Video"),
-                                   QStringLiteral("Text")};
+                                   QStringLiteral("Text"), QStringLiteral("Chat"),
+                                   QStringLiteral("Hintergrund")};
+        QCOMPARE(pages->count(), kinds.size());
         for (int i = 1; i < pages->count(); ++i)
             QCOMPARE(titles(pages->widget(i)), QStringList{kinds.at(i)});
         // Reihenfolge von oben: Name, Transformation, Art
@@ -869,6 +871,62 @@ private slots:
         child<QToolButton>("sourceRemove")->click();
         QTRY_COMPARE_WITH_TIMEOUT(checked(m_scene).sources.size(), 3, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 3000);
+    }
+
+    // P16 G2: «Chat» und «Hintergrund» im Menü «+» nach «Text»; der Kern setzt die Standardlage,
+    // das Dock «Eigenschaften» zeigt die (noch leere) Seite der Art.
+    void addChatAndBackground()
+    {
+        if (!DSS_APP_EDITING)
+            QSKIP("Schalter DSS_APP_EDITING ist aus");
+        selectOverlayNamed(QStringLiteral("Test Szene"));
+        auto *list = child<SourceList>("sourceList");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 3000);
+        const QList<QAction *> actions = child<QToolButton>("sourceAdd")->menu()->actions();
+        QStringList texts;
+        for (const QAction *a : actions)
+            texts.append(a->text());
+        QCOMPARE(texts, (QStringList{QStringLiteral("Bild …"), QStringLiteral("Video …"), QStringLiteral("Text"),
+                                     QStringLiteral("Chat"), QStringLiteral("Hintergrund")}));
+        auto *pages = child<QStackedWidget>("propertyPages");
+        // Hinweis unter dem Namen im Dock «Eigenschaften» (#hintLabel gibt es mehrmals im Fenster)
+        auto *hint = child<QWidget>("propertiesForm")->findChild<QLabel *>(QStringLiteral("hintLabel"));
+        QVERIFY(hint);
+        const Overlay before = checked(m_scene);
+
+        // Chat: zuoberst, gewählt, rechts unten
+        actions.at(3)->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 4, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(list->currentRow(), 0, 3000);
+        QCOMPARE(list->item(0)->text(), QStringLiteral("Chat"));
+        const Source chat = sourceAtRow(0);
+        QCOMPARE(chat.kind, SourceKind::Chat);
+        QCOMPARE(QRect(chat.x, chat.y, chat.width, chat.height), chatSourceDefaultRect(before.width, before.height));
+        QTRY_COMPARE_WITH_TIMEOUT(pages->currentIndex(), 4, 3000);
+        QVERIFY(hint->text().startsWith(QStringLiteral("Chat")));
+
+        // Hintergrund: ganz hinten, gewählt, über das ganze Overlay
+        actions.at(4)->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 5, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(list->currentRow(), 4, 3000);
+        QCOMPARE(list->item(4)->text(), QStringLiteral("Hintergrund"));
+        const Source background = sourceAtRow(4);
+        QCOMPARE(background.kind, SourceKind::Background);
+        QCOMPARE(QRect(background.x, background.y, background.width, background.height),
+                 QRect(0, 0, before.width, before.height));
+        QTRY_COMPARE_WITH_TIMEOUT(pages->currentIndex(), 5, 3000);
+        QVERIFY(hint->text().startsWith(QStringLiteral("Hintergrund")));
+        QCOMPARE(checked(m_scene).sources.size(), before.sources.size() + 2);
+
+        // Wieder entfernen, damit die übrigen Prüfungen die drei Quellen vorfinden
+        for (int row : {4, 0}) {
+            selectSourceRow(row);
+            QTRY_COMPARE_WITH_TIMEOUT(list->currentRow(), row, 3000);
+            answerDialog([](QWidget *dialog) { clickButton(dialog, QStringLiteral("Entfernen")); });
+            child<QToolButton>("sourceRemove")->click();
+            QTRY_COMPARE_WITH_TIMEOUT(list->count(), row == 4 ? 4 : 3, 3000);
+        }
+        QCOMPARE(checked(m_scene).sources.size(), before.sources.size());
     }
 
     void sourceSelectionFollowsMark()

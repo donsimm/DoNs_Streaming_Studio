@@ -8,6 +8,7 @@
 
 #include "bildserver.h"
 #include "browsersource.h"
+#include "fontcatalog.h"
 #include "httpmessage.h"
 #include "imageorientation.h"
 #include "mediapatch.h"
@@ -16,6 +17,7 @@
 #include "overlaystore.h"
 #include "mediainfo.h"
 #include "portowner.h"
+#include "sourcegeometry.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -492,6 +494,46 @@ private slots:
         QCOMPARE(font.value(QStringLiteral("ascent")).toInt(), 1901);
         QCOMPARE(font.value(QStringLiteral("descent")).toInt(), 483);
         QVERIFY(!QJsonDocument(d).toJson().contains(token().toUtf8()));
+    }
+
+    // P16 G2: Seite mit Chat und Hintergrund: chat.js und hintergrund.js, beide Schriften des
+    // Chats in media/ und in «fonts», Hintergrund ohne Datei.
+    void chatAndBackgroundForThePage()
+    {
+        QString error;
+        const QUuid id = m_store->createOverlay(QStringLiteral("Chat Seite"), 1920, 1080, &error);
+        QVERIFY2(!id.isNull(), qPrintable(error));
+        const QUuid chatId = m_store->addChatSource(id, defaultTextFontFile(), defaultChatNameFontFile(), &error);
+        QVERIFY2(!chatId.isNull(), qPrintable(error));
+        QVERIFY2(!m_store->addBackgroundSource(id, &error).isNull(), qPrintable(error));
+        const Overlay o = *m_store->overlay(id);
+        const QByteArray page = browserSourcePath(o.address, m_store->token(id)).toUtf8();
+        for (const char *file : {"chat.js", "hintergrund.js"}) {
+            const Response r = request(m_port, "GET", page + file);
+            QCOMPARE(r.status, 200);
+            QFile f(kWeb + QLatin1Char('/') + QLatin1String(file));
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(r.body, f.readAll());
+            QVERIFY(request(m_port, "GET", page).body.contains(QByteArray("<script src=\"") + file));
+        }
+        const Source &chat = o.sources.last();
+        QCOMPARE(chat.kind, SourceKind::Chat);
+        const QJsonObject d = m_server->pageData(id);
+        QCOMPARE(d.value(QStringLiteral("media")).toObject(), QJsonObject());
+        for (const QString &font : {chat.chat.fontFile, chat.chat.nameFontFile}) {
+            QCOMPARE(request(m_port, "GET", page + font.toUtf8()).status, 200);
+            QFile file(m_store->dataDir() + QLatin1Char('/') + font);
+            FontLineMetrics expected;
+            QVERIFY(file.open(QIODevice::ReadOnly) && fontLineMetrics(file.readAll(), &expected));
+            const QJsonObject m = d.value(QStringLiteral("fonts")).toObject().value(font).toObject();
+            QVERIFY(expected.unitsPerEm > 0);
+            QCOMPARE(m.value(QStringLiteral("units_per_em")).toInt(), expected.unitsPerEm);
+            QCOMPARE(m.value(QStringLiteral("ascent")).toInt(), expected.ascent);
+        }
+        // Schriften des Chats gehören nicht zum ersten Overlay
+        QCOMPARE(request(m_port, "GET", base() + chat.chat.nameFontFile.toUtf8()).status, 404);
+        QCOMPARE(d.value(QStringLiteral("overlay")).toObject().value(QStringLiteral("sources")).toArray().size(), 2);
+        QVERIFY(m_store->removeOverlay(id, &error));
     }
 
     void eventsWithChanges()

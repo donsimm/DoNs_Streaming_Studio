@@ -827,6 +827,8 @@ const QList<std::pair<const char *, unsigned>> &changeFieldTable()
         {msg::kAddImageSource, FOverlay | FFile | FPlacement},
         {msg::kAddVideoSource, FOverlay | FFile | FPlacement},
         {msg::kAddTextSource, FOverlay},
+        {msg::kAddChatSource, FOverlay},
+        {msg::kAddBackgroundSource, FOverlay},
         {msg::kRemoveSource, FOverlay | FSource},
         {msg::kMoveSource, FOverlay | FSource | FIndex},
         {msg::kUpdateSource, FOverlay | FSource | FChanges},

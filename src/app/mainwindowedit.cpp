@@ -131,6 +131,11 @@ void MainWindow::connectEditing()
     connect(m_sourcesDock.addImage, &QAction::triggered, this, [this] { addMediaSource(false); });
     connect(m_sourcesDock.addVideo, &QAction::triggered, this, [this] { addMediaSource(true); });
     connect(m_sourcesDock.addText, &QAction::triggered, this, &MainWindow::addTextSource);
+    // P16: Standardlage und Schriften setzt der Kern
+    connect(m_sourcesDock.addChat, &QAction::triggered, this,
+            [this] { addSourceWithoutFile(dss::msg::kAddChatSource); });
+    connect(m_sourcesDock.addBackground, &QAction::triggered, this,
+            [this] { addSourceWithoutFile(dss::msg::kAddBackgroundSource); });
     connect(m_sourcesDock.remove, &QToolButton::clicked, this,
             [this] { removeSource(m_selectedSource); });
     connect(m_sourcesDock.forward, &QToolButton::clicked, this,
@@ -439,9 +444,14 @@ void MainWindow::addMediaSource(bool video)
 
 void MainWindow::addTextSource()
 {
+    addSourceWithoutFile(dss::msg::kAddTextSource);
+}
+
+void MainWindow::addSourceWithoutFile(const char *type)
+{
     if (m_selectedOverlay.isNull())
         return;
-    dss::ChangeRequest r = request(dss::msg::kAddTextSource);
+    dss::ChangeRequest r = request(type);
     r.overlayId = m_selectedOverlay;
     if (const qint64 id = sendChange(r); id > 0)
         m_selectOnResult.insert(id, SelectNew::Source);

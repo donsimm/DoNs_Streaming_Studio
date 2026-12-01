@@ -207,7 +207,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(c->isConnected(), 3000);
         QCOMPARE(c->coreHello().program, QStringLiteral("dss-core"));
         QCOMPARE(c->coreHello().version, version());
-        QCOMPARE(c->coreHello().protocolVersion, 19); // seit P15 d2 (Kamera-Dienst)
+        QCOMPARE(c->coreHello().protocolVersion, 20); // seit P16 G2 (Chat und Hintergrund)
         QTRY_COMPARE_WITH_TIMEOUT(c->overlays().size(), 2, 3000);
         // Seit P08 in der Reihenfolge der Liste (liste.json): angelegt «Überblick Start», dann
         // «Chat Ecke».
@@ -1274,6 +1274,57 @@ private slots:
         m_overviewToken = storedToken();
         QVERIFY(!m_coreLog.contains(oldToken) && !m_coreLog.contains(newToken)
                 && !m_coreLog.contains(m_overviewToken));
+    }
+
+    // P16 G2: Chat und Hintergrund über die Schnittstelle hinzufügen; Lage, Stelle und Schriften
+    // setzt der Kern.
+    void addChatAndBackground()
+    {
+        RawConnection one(m_socket);
+        one.hello(QStringLiteral("dss-app"));
+        QVERIFY(!one.waitFor(QStringLiteral("overlay_list")).isEmpty());
+        const Overlay before = storedOverlay(m_chatId);
+        QString error;
+        ChangeRequest r;
+        r.overlayId = m_chatId;
+        QUuid ids[2];
+        int i = 0;
+        for (const char *type : {msg::kAddChatSource, msg::kAddBackgroundSource}) {
+            r.type = QString::fromLatin1(type);
+            r.requestId = 30 + i;
+            one.sendLine(encodeMessage(changeRequestMessage(r)).chopped(1));
+            ChangeResult result;
+            QVERIFY(parseChangeResult(one.waitFor(QStringLiteral("change_result")), &result, &error));
+            QVERIFY2(result.ok, qPrintable(result.message));
+            QCOMPARE(result.requestId, r.requestId);
+            QVERIFY(!result.id.isNull());
+            ids[i++] = result.id;
+        }
+        // Der Kern speichert verzögert (savescheduler, etwa 1 s)
+        QTRY_COMPARE_WITH_TIMEOUT(storedOverlay(m_chatId).sources.size(), before.sources.size() + 2, 5000);
+        const Overlay after = storedOverlay(m_chatId);
+        // Hintergrund ganz hinten über das ganze Overlay, Chat zuoberst
+        const Source &background = after.sources.first();
+        QCOMPARE(background.id, ids[1]);
+        QCOMPARE(background.kind, SourceKind::Background);
+        QCOMPARE(QRect(background.x, background.y, background.width, background.height),
+                 QRect(0, 0, after.width, after.height));
+        QCOMPARE(background.background, BackgroundProperties());
+        const Source &chat = after.sources.last();
+        QCOMPARE(chat.id, ids[0]);
+        QCOMPARE(chat.kind, SourceKind::Chat);
+        QCOMPARE(chat.name, QStringLiteral("Chat"));
+        QCOMPARE(QRect(chat.x, chat.y, chat.width, chat.height), chatSourceDefaultRect(after.width, after.height));
+        // Zwei verschiedene Schriften in media/, Standardwerte der übrigen Felder
+        QVERIFY(chat.chat.fontFile.startsWith(QStringLiteral("media/")));
+        QVERIFY(chat.chat.nameFontFile.startsWith(QStringLiteral("media/")));
+        QVERIFY(chat.chat.fontFile != chat.chat.nameFontFile);
+        for (const QString &font : {chat.chat.fontFile, chat.chat.nameFontFile})
+            QVERIFY2(QFileInfo::exists(m_data.path() + QLatin1Char('/') + font), qPrintable(font));
+        ChatProperties expected;
+        expected.fontFile = chat.chat.fontFile;
+        expected.nameFontFile = chat.chat.nameFontFile;
+        QCOMPARE(chat.chat, expected);
     }
 
 #if DSS_CORE_OVERLAY_SERVER

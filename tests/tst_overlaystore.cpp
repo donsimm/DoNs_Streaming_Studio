@@ -302,6 +302,46 @@ private slots:
         QCOMPARE(mediaFiles(dataDir()).size(), 2);
     }
 
+    // P16 G2: Standardlage von Chat und Hintergrund
+    void chatAndBackgroundDefaultPlace()
+    {
+        QCOMPARE(chatSourceDefaultRect(1920, 1080), QRect(1400, 440, 520, 640));
+        QCOMPARE(chatSourceDefaultRect(520, 640), QRect(0, 0, 520, 640));
+        // schmaler oder niedriger: halbe Breite rechts, ganze Höhe
+        QCOMPARE(chatSourceDefaultRect(800, 600), QRect(400, 0, 400, 600));
+        QCOMPARE(chatSourceDefaultRect(500, 1080), QRect(250, 0, 250, 1080));
+        QCOMPARE(chatSourceDefaultRect(1, 1), QRect(0, 0, 1, 1));
+
+        QString error;
+        auto store = openStore();
+        const QUuid id = create(store.get(), QStringLiteral("Szene"), 1280, 720);
+        QVERIFY(!store->addImageSource(id, kImage, &error).isNull());
+        const QUuid chat = store->addChatSource(id, kFont, kFont, &error);
+        QVERIFY2(!chat.isNull(), qPrintable(error));
+        const QUuid background = store->addBackgroundSource(id, &error);
+        QVERIFY2(!background.isNull(), qPrintable(error));
+        const Overlay *o = store->overlay(id);
+        QCOMPARE(o->sources.size(), 3);
+        QCOMPARE(o->sources.first().id, background);
+        QCOMPARE(QRect(o->sources.first().x, o->sources.first().y, o->sources.first().width,
+                       o->sources.first().height), QRect(0, 0, 1280, 720));
+        QCOMPARE(o->sources.last().id, chat);
+        QCOMPARE(QRect(o->sources.last().x, o->sources.last().y, o->sources.last().width,
+                       o->sources.last().height), QRect(760, 80, 520, 640));
+        QCOMPARE(o->sources.last().chat.fontFile, o->sources.last().chat.nameFontFile);
+        QVERIFY(o->sources.last().chat.fontFile.startsWith(QStringLiteral("media/")));
+        // gespeichert und wieder gelesen
+        store.reset();
+        store = openStore();
+        QCOMPARE(store->overlay(id)->sources.size(), 3);
+        // unbekanntes Overlay
+        QVERIFY(store->addBackgroundSource(QUuid::createUuid(), &error).isNull());
+        QVERIFY(!error.isEmpty());
+        error.clear();
+        QVERIFY(store->addChatSource(QUuid::createUuid(), kFont, kFont, &error).isNull());
+        QVERIFY(!error.isEmpty());
+    }
+
     void invalidValuesRejected()
     {
         QString error;

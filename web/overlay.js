@@ -318,7 +318,17 @@ function sourceKey(s) {
     return 'video|' + s.video.file + '|' + s.video.loop + '|' + s.video.hold_at_end;
   if (s.kind === 'image')
     return 'image|' + s.image.file;
-  return 'text';
+  return s.kind; // text, chat, background
+}
+
+// P16 G2: Zeichner der Arten chat (chat.js) und background (hintergrund.js), je mit
+// create(s) → Element, render(inner, s, data) und remove(inner).
+function kindPainter(kind) {
+  if (kind === 'chat')
+    return window.dssChat;
+  if (kind === 'background')
+    return window.dssBackground;
+  return null;
 }
 
 function removeShown(id) {
@@ -330,6 +340,9 @@ function removeShown(id) {
     e.inner.removeAttribute('src');
     e.inner.load();
   }
+  const painter = kindPainter(e.kind);
+  if (painter)
+    painter.remove(e.inner);
   e.box.remove();
   shown.delete(id);
 }
@@ -380,6 +393,8 @@ function apply(data) {
         inner.src = s.image.file;
       } else if (s.kind === 'video') {
         inner = createVideo(s);
+      } else if (kindPainter(s.kind)) {
+        inner = kindPainter(s.kind).create(s);
       } else {
         inner = document.createElementNS(SVG, 'svg');
       }
@@ -392,6 +407,8 @@ function apply(data) {
       const file = s.kind === 'image' ? s.image.file : s.video.file;
       const info = data.media[file] || live.media[file];
       placeMedia(e.inner, s, info ? info.orientation : 1);
+    } else if (kindPainter(s.kind)) {
+      kindPainter(s.kind).render(e.inner, s, data);
     } else {
       renderText(e.inner, s, data.fonts[s.text.font_file]);
     }

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "backgroundproperties.h"
+#include "chatproperties.h"
+
 #include <QList>
 
 class OverlayTree;
@@ -40,10 +43,12 @@ struct SourcesDock
 {
     QDockWidget *dock = nullptr;
     SourceList *list = nullptr;
-    QToolButton *add = nullptr; // Menü: Bild, Video, Text
+    QToolButton *add = nullptr; // Menü: Bild, Video, Text, Chat, Hintergrund
     QAction *addImage = nullptr;
     QAction *addVideo = nullptr;
     QAction *addText = nullptr;
+    QAction *addChat = nullptr;       // P16
+    QAction *addBackground = nullptr; // P16
     QToolButton *remove = nullptr;
     QToolButton *forward = nullptr;
     QToolButton *backward = nullptr;
@@ -67,9 +72,12 @@ struct PropertiesDock
     QToolButton *pasteTransform = nullptr;
     QToolButton *resetTransform = nullptr;
     QLabel *hint = nullptr;
-    // Seite je Art mit eigenem Bereich («Bild», «Video», «Text»): kEmptyPage, kImagePage,
-    // kVideoPage, kTextPage
+    // Seite je Art mit eigenem Bereich («Bild», «Video», «Text», «Chat», «Hintergrund»):
+    // kEmptyPage, kImagePage, kVideoPage, kTextPage, kChatPage, kBackgroundPage
     QStackedWidget *kindPages = nullptr;
+    // P16: Seiten «Chat» und «Hintergrund» (chatproperties.h, backgroundproperties.h)
+    ChatPropertiesPage chat;
+    BackgroundPropertiesPage background;
     // Bild
     QPushButton *replaceImage = nullptr;
     // Video
@@ -97,6 +105,8 @@ struct PropertiesDock
     static constexpr int kImagePage = 1;
     static constexpr int kVideoPage = 2;
     static constexpr int kTextPage = 3;
+    static constexpr int kChatPage = 4;       // P16
+    static constexpr int kBackgroundPage = 5; // P16
 };
 
 // Dock «Medien» (P10b, E-28, Schalter DSS_APP_MEDIA_DOCK): alle Dateien im Datenordner mit Name,

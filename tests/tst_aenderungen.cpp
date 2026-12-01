@@ -192,7 +192,10 @@ private slots:
         QCOMPARE(keys(msg::kMoveMediaFolder), QStringLiteral("folder_id,parent_id"));
         QCOMPARE(keys(msg::kSetMediaFolderExpanded), QStringLiteral("expanded,folder_id"));
         QCOMPARE(keys(msg::kCancelImport), QStringLiteral("import_id"));
-        QCOMPARE(changeTypes().size(), 31);
+        // P16 G2: Chat und Hintergrund, Lage und Schriften setzt der Kern
+        QCOMPARE(keys(msg::kAddChatSource), QStringLiteral("overlay_id"));
+        QCOMPARE(keys(msg::kAddBackgroundSource), QStringLiteral("overlay_id"));
+        QCOMPARE(changeTypes().size(), 33);
         QVERIFY(!isChangeType(QStringLiteral("get_overlay")));
         QVERIFY(!isChangeType(QStringLiteral("set_token")));
         // P13: Ereignisse bestellen ist keine Änderung (keine change_result, nichts gespeichert)

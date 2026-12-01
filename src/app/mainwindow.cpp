@@ -1595,6 +1595,14 @@ void MainWindow::refreshProperties()
             page = PropertiesDock::kTextPage;
             hint = QStringLiteral("Text");
             break;
+        case dss::SourceKind::Chat: // P16
+            page = PropertiesDock::kChatPage;
+            hint = QStringLiteral("Chat");
+            break;
+        case dss::SourceKind::Background: // P16
+            page = PropertiesDock::kBackgroundPage;
+            hint = QStringLiteral("Hintergrund");
+            break;
         }
         if (!editingAllowed())
             hint += QStringLiteral(" · nur Anzeige");

@@ -387,7 +387,12 @@ void OverlayServer::handleOverlay(QTcpSocket *socket, Connection &c, const HttpR
         respond(socket, c, request, 405, "text/plain; charset=utf-8", "", kNoStore);
         return;
     }
-    if (rest.isEmpty() || rest == QLatin1String("overlay.js")) {
+    // Dateien der Seite (P16 G2: chat.js und hintergrund.js für die Arten chat und background).
+    // Eigene Pfade der Spuren P16 A (chat-bild/, symbol/) und P16 B (hintergrund/) kommen als je
+    // ein eigener Block nach media/ dazu.
+    static const QStringList pageFiles = {QStringLiteral("overlay.js"), QStringLiteral("chat.js"),
+                                          QStringLiteral("hintergrund.js")};
+    if (rest.isEmpty() || pageFiles.contains(rest)) {
         const QString name = rest.isEmpty() ? QStringLiteral("overlay.html") : rest;
         sendFile(socket, c, request, m_options.webDir + QLatin1Char('/') + name, {}, false);
         return;
@@ -412,7 +417,7 @@ void OverlayServer::handleOverlay(QTcpSocket *socket, Connection &c, const HttpR
         const Overlay *o = m_store->overlay(overlayId);
         bool used = m_live && m_live->usesImage(overlayId, rest);
         for (const Source &s : o->sources)
-            used = used || s.file == rest || (s.kind == SourceKind::Text && s.text.fontFile == rest);
+            used = used || sourceMediaReferences(s).contains(rest);
         if (used && !rest.contains(QLatin1String(".."))) {
             sendFile(socket, c, request, mediaPath(rest), patchesOf(rest), true);
             return;
@@ -771,20 +776,23 @@ QJsonObject OverlayServer::pageData(const QUuid &overlayId)
     QJsonObject media;
     QJsonObject fonts;
     for (const Source &s : o->sources) {
-        if (s.kind == SourceKind::Text) {
-            if (fonts.contains(s.text.fontFile))
-                continue;
-            QFile f(mediaPath(s.text.fontFile));
-            FontLineMetrics m;
-            if (f.open(QIODevice::ReadOnly) && fontLineMetrics(f.readAll(), &m))
-                fonts.insert(s.text.fontFile, QJsonObject{{QStringLiteral("units_per_em"), m.unitsPerEm},
-                                                         {QStringLiteral("ascent"), m.ascent},
-                                                         {QStringLiteral("descent"), m.descent},
-                                                         {QStringLiteral("leading"), m.leading}});
+        if (s.kind == SourceKind::Image || s.kind == SourceKind::Video) {
+            if (!media.contains(s.file))
+                media.insert(s.file, QJsonObject{{QStringLiteral("orientation"), orientationOf(s.file)}});
             continue;
         }
-        if (!media.contains(s.file))
-            media.insert(s.file, QJsonObject{{QStringLiteral("orientation"), orientationOf(s.file)}});
+        // Schriften von Text und Chat (P16 G2: beide Schriften des Chats); Hintergrund hat keine.
+        for (const QString &font : sourceMediaReferences(s)) {
+            if (fonts.contains(font))
+                continue;
+            QFile f(mediaPath(font));
+            FontLineMetrics m;
+            if (f.open(QIODevice::ReadOnly) && fontLineMetrics(f.readAll(), &m))
+                fonts.insert(font, QJsonObject{{QStringLiteral("units_per_em"), m.unitsPerEm},
+                                               {QStringLiteral("ascent"), m.ascent},
+                                               {QStringLiteral("descent"), m.descent},
+                                               {QStringLiteral("leading"), m.leading}});
+        }
     }
     return {{QStringLiteral("overlay"), overlayToJson(*o)},
             {QStringLiteral("media"), media},

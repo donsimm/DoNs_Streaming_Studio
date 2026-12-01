@@ -22,6 +22,8 @@ add_library(dss_app_ui STATIC
   gaugewidget.h gaugewidget.cpp
   canvaswidget.h canvaswidget.cpp
   docks.h docks.cpp
+  chatproperties.h chatproperties.cpp             # P16: Seite «Chat» (Spur A)
+  backgroundproperties.h backgroundproperties.cpp # P16: Seite «Hintergrund» (Spur B)
   panels.h panels.cpp
   dockviews.h dockviews.cpp
   dialogs.h dialogs.cpp

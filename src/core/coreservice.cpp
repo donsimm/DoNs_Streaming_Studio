@@ -1980,6 +1980,22 @@ dss::ChangeResult CoreService::applyChange(const dss::ChangeRequest &r, const Im
         }
         return done(!id.isNull(), error, id);
     }
+    if (is(msg::kAddChatSource)) {
+        // P16 G2: Be Vietnam Pro Regular und SemiBold kommen nach media/. Die Schriften sind klein
+        // (unter 200 KiB), darum ohne den Thread des MediaImporter wie beim Overlay «Chat-Bot».
+        const QUuid id = m_store->addChatSource(r.overlayId, defaultTextFontFile(),
+                                                defaultChatNameFontFile(), &error);
+        if (!id.isNull()) {
+            const Overlay *o = m_store->overlay(r.overlayId);
+            for (const QString &reference : sourceMediaReferences(o->sources.at(sourceIndex(*o, id))))
+                addMediaFont(reference);
+        }
+        return done(!id.isNull(), error, id);
+    }
+    if (is(msg::kAddBackgroundSource)) {
+        const QUuid id = m_store->addBackgroundSource(r.overlayId, &error);
+        return done(!id.isNull(), error, id);
+    }
     if (is(msg::kRemoveSource))
         return done(m_store->removeSource(r.overlayId, r.sourceId, &error), error);
     if (is(msg::kMoveSource))

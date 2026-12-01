@@ -240,6 +240,8 @@ private:
     void onFolderExpanded(QTreeWidgetItem *item, bool expanded);
     void addMediaSource(bool video);
     void addTextSource();
+    // Quelle ohne Datei des Nutzers (Text, seit P16 Chat und Hintergrund); type aus dss::msg
+    void addSourceWithoutFile(const char *type);
     void removeSource(const QUuid &id);
     void renameSource(const QUuid &id);
     void stepSource(const QUuid &id, int step);

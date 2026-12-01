@@ -138,7 +138,7 @@ private slots:
         QString error;
         QVERIFY2(parseHello(o, &back, &error), qPrintable(error));
         QCOMPARE(back, h);
-        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 19); // seit P15 d2 (Kamera-Dienst)
+        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 20); // seit P16 G2 (Chat und Hintergrund)
         QVERIFY(!o.contains(QStringLiteral("data_dir")));
 
         // P09: Datenordner des Kerns für die Dateien der Quellen (nur vom Kern)
@@ -270,6 +270,51 @@ private slots:
                                      &back, &backSizes, &error),
                  qPrintable(error));
         QVERIFY(backSizes.isEmpty());
+    }
+
+    // P16 G2 (Version 20): Overlays mit den Arten chat und background, alle Felder ausser dem
+    // Standard, kommen unverändert durch overlay und overlay_changed.
+    void overlayWithChatAndBackground()
+    {
+        Overlay overlay = sampleOverlay();
+        Source background;
+        background.id = QUuid::fromString(QStringLiteral("0b3c5a8e-7a51-4c55-9f0e-3e1b2a6d4c11"));
+        background.kind = SourceKind::Background;
+        background.name = QStringLiteral("Hintergrund");
+        background.width = 1920;
+        background.height = 1080;
+        background.background = {HueMode::Fixed, 20, 120, 75, false, 30};
+        Source chat;
+        chat.id = QUuid::fromString(QStringLiteral("6f2d9c41-2b8e-4f0a-8d3c-5a7e1b9c0d22"));
+        chat.kind = SourceKind::Chat;
+        chat.name = QStringLiteral("Chat");
+        chat.x = 1400;
+        chat.y = 440;
+        chat.width = 520;
+        chat.height = 640;
+        chat.chat.platforms = ChatPlatforms::Twitch;
+        chat.chat.fontFile = overlay.sources.at(1).text.fontFile;
+        chat.chat.nameFontFile =
+            QStringLiteral("media/1111111111111111111111111111111111111111111111111111111111111111.ttf");
+        chat.chat.fontSize = 32;
+        chat.chat.maxMessages = 12;
+        chat.chat.fadeAfterS = 0;
+        chat.chat.textColor = QStringLiteral("#FF8800CC");
+        chat.chat.shadow = false;
+        chat.chat.platformIcon = false;
+        overlay.sources.prepend(background);
+        overlay.sources.append(chat);
+        for (const char *type : {msg::kOverlay, msg::kOverlayChanged}) {
+            const QJsonObject o = roundTrip(overlayMessage(type, overlay, {}));
+            const QJsonArray sources = o.value(QStringLiteral("overlay")).toObject().value(QStringLiteral("sources")).toArray();
+            QCOMPARE(sources.first().toObject().value(QStringLiteral("kind")).toString(), QStringLiteral("background"));
+            QCOMPARE(sources.last().toObject().value(QStringLiteral("kind")).toString(), QStringLiteral("chat"));
+            Overlay back;
+            MediaSizes sizes;
+            QString error;
+            QVERIFY2(parseOverlayMessage(o, &back, &sizes, &error), qPrintable(error));
+            QCOMPARE(back, overlay);
+        }
     }
 
     void overlayMediaSizesInvalid_data()

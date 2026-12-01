@@ -918,6 +918,51 @@ QUuid OverlayStore::addTextSource(const QUuid &overlayId, const QString &content
     return addPreparedSource(overlayId, source, error);
 }
 
+QUuid OverlayStore::addChatSource(const QUuid &overlayId, const QString &fontFilePath,
+                                  const QString &nameFontFilePath, QString *error)
+{
+    const Overlay *target = overlay(overlayId);
+    if (!target) {
+        *error = unknownOverlay(overlayId);
+        return {};
+    }
+    Source source;
+    source.kind = SourceKind::Chat;
+    source.name = QStringLiteral("Chat");
+    source.chat.fontFile = resolveMedia(fontFilePath, MediaUse::Font, error);
+    if (source.chat.fontFile.isEmpty())
+        return {};
+    source.chat.nameFontFile = resolveMedia(nameFontFilePath, MediaUse::Font, error);
+    if (source.chat.nameFontFile.isEmpty())
+        return {};
+    source.id = QUuid::createUuid();
+    const QRect rect = chatSourceDefaultRect(target->width, target->height);
+    source.x = rect.x();
+    source.y = rect.y();
+    source.width = rect.width();
+    source.height = rect.height();
+    if (!modify(overlayId, [&](Overlay *o) { return dss::addSource(o, source); }, error))
+        return {};
+    return source.id;
+}
+
+QUuid OverlayStore::addBackgroundSource(const QUuid &overlayId, QString *error)
+{
+    Source source;
+    source.kind = SourceKind::Background;
+    source.name = QStringLiteral("Hintergrund");
+    source.id = QUuid::createUuid();
+    // Ganzes Overlay, ganz hinten (Plan P16, Abschnitt 2)
+    const bool ok = modify(overlayId, [&](Overlay *o) {
+        source.width = o->width;
+        source.height = o->height;
+        if (QString e = dss::addSource(o, source); !e.isEmpty())
+            return e;
+        return dss::moveSource(o, source.id, 0);
+    }, error);
+    return ok ? source.id : QUuid();
+}
+
 bool OverlayStore::removeSource(const QUuid &overlayId, const QUuid &sourceId, QString *error)
 {
     return modify(overlayId, [&](Overlay *o) { return dss::removeSource(o, sourceId); }, error);

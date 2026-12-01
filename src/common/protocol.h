@@ -57,8 +57,10 @@ namespace dss {
 // 18 seit P14 e2-2: Chat senden aus dem Fenster (chat_send, actionprotocol.h)
 // 19 seit P15 d2: Kamera-Dienst (camera_service, camera_event, camera_call, camera_result in
 //   cameraprotocol.h; settings und update_settings mit camera_*)
+// 20 seit P16 G2: Overlays im Format 6 (Arten chat und background), add_chat_source und
+//   add_background_source
 // (Begründung: docs/08-kern-schnittstelle.md, «Version»).
-inline constexpr int kProtocolVersion = 19;
+inline constexpr int kProtocolVersion = 20;
 // Längste erlaubte Zeile (ohne Zeilenende). Längere Zeilen beenden die Verbindung.
 inline constexpr qsizetype kMaxMessageBytes = 16 * 1024 * 1024;
 
@@ -93,6 +95,8 @@ inline constexpr char kSetFolderExpanded[] = "set_folder_expanded";
 inline constexpr char kAddImageSource[] = "add_image_source";
 inline constexpr char kAddVideoSource[] = "add_video_source";
 inline constexpr char kAddTextSource[] = "add_text_source";
+inline constexpr char kAddChatSource[] = "add_chat_source";             // P16 G2
+inline constexpr char kAddBackgroundSource[] = "add_background_source"; // P16 G2
 inline constexpr char kRemoveSource[] = "remove_source";
 inline constexpr char kMoveSource[] = "move_source";
 inline constexpr char kUpdateSource[] = "update_source";

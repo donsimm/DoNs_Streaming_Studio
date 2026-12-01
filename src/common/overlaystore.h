@@ -203,6 +203,12 @@ public:
                          const QString &sourceName = QString());
     QUuid addTextSource(const QUuid &overlayId, const QString &content,
                         const QString &fontFilePath, QString *error);
+    // P16 G2: Chat mit Standardlage (chatSourceDefaultRect), zuoberst; die Schriften sind Pfade
+    // oder Verweise "media/…" wie bei addTextSource. Name «Chat».
+    QUuid addChatSource(const QUuid &overlayId, const QString &fontFilePath,
+                        const QString &nameFontFilePath, QString *error);
+    // P16 G2: Hintergrund über das ganze Overlay an Stelle 0 (ganz hinten). Name «Hintergrund».
+    QUuid addBackgroundSource(const QUuid &overlayId, QString *error);
     bool removeSource(const QUuid &overlayId, const QUuid &sourceId, QString *error);
     bool moveSourceForward(const QUuid &overlayId, const QUuid &sourceId, QString *error);
     bool moveSourceBackward(const QUuid &overlayId, const QUuid &sourceId, QString *error);

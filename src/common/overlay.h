@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QList>
+#include <QRect>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -225,5 +226,11 @@ std::optional<QSize> originalSize(const Source &source, const MediaSizes &sizes)
 // Dateien in media/, auf die eine Quelle verweist (P16): Text die Schrift, Bild und Video die
 // Datei, Chat beide Schriften (ohne doppelte), Hintergrund keine.
 QStringList sourceMediaReferences(const Source &source);
+
+// Standardlage eines neuen Chats (P16, Plan Abschnitt 2): rechts unten 520 × 640; ist das Overlay
+// schmaler oder niedriger, die halbe Breite (rechts) und die ganze Höhe.
+inline constexpr int kChatDefaultWidth = 520;
+inline constexpr int kChatDefaultHeight = 640;
+QRect chatSourceDefaultRect(int overlayWidth, int overlayHeight);
 
 } // namespace dss

@@ -31,6 +31,7 @@ if(DSS_CORE_OVERLAY_SERVER)
   if(DSS_INSTALLED_EDITION)
     set(DSS_WEB_DIR "${DSS_INSTALL_FULL_SHARE_DIR}/web")
     install(FILES ${PROJECT_SOURCE_DIR}/web/overlay.html ${PROJECT_SOURCE_DIR}/web/overlay.js
+                  ${PROJECT_SOURCE_DIR}/web/chat.js ${PROJECT_SOURCE_DIR}/web/hintergrund.js
             DESTINATION ${DSS_INSTALL_SHARE_DIR}/web)
   else()
     set(DSS_WEB_DIR "${PROJECT_SOURCE_DIR}/web")

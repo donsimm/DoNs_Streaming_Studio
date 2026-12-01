@@ -77,6 +77,8 @@ const FontFace *fontFaceForFile(const QList<FontFace> &faces, const QString &fil
 QString builtinFontDir();
 // Standardschrift neuer Textquellen (E-11): Be Vietnam Pro Regular.
 QString defaultTextFontFile();
+// Schrift der Namen in neuen Chat-Quellen (P16, Plan Abschnitt 2): Be Vietnam Pro SemiBold.
+QString defaultChatNameFontFile();
 // Alle Schriftdateien (ttf, otf) eines Ordners, nach Name sortiert.
 QStringList fontFilesIn(const QString &dir);
 

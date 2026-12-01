@@ -13,6 +13,7 @@
 #include "coresettings.h"
 #include "datalock.h"
 #include "eventtypes.h"
+#include "fontcatalog.h"
 #include "overlaylive.h"
 #include "overlaystore.h"
 #if DSS_MEDIA_SIZE
@@ -110,6 +111,7 @@ const char *const kUsageTemplate =
     "  quelle-bild ADRESSE DATEI\n"
     "  quelle-video ADRESSE DATEI [--wiederholen] [--am-ende-anhalten]\n"
     "  quelle-text ADRESSE TEXT SCHRIFTDATEI\n"
+    "  quelle-neu ADRESSE --art chat|hintergrund\n"
     "  quelle-geometrie ADRESSE NR X Y BREITE HOEHE DREHUNG [--waagrecht-gespiegelt]\n"
     "                   [--senkrecht-gespiegelt]\n"
     "  medien-liste\n"
@@ -145,6 +147,8 @@ const char *const kUsageTemplate =
     "--wiederholen: Video am Ende wieder von vorne (ohne: nicht wiederholen).\n"
     "--am-ende-anhalten: letztes Bild am Ende stehen lassen (ohne beides: Quelle wird leer).\n"
     "quelle-bild und quelle-video: Grösse der Quelle = Grösse der Datei (Video: erstes Bild).\n"
+    "quelle-neu --art chat: rechts unten 520x640 (kleinere Overlays: halbe Breite, ganze Höhe);\n"
+    "--art hintergrund: ganzes Overlay, ganz hinten.\n"
     "NR: Nummer der Quelle aus quelle-liste (1 = ganz hinten).\n"
     "DREHUNG: Grad mit höchstens einer Nachkommastelle, 0 bis 359.9 (zum Beispiel 12.5).\n"
     "--waagrecht-gespiegelt, --senkrecht-gespiegelt: Inhalt im Kasten spiegeln (ohne: nicht\n"
@@ -232,6 +236,7 @@ struct Arguments
     bool count = false;          // P14 b3: variablen --zaehlen
     bool importFinal = false;    // P14 z1b: zuschauer-import --endgueltig
     bool importOverwrite = false; // P14 z1b: zuschauer-import --ueberschreiben
+    std::optional<QString> sourceKind; // P16 G2: quelle-neu --art chat|hintergrund
     QStringList positional; // Befehl und seine Argumente
 };
 
@@ -287,6 +292,12 @@ bool parseArguments(const QStringList &args, Arguments *result, QString *error)
                     return false;
                 }
             }
+        } else if (a == QLatin1String("--art")) {
+            if (i + 1 >= args.size()) {
+                *error = QStringLiteral("--art braucht chat oder hintergrund.");
+                return false;
+            }
+            result->sourceKind = args.at(++i);
         } else if (a == QLatin1String("--folgen")) {
             result->follow = true;
         } else if (a == QLatin1String("--echt")) {
@@ -397,6 +408,8 @@ public:
         if (command != QLatin1String("quelle-geometrie") && (m_args.flipHorizontal || m_args.flipVertical))
             return usage(QStringLiteral("--waagrecht-gespiegelt und --senkrecht-gespiegelt gelten nur für "
                                         "quelle-geometrie."));
+        if (command != QLatin1String("quelle-neu") && m_args.sourceKind)
+            return usage(QStringLiteral("--art gilt nur für quelle-neu."));
         if (m_args.liveHide || m_args.liveToggle || m_args.liveDurationMs || m_args.liveText || m_args.liveImage)
             return usage(QStringLiteral("--verstecken, --umschalten, --dauer, --text und --bild gelten nur für "
                                         "live-zeigen."));
@@ -420,6 +433,8 @@ public:
             {"quelle-text", 3, [this](const QStringList &x) { return addText(x); }},
             {"quelle-geometrie", 7, [this](const QStringList &x) { return setGeometry(x); }},
             {"medien-liste", 0, [this](const QStringList &) { return listMedia(); }},
+            // P16 G2
+            {"quelle-neu", 1, [this](const QStringList &x) { return addKindSource(x); }},
         };
         for (const Command &c : commands) {
             if (command == QLatin1String(c.name)) {
@@ -661,9 +676,11 @@ private:
         const dss::Overlay *o = m_store->overlay(overlayId);
         const int index = dss::sourceIndex(*o, sourceId);
         const dss::Source &s = o->sources.at(index);
-        const QString file = s.kind == dss::SourceKind::Text ? s.text.fontFile : s.file;
-        out() << QStringLiteral("Quelle %1 «%2» (%3) hinzugefügt, Datei %4")
-                     .arg(index + 1).arg(s.name, dss::sourceKindName(s.kind), file);
+        // P16: Chat hat zwei Schriften, Hintergrund keine Datei
+        const QStringList files = dss::sourceMediaReferences(s);
+        out() << QStringLiteral("Quelle %1 «%2» (%3) hinzugefügt").arg(index + 1).arg(s.name, dss::sourceKindName(s.kind));
+        if (!files.isEmpty())
+            out() << QStringLiteral(", Datei %1").arg(files.join(QStringLiteral(", ")));
         if (s.kind == dss::SourceKind::Video)
             out() << QStringLiteral(", Wiederholen %1, Am Ende anhalten %2")
                          .arg(yesNo(s.loop), yesNo(s.holdAtEnd));
@@ -700,6 +717,27 @@ private:
             return fail(error);
         const QUuid overlayId = o->id;
         const QUuid sourceId = m_store->addTextSource(overlayId, a.at(1), a.at(2), &error);
+        if (sourceId.isNull())
+            return fail(error);
+        return printAdded(overlayId, sourceId);
+    }
+
+    // P16 G2: quelle-neu ADRESSE --art chat|hintergrund, Standardlage wie im Fenster; der Chat
+    // bekommt Be Vietnam Pro Regular und SemiBold in media/.
+    int addKindSource(const QStringList &a)
+    {
+        const QString kind = m_args.sourceKind.value_or(QString());
+        if (kind != QLatin1String("chat") && kind != QLatin1String("hintergrund"))
+            return usage(QStringLiteral("quelle-neu braucht --art chat oder --art hintergrund."));
+        QString error;
+        const dss::Overlay *o = find(a.at(0), &error);
+        if (!o)
+            return fail(error);
+        const QUuid overlayId = o->id;
+        const QUuid sourceId = kind == QLatin1String("chat")
+                                   ? m_store->addChatSource(overlayId, dss::defaultTextFontFile(),
+                                                            dss::defaultChatNameFontFile(), &error)
+                                   : m_store->addBackgroundSource(overlayId, &error);
         if (sourceId.isNull())
             return fail(error);
         return printAdded(overlayId, sourceId);

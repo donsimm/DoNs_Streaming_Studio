@@ -261,6 +261,12 @@ void SourceRenderer::paint(QPainter *painter, const dss::Overlay &overlay,
         case dss::SourceKind::Text:
             drawText(painter, s);
             break;
+        case dss::SourceKind::Chat:
+            m_chat.paint(painter, s);
+            break;
+        case dss::SourceKind::Background:
+            m_background.paint(painter, s);
+            break;
         }
         painter->restore();
     }
