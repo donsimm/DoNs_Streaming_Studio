@@ -439,6 +439,7 @@ function connect() {
     live = noLive; // neue Verbindung: Laufzustand kommt neu (oder gar nicht)
   });
   source.addEventListener('overlay', (event) => apply(JSON.parse(event.data)));
+  source.addEventListener('chat', (event) => window.dssChat.update(JSON.parse(event.data))); // P16 A7
   source.addEventListener('live', (event) => {
     live = JSON.parse(event.data);
     window.dssState.live += 1;

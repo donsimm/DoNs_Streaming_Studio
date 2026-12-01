@@ -11,6 +11,13 @@
 // WebM nicht stimmt (Punkt 80).
 // laufzustand (P14 d): Overlay «Laufzustand» mit Laufzustand vom Kern (Platzhalter im Text, Text
 // gezeigt, Bild ersetzt, Bild versteckt), Seite gegen Editor mit den Grenzen je Quellenart.
+// chat (P16 A7): Overlay «Chat» mit zwei Chat-Quellen (mit und ohne Schatten, nie ausblenden), drei
+// Nachrichten über test_event (--testereignisse): Umlaute und Umbruch, Twitch-Emote zweimal und ein
+// langes Wort, GIF in eigener Zeile. Emote und GIF kommen vom Emote-Stub (--emote-testserver, nie
+// echtes Netz; Bilder selbst gemacht, GIF mit einem Bild = festes Bild, K-05), die Symbole sind die
+// Testsymbole aus tests/daten/chat/ (Ordner symbole des Nutzers im Test, keine Markenlogos). Festes
+// Alter: nach dem Einblenden; der Editor zeichnet mit fester Uhr. Emoji sind ausgenommen (Plan 4.4).
+// Dazu zwei absichtliche Fehler (Schatten fehlt, 1 Pixel verschoben) mit mindestens dem Doppelten.
 //
 // Chromium läuft in einem echten X11-Fenster ausserhalb des Bildschirms, ohne Fenstermanager und
 // ohne Fokus (wie P02, M2 «ausserhalb»; Regel 6). Abgriff wie tst_browserquelle.
@@ -48,6 +55,9 @@
 //   QWebSocketHandshakeOptions https://doc.qt.io/qt-6.8/qwebsockethandshakeoptions.html
 
 #include "bildvergleich.h"
+#include "chatlayout.h"
+#include "emotestub.h"
+#include "emotetestbilder.h"
 #include "coreclient.h"
 #include "coresession.h"
 #include "coresettings.h"
@@ -70,7 +80,11 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
 #include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QPainter>
 #include <QProcess>
 #include <QQuickWidget>
 #include <QRandomGenerator>
@@ -138,6 +152,8 @@ const QHash<QString, Limit> kKindLimits = {
     {QStringLiteral("Bild"), {1.5, 4, 13}},  // gemessen 1.124 (verkleinert), 2, 10.00 % (gedreht 12.5°)
     {QStringLiteral("Text"), {1.9, 2, 21}},  // 1.466 (Gesamt, Text rechts), 0, 16.73 % (Be Vietnam Pro gedreht)
     {QStringLiteral("Video"), {1.6, 6, 7}},  // 1.250 (bildwechsel.mp4), 4, 5.37 % (Gesamt, Video BT.709 1280x720)
+    // P16 A7, gemessen am 2026-12-01 (Bericht A7, Rückmeldung an Lotse), gleiche Reserve:
+    {QStringLiteral("Chat"), {2.1, 12, 19}},  // 1.640 (ohne Schatten), 9 (mit Schatten), 14.44 % (ohne Schatten)
 };
 
 // Bekannte Werte je Fall («Overlay|Bereich»), ebenfalls aus den 30 Läufen mit derselben Reserve:
@@ -172,6 +188,7 @@ const QHash<QString, Limit> kKnown = {
     {QStringLiteral("Videofarbe|ganzes Overlay"), {2.1, 88, 10}},            // 1.607, 70, 7.34 %
     {QStringLiteral("WebM|ganzes Overlay"), {1.7, 49, 29}},                  // 1.295, 39, 22.60 %
     {QStringLiteral("Gesamt|ganzes Overlay"), {0.8, 49, 6}},                 // 0.618, 39, 4.73 %
+    {QStringLiteral("Chat|ganzes Overlay"), {2.0, 12, 18}},                  // 1.524, 9, 14.01 % (P16 A7)
 };
 
 // Nur notieren (Entscheid des Nutzers 2026-11-08): HEVC spielt kein Browser ab, ohne Grenze.
@@ -196,7 +213,106 @@ struct TestOverlay
     QList<Region> oriented; // Ausrichtung ablesen: Viertel rot, grün, blau, gelb
     QRect lastFrame;        // K-05: bildwechsel.mp4, letztes Bild Grau 128
     bool live = false;      // P14 d: nur in laufzustand(), mit Laufzustand gezeichnet
+    bool chat = false;      // P16 A7: nur in chat(), mit Nachrichten vom Kern
 };
+
+// P16 A7: Bilder des Chats. Adressen wie die echten (der Kern leitet sie mit --emote-testserver zum
+// Stub um); das Twitch-Emote 25 statisch wie in tst_kernchat.
+const QString kChatEmoteUrl = QStringLiteral("https://static-cdn.jtvnw.net/emoticons/v2/25/static/dark/1.0");
+const QString kChatGifUrl = QStringLiteral("https://media4.giphy.com/media/dsstest/giphy.gif?cid=a&ct=g");
+
+// Test-Emote 56x56: oranger Kreis mit weichem Rand und weissem Quadrat auf durchsichtigem Grund
+QByteArray chatEmotePng()
+{
+    QImage image(56, 56, QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(255, 136, 0));
+    p.drawEllipse(QRectF(2, 2, 52, 52));
+    p.setBrush(Qt::white);
+    p.drawRect(QRectF(20, 20, 16, 16));
+    p.end();
+    return encode(image, "png");
+}
+
+// Bilder für den Zeichner des Editors: dieselben Bytes wie beim Stub, dekodiert (GIF: erstes Bild)
+class ChatImages final : public ChatImageSource
+{
+public:
+    void add(const QString &url, const QByteArray &bytes)
+    {
+        m_images.insert(url, QImage::fromData(bytes).convertToFormat(QImage::Format_ARGB32_Premultiplied));
+    }
+    bool has(const QString &url) const { return m_images.contains(url); }
+    const QImage *chatFrame(const QString &url, qint64) const override
+    {
+        const auto it = m_images.constFind(url);
+        return it == m_images.constEnd() || it->isNull() ? nullptr : &*it;
+    }
+    bool chatAnimated(const QString &) const override { return false; }
+
+private:
+    QHash<QString, QImage> m_images;
+};
+
+// Pfad der Anfrage beim Stub für eine echte Adresse (wie tst_kernchat)
+QByteArray stubRoute(const emotestub::HttpStub &stub, const QUrl &real)
+{
+    return stub.endpoints().map(real).toEncoded(QUrl::RemoveScheme | QUrl::RemoveAuthority);
+}
+
+QJsonObject chatFragment(const QString &type, const QString &text, const QJsonObject &extra = {})
+{
+    QJsonObject o{{QStringLiteral("type"), type}, {QStringLiteral("text"), text}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        o.insert(it.key(), it.value());
+    return o;
+}
+
+QJsonObject chatEmoteFragment()
+{
+    return chatFragment(QStringLiteral("emote"), QStringLiteral("Kappa"),
+                        {{QStringLiteral("emote_id"), QStringLiteral("25")},
+                         {QStringLiteral("emote_format"), QJsonArray{QStringLiteral("static")}}});
+}
+
+// twitch.chat_message mit allen Feldern der Typenliste (eventtypes.h, wie tst_kernchat); nur
+// erfundene Namen
+QJsonObject chatMessageEvent(const QString &messageId, const QString &userId, const QString &name, const QString &color,
+                             const QJsonArray &fragments)
+{
+    QString text;
+    for (const QJsonValue &f : fragments)
+        text += f.toObject().value(QStringLiteral("text")).toString();
+    const QJsonObject data{{QStringLiteral("message_id"), messageId},
+                           {QStringLiteral("user_id"), userId},
+                           {QStringLiteral("user_login"), name.toLower()},
+                           {QStringLiteral("user_name"), name},
+                           {QStringLiteral("text"), text},
+                           {QStringLiteral("fragments"), fragments},
+                           {QStringLiteral("color"), color},
+                           {QStringLiteral("badges"), QJsonArray()},
+                           {QStringLiteral("role"), 1},
+                           {QStringLiteral("is_subscriber"), false},
+                           {QStringLiteral("is_vip"), false},
+                           {QStringLiteral("is_moderator"), false},
+                           {QStringLiteral("is_broadcaster"), false},
+                           {QStringLiteral("is_bot_account"), false},
+                           {QStringLiteral("bits"), 0},
+                           {QStringLiteral("reply_to"), QJsonValue::Null},
+                           {QStringLiteral("reward_id"), QJsonValue::Null},
+                           {QStringLiteral("message_type"), QStringLiteral("text")},
+                           {QStringLiteral("is_highlight"), false},
+                           {QStringLiteral("source_broadcaster_id"), QJsonValue::Null}};
+    return {{QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+            {QStringLiteral("type"), QStringLiteral("twitch.chat_message")},
+            {QStringLiteral("origin"), QStringLiteral("twitch")},
+            {QStringLiteral("time"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+            {QStringLiteral("origin_id"), QString()},
+            {QStringLiteral("data"), data}};
+}
 
 // Absichtlicher Fehler «BT.601 statt BT.709» (deckende Farbe): nach Y'CbCr mit BT.709 und mit BT.601
 // zurück, wie der Editor vor Punkt 79 ein BT.709-Video zeigte. Der Bereich hebt sich auf.
@@ -671,6 +787,12 @@ private:
     QList<QUuid> m_liveSources;
     QString m_liveImageFile; // Verweis «media/…» von einzelheiten.png, ersetzt live das Bild alpha.png
     QRect m_liveHiddenBox;   // Bild, das live versteckt wird
+    // P16 A7, Overlay «Chat»: Quellen (0 mit Schatten, 1 ohne), Datei, Emote-Stub, Bilder des Editors
+    QList<QUuid> m_chatSources;
+    QString m_chatFile;
+    QTemporaryDir m_cache; // XDG_CACHE_HOME des Kerns (Zwischenspeicher emotes-kern)
+    std::unique_ptr<emotestub::HttpStub> m_emotes;
+    ChatImages m_chatImages;
 
     QVariant js(const QString &code)
     {
@@ -888,6 +1010,20 @@ private:
             QVERIFY2(store.setSourceVisible(o->id, m_liveSources.at(1), false, &error), qPrintable(error));
         }
 
+        // P16 A7, Chat: zwei Quellen nebeneinander, hoch genug für alle drei Nachrichten; Schatten und
+        // Ausblenden setzt initTestCase in der Datei (chatFileProperties)
+        create(QStringLiteral("Chat"), QSize(960, 720));
+        o->chat = true;
+        for (const auto &[box, region] : {std::pair{QRect(10, 10, 460, 700), QStringLiteral("mit Schatten")},
+                                          std::pair{QRect(490, 10, 460, 700), QStringLiteral("ohne Schatten")}}) {
+            const QUuid s = store.addChatSource(o->id, kVietnam + QStringLiteral("/BeVietnamPro-Regular.ttf"),
+                                                kVietnam + QStringLiteral("/BeVietnamPro-SemiBold.ttf"), &error);
+            place(s, box);
+            m_chatSources.append(s);
+            o->regions.append({region, QStringLiteral("Chat"), box});
+        }
+        m_chatFile = store.overlayFilePath(o->id);
+
         // Weitere Formate (nur notieren): HEVC in MP4, zur Laufzeit erzeugt, dazu die Vorlage als PNG,
         // damit das Bild nie einfarbig ist, auch wenn kein Zeichner HEVC abspielt. ProRes gibt es nur in
         // MOV; das Studio nimmt es nicht an (nur webm, mp4), geprüft und im Protokoll festgehalten.
@@ -920,6 +1056,54 @@ private:
             QVERIFY2(prores.isNull(), "ProRes (.mov) wird vom Studio angenommen; Overlay «Weitere Formate» nachführen");
             qInfo("ProRes: vom Studio nicht angenommen (nur webm, mp4): %s", qPrintable(error));
         }
+    }
+
+    // P16 A7: Eigenschaften der Chat-Quellen, die das Fenster noch nicht ändern kann (A8), direkt in
+    // der Overlay-Datei vor dem Start des Kerns: nie ausblenden (festes Bild), die zweite ohne Schatten.
+    bool chatFileProperties()
+    {
+        QFile f(m_chatFile);
+        if (!f.open(QIODevice::ReadOnly))
+            return false;
+        QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+        f.close();
+        QJsonArray sources = root.value(QStringLiteral("sources")).toArray();
+        int changed = 0;
+        for (qsizetype i = 0; i < sources.size(); ++i) {
+            QJsonObject s = sources.at(i).toObject();
+            const qsizetype which = m_chatSources.indexOf(QUuid::fromString(s.value(QStringLiteral("id")).toString()));
+            if (which < 0)
+                continue;
+            QJsonObject chat = s.value(QStringLiteral("chat")).toObject();
+            chat.insert(QStringLiteral("fade_after_s"), 0);
+            chat.insert(QStringLiteral("shadow"), which == 0);
+            s.insert(QStringLiteral("chat"), chat);
+            sources.replace(i, s);
+            ++changed;
+        }
+        root.insert(QStringLiteral("sources"), sources);
+        return changed == 2 && f.open(QIODevice::WriteOnly | QIODevice::Truncate)
+               && f.write(QJsonDocument(root).toJson()) > 0;
+    }
+
+    // P16 A7: Editor mit dem Chat-Stand des Kerns und fester Uhr (alle Nachrichten eingeblendet)
+    QImage renderChatEditor(const Overlay &overlay, const QList<ChatSourceInfo> &chat)
+    {
+        qint64 clock = 0;
+        SourceRenderer renderer;
+        renderer.setDataDir(m_client->coreHello().dataDir);
+        ChatRenderer &c = renderer.chatRenderer();
+        c.setDataDir(m_client->coreHello().dataDir);
+        c.setSymbolFiles(QStringLiteral(DSS_TEST_CHAT_DIR "/twitch-farbig.svg"),
+                         QStringLiteral(DSS_TEST_CHAT_DIR "/youtube-farbig.svg"));
+        c.setImages(&m_chatImages);
+        c.setClock([&clock] { return clock; });
+        c.setSources(chat);
+        clock = 10000;
+        renderer.setOverlay(&overlay);
+        if (!QTest::qWaitFor([&] { return renderer.imagesLoaded(); }, 5000))
+            return {};
+        return renderOverlayImage(renderer, overlay);
     }
 
     // Seite geladen: Schriften, Bilder, Videos (mit Bild oder gescheitert)
@@ -1031,8 +1215,33 @@ private slots:
         buildOverlays();
         if (QTest::currentTestFailed())
             return;
+        // P16 A7: Chat-Eigenschaften, leeres Aktionssystem (test_event), Testsymbole als Symbole des
+        // Nutzers (der Kern liefert zuerst diese), Emote-Stub mit Emote und GIF (Listen: 404)
+        QVERIFY(chatFileProperties());
+        QVERIFY(writeEmptyActions(m_data.path()));
+        const QString symbols = m_config.path() + QStringLiteral("/dons-streaming-studio/symbole");
+        QVERIFY(QDir().mkpath(symbols));
+        for (const QString &name : {QStringLiteral("twitch-farbig.svg"), QStringLiteral("youtube-farbig.svg")})
+            QVERIFY(QFile::copy(QStringLiteral(DSS_TEST_CHAT_DIR "/") + name, symbols + QLatin1Char('/') + name));
+        m_emotes = std::make_unique<emotestub::HttpStub>();
+        const QByteArray emote = chatEmotePng();
+        const QByteArray gif = gifWithFrames({{2, 0}}); // ein Bild, grün, 112x56
+        m_emotes->routes.insert(stubRoute(*m_emotes, QUrl(kChatEmoteUrl)), {200, emote, "Content-Type: image/png\r\n"});
+        m_emotes->routes.insert(stubRoute(*m_emotes, QUrl(kChatGifUrl)), {200, gif, "Content-Type: image/gif\r\n"});
+        m_chatImages.add(kChatEmoteUrl, emote);
+        m_chatImages.add(kChatGifUrl, gif);
 
-        m_core = testhelp::startCore(m_data.path(), m_socket, m_config.path());
+        // Eigener Zwischenspeicher nur für den Kern
+        const bool hadCache = qEnvironmentVariableIsSet("XDG_CACHE_HOME");
+        const QByteArray cache = qgetenv("XDG_CACHE_HOME");
+        qputenv("XDG_CACHE_HOME", m_cache.path().toUtf8());
+        m_core = testhelp::startCore(m_data.path(), m_socket, m_config.path(),
+                                     {QStringLiteral("--testereignisse"), QStringLiteral("--emote-testserver"),
+                                      m_emotes->url().toString()});
+        if (hadCache)
+            qputenv("XDG_CACHE_HOME", cache);
+        else
+            qunsetenv("XDG_CACHE_HOME");
         QVERIFY2(waitForLog(m_core.get(), QStringLiteral("Overlay-Server lauscht auf %1:%2").arg(m_home).arg(m_port),
                             &m_coreLog, 8000),
                  qPrintable(m_coreLog));
@@ -1188,7 +1397,7 @@ private slots:
     {
         QTest::addColumn<int>("index");
         for (int i = 0; i < m_overlays.size(); ++i)
-            if (!m_overlays.at(i).live)
+            if (!m_overlays.at(i).live && !m_overlays.at(i).chat)
                 QTest::newRow(qPrintable(m_overlays.at(i).name)) << i;
     }
 
@@ -1429,6 +1638,182 @@ private slots:
 
         QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
                                                  + exceeded.join(QLatin1Char('\n'))));
+    }
+
+    // P16 A7: Chat in beiden Zeichnern gleich (K-07). Drei Nachrichten über test_event; verglichen
+    // wird der fertige Stand (Emote erkannt, GIF mit Grösse aus der Datei, Bilder beim Kern geladen)
+    // nach dem Einblenden. Dazu zwei absichtliche Fehler mit mindestens dem Doppelten der Grenze.
+    void chat()
+    {
+        const auto found = std::find_if(m_overlays.cbegin(), m_overlays.cend(), [](const TestOverlay &t) { return t.chat; });
+        QVERIFY(found != m_overlays.cend());
+        const TestOverlay &o = *found;
+        QCOMPARE(m_chatSources.size(), 2);
+
+        CoreSession session;
+        QString error;
+        QVERIFY2(session.open(m_socket, QStringLiteral("tst_bildvergleich"), &error), qPrintable(error));
+        const QJsonObject gifFragment = chatFragment(QStringLiteral("gif"), QStringLiteral("dsstest"),
+                                                     {{QStringLiteral("gif_id"), QStringLiteral("dsstest")},
+                                                      {QStringLiteral("gif_url"), kChatGifUrl}});
+        const QList<QJsonObject> events = {
+            chatMessageEvent(QStringLiteral("dsstest-1"), QStringLiteral("900000001"), QStringLiteral("Zuschauer_Eins"),
+                             QStringLiteral("#1E90FF"),
+                             {chatFragment(QStringLiteral("text"), QStringLiteral("Hallo zusammen! Wie geht es euch heute? "
+                                                                                  "Grüsse aus Zürich: äöü ÄÖÜ éèà 0123456789"))}),
+            chatMessageEvent(QStringLiteral("dsstest-2"), QStringLiteral("900000002"), QStringLiteral("Zweite_Person"),
+                             QStringLiteral("#B22222"),
+                             {chatFragment(QStringLiteral("text"), QStringLiteral("Schau mal ")), chatEmoteFragment(),
+                              chatFragment(QStringLiteral("text"), QStringLiteral(" Donaudampfschifffahrtsgesellschaftskapitänsmütze ")),
+                              chatEmoteFragment(), chatFragment(QStringLiteral("text"), QStringLiteral(" gut"))}),
+            chatMessageEvent(QStringLiteral("dsstest-3"), QStringLiteral("900000003"), QStringLiteral("GIF_Freund"), QString(),
+                             {chatFragment(QStringLiteral("text"), QStringLiteral("Ein GIF für euch ")), gifFragment})};
+        for (const QJsonObject &e : events) {
+            const auto r = session.actionsRequest(QStringLiteral("test_event"), {{QStringLiteral("event"), e}},
+                                                  QString::fromLatin1(msg::kChangeResult), &error);
+            QVERIFY2(r && r->value(QStringLiteral("ok")).toBool(),
+                     r ? QJsonDocument(*r).toJson(QJsonDocument::Compact).constData() : qPrintable(error));
+        }
+
+        // Fertiger Stand in beiden Quellen
+        const auto chatOf = [&] {
+            QList<ChatSourceInfo> mine;
+            for (const ChatSourceInfo &s : m_client->chatSources())
+                if (s.overlayId == o.id)
+                    mine.append(s);
+            return mine;
+        };
+        const auto settled = [&] {
+            const QList<ChatSourceInfo> mine = chatOf();
+            if (mine.size() != 2)
+                return false;
+            for (const ChatSourceInfo &s : mine) {
+                if (s.messages.size() != 3 || s.messages.last().gifs.size() != 1)
+                    return false;
+                const ChatGifInfo &g = s.messages.last().gifs.first();
+                if (std::abs(g.width - 2 * g.height) > 0.5) // 112x56 aus dem Kopf der Datei
+                    return false;
+                int emotes = 0;
+                for (const ChatLineInfo &l : s.messages.at(1).lines)
+                    for (const ChatRunInfo &r : l.runs)
+                        emotes += s.images.value(r.emote) == kChatEmoteUrl ? 1 : 0;
+                if (emotes != 2)
+                    return false;
+            }
+            return true;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(settled(), 10000);
+        const QList<ChatSourceInfo> chat = chatOf();
+        for (const ChatSourceInfo &s : chat)
+            for (const QString &url : s.images)
+                QVERIFY2(m_chatImages.has(url), qPrintable(url));
+
+        // Bilder beim Kern geladen, bevor die Seite sie holt
+        const QString url = urlOf(o.id);
+        QVERIFY(!url.isEmpty());
+        const QString base = url.endsWith(QLatin1Char('/')) ? url : url + QLatin1Char('/');
+        QNetworkAccessManager nam;
+        nam.setProxy(QNetworkProxy::NoProxy);
+        const auto status = [&](const QString &key) {
+            std::unique_ptr<QNetworkReply> reply(nam.head(QNetworkRequest(QUrl(base + QStringLiteral("chat-bild/") + key))));
+            static_cast<void>(QTest::qWaitFor([&] { return reply->isFinished(); }, 3000));
+            return reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        };
+        for (const QString &key : chat.first().images.keys())
+            QTRY_COMPARE_WITH_TIMEOUT(status(key), 200, 5000);
+
+        // Seite
+        m_view->setGeometry(3840, 0, o.size.width(), o.size.height());
+        QSignalSpy loaded(m_view.get(), &QWebEngineView::loadFinished);
+        m_view->load(QUrl(url));
+        QVERIFY(loaded.wait(15000));
+        QVERIFY2(QTest::qWaitFor([&] {
+            return js(QStringLiteral("!!window.dssState && window.dssState.chat >= 1 && window.dssChat.ready()"
+                                     " && [...document.fonts].every(f => f.status === 'loaded')")).toBool();
+        }, 15000), "Chat der Seite nicht fertig");
+        const QString texts = js(QStringLiteral("[...document.querySelectorAll('#overlay text')].map(t => t.textContent).join('|')")).toString();
+        for (const char *name : {"Zuschauer_Eins", "Zweite_Person", "GIF_Freund"})
+            QVERIFY2(texts.count(QLatin1String(name)) == 2, qPrintable(texts));
+        // je Quelle zwei Emotes, ein GIF, drei Symbole
+        QCOMPARE(js(QStringLiteral("document.querySelectorAll('#overlay image').length")).toInt(), 12);
+        // Reserve beim Umbruch (A4, kWrapReserve): Chromium zeichnet jedes Textstück höchstens so viel
+        // breiter als der Kern rechnet, wie die Reserve deckt
+        const double wider = js(QStringLiteral("Math.max(...[...document.querySelectorAll('#overlay text')]"
+                                               ".filter(t => t.dssWidth > 0).map(t => t.getComputedTextLength() / t.dssWidth))")).toDouble();
+        qInfo("Chat: Textstücke in Chromium höchstens %.2f %% breiter als im Kern (Reserve deckt %.2f %%)",
+              (wider - 1) * 100, (1 / chatlayout::kWrapReserve - 1) * 100);
+        QVERIFY(wider > 0.9 && wider <= 1 / chatlayout::kWrapReserve);
+        QTest::qWait(300);
+        const QImage page = grab();
+        QCOMPARE(page.size(), o.size);
+        const QString reports = js(QStringLiteral("window.dssState.reports.join(' | ')")).toString();
+        QVERIFY2(reports.isEmpty(), qPrintable(reports));
+
+        // Editor
+        m_client->requestOverlay(o.id);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->overlay(o.id).has_value(), 5000);
+        const Overlay overlay = *m_client->overlay(o.id);
+        const QImage editor = renderChatEditor(overlay, chat);
+        QCOMPARE(editor.size(), o.size);
+
+        save(page, QStringLiteral("chat-seite.png"));
+        save(editor, QStringLiteral("chat-editor.png"));
+        save(bv::differenceImage(page, editor, bv::edgeMask(page, editor)), QStringLiteral("chat-differenz.png"));
+        QStringList exceeded;
+        record(QStringLiteral("Seite–Editor"), o, page, editor, &exceeded);
+
+        // OBS (Testserver: das Bild der Seite wie in overlays())
+        if (m_obs) {
+            if (m_fakeObs) {
+                QBuffer buffer(&m_fakeObs->screenshotPng);
+                m_fakeObs->screenshotPng.clear();
+                QVERIFY(buffer.open(QIODevice::WriteOnly) && bv::toObsScreenshot(page).save(&buffer, "PNG"));
+            }
+            QVERIFY2(m_obs->show(url, o.size, &error), qPrintable(error));
+            const QImage obs = m_obs->stableScreenshot(m_fakeObs ? 0 : 2000, 30000, &error);
+            QVERIFY2(!obs.isNull(), qPrintable(error));
+            QCOMPARE(obs.size(), o.size);
+            save(obs, QStringLiteral("chat-obs.png"));
+            const bool opaque = bv::fullyOpaque(obs);
+            record(m_obsLabel + QStringLiteral("–Editor"), o, obs, opaque ? bv::onBlack(editor) : editor);
+            record(m_obsLabel + QStringLiteral("–Seite"), o, obs, opaque ? bv::onBlack(page) : page);
+        }
+        QVERIFY(m_recorder.flush());
+
+        // Absichtliche Fehler im Editor gegen dieselbe Seite
+        const auto faulty = [&](int which, const std::function<void(Source &)> &change) {
+            Overlay copy = overlay;
+            for (Source &s : copy.sources)
+                if (s.id == m_chatSources.at(which))
+                    change(s);
+            return renderChatEditor(copy, chat);
+        };
+        const QList<std::tuple<QString, QString, QImage>> faults = {
+            {QStringLiteral("Schatten fehlt"), QStringLiteral("mit Schatten"), faulty(0, [](Source &s) { s.chat.shadow = false; })},
+            {QStringLiteral("Chat 1 Pixel verschoben"), QStringLiteral("ohne Schatten"), faulty(1, [](Source &s) { s.y += 1; })}};
+        QStringList tooSmall;
+        for (const auto &[name, regionName, image] : faults) {
+            QVERIFY2(!image.isNull(), qPrintable(name));
+            const auto region = std::find_if(o.regions.cbegin(), o.regions.cend(), [&](const Region &r) { return r.name == regionName; });
+            QVERIFY(region != o.regions.cend());
+            const Limit *l = limitFor(o.name, region->name, region->kind);
+            if (!l) {
+                exceeded << QStringLiteral("%1 | %2: keine Grenze festgelegt").arg(o.name, region->name);
+                continue;
+            }
+            const bv::Measure m = bv::measure(page, image, bv::edgeMask(page, image), region->rect);
+            const double times = ratio(m, *l);
+            qInfo("Absichtlicher Fehler %-28s | %s | %s: %s (%s) → %.1f-fach", qPrintable(name), qPrintable(o.name),
+                  qPrintable(region->name), qPrintable(measureText(m)), qPrintable(limitText(*l)), times);
+            save(bv::differenceImage(page, image, bv::edgeMask(page, image)),
+                 QStringLiteral("fehler-%1.png").arg(name.toLower().replace(QLatin1Char(' '), QLatin1Char('-'))));
+            if (times < 2.0)
+                tooSmall << QStringLiteral("%1: %2-fach").arg(name).arg(times, 0, 'f', 1);
+        }
+        QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
+                                                 + exceeded.join(QLatin1Char('\n'))));
+        QVERIFY2(tooSmall.isEmpty(), qPrintable(QStringLiteral("Fehler erreicht nicht das Doppelte der Grenze: ")
+                                                 + tooSmall.join(QStringLiteral(", "))));
     }
 
     // Absichtliche Fehler (Plan P11, Abschnitt 4): Der Editor wird absichtlich falsch gezeichnet

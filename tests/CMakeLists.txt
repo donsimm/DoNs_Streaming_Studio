@@ -623,3 +623,9 @@ if(DSS_BUILD_APP AND DSS_APP_RENDERER)
   add_test(NAME tst_chatzeichner COMMAND tst_chatzeichner)
   set_tests_properties(tst_chatzeichner PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+# A7: Bildvergleich «Chat» (tst_bildvergleich, oben): Testsymbole und Emote-Stub
+if(TARGET tst_bildvergleich)
+  target_compile_definitions(tst_bildvergleich PRIVATE
+    DSS_TEST_CHAT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/chat"
+    DSS_TEST_EMOTES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/emotes")
+endif()

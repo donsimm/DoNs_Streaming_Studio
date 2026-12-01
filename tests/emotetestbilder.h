@@ -28,11 +28,11 @@ inline QByteArray filled(int width, int height, Qt::GlobalColor color, const cha
     return encode(image, format);
 }
 
-// GIF89a mit zwei Bildern 112x56, Endlosschleife (NETSCAPE2.0): Bild 1 rot, 20 cs (200 ms),
-// Bild 2 blau, 0 cs (gilt als 100 ms). Das LZW schreibt vor je zwei Pixeln einen Clear-Code,
-// so bleibt die Codebreite bei 3 Bit und es braucht keine Tabelle.
+// GIF89a 112x56, Endlosschleife (NETSCAPE2.0), je Bild (Farbe, Dauer in cs) einfarbig; Farben 0 rot,
+// 1 blau, 2 grün, 3 schwarz. Das LZW schreibt vor je zwei Pixeln einen Clear-Code, so bleibt die
+// Codebreite bei 3 Bit und es braucht keine Tabelle.
 // Quelle: https://www.w3.org/Graphics/GIF/spec-gif89a.txt (Abschnitte 18, 20, 22, 23, 24, Anhang F)
-inline QByteArray twoFrameGif()
+inline QByteArray gifWithFrames(const QList<std::pair<int, int>> &frames)
 {
     constexpr int width = 112;
     constexpr int height = 56;
@@ -87,8 +87,14 @@ inline QByteArray twoFrameGif()
     gif.append("\x81\x00\x00", 3); // globale Farbtabelle mit 4 Einträgen
     gif.append("\xFF\x00\x00" "\x00\x00\xFF" "\x00\xFF\x00" "\x00\x00\x00", 12);
     gif.append("\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00", 19);
-    frame(gif, 0, 20);
-    frame(gif, 1, 0);
+    for (const auto &[colorIndex, delayCs] : frames)
+        frame(gif, colorIndex, delayCs);
     gif.append('\x3B');
     return gif;
+}
+
+// Zwei Bilder: rot 20 cs (200 ms), blau 0 cs (gilt als 100 ms)
+inline QByteArray twoFrameGif()
+{
+    return gifWithFrames({{0, 20}, {1, 0}});
 }

@@ -32,7 +32,8 @@ inline constexpr int kGifLines = 4;                // GIF-Zeile: höchstens 4 Ze
 // über den Rand gehen. Gemessen in tst_chatumbruch::qtDeviation (Qt 6.8.2, QFontMetricsF ohne
 // Hinting wie der Editor, Be Vietnam Pro Regular und SemiBold, 12 bis 120 px, 2026-12-01): Qt
 // zeichnet höchstens 1,06 % breiter als der Kern (Kerning, «WWW…» bei 120 px), meist schmaler
-// (bis −4,1 %). 0,97 deckt bis 3,09 %; der Rest bleibt für Chromium (A7 misst es dort).
+// (bis −4,1 %). 0,97 deckt bis 3,09 %. Chromium (Qt WebEngine 6.8.2, web/chat.js) zeichnet die
+// Textstücke des Bildvergleichs «Chat» höchstens 0,01 % breiter (tst_bildvergleich, 2026-12-01).
 inline constexpr double kWrapReserve = 0.97;
 inline constexpr char16_t kEllipsis = u'…';
 // P16 A6: Zeichner. Die Datei youtube-farbig.svg enthält den Schutzraum (viewBox 602,187 ×
