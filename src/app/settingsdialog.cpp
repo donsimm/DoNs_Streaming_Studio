@@ -265,6 +265,8 @@ void SettingsDialog::createColorVoteSection(QFormLayout *form)
     keepValueVisible(m_colorVoteCost);
     auto *costHint = new QLabel(QStringLiteral("gilt auch auf Twitch, sobald du «OK» drückst"), this);
     costHint->setObjectName(QStringLiteral("hintLabel"));
+    costHint->setWordWrap(true);
+    costHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto *costRow = new QHBoxLayout;
     costRow->addWidget(m_colorVoteCost);
     costRow->addWidget(costHint, 1);
@@ -280,7 +282,7 @@ void SettingsDialog::createColorVoteSection(QFormLayout *form)
     keepValueVisible(m_colorVoteHalfLife);
     form->addRow(QStringLiteral("Halbwertszeit"), m_colorVoteHalfLife);
 
-    // Zustand links, Knopf rechts wie die Zeile «Passwort». Platz für zwei Zeilen von Anfang an,
+    // Zustand links, Knopf rechts wie die Zeile «Passwort». Platz für drei Zeilen von Anfang an,
     // damit das Setzen des Textes das Layout nicht ändert (Regel 9).
     const auto stateRow = [this, form](const QString &label, QLabel **state, const QString &stateName,
                                        QPushButton **button, const QString &buttonText, const QString &buttonName) {
@@ -289,7 +291,7 @@ void SettingsDialog::createColorVoteSection(QFormLayout *form)
         (*state)->setProperty("controlKey", stateName); // für tst_fensterbearbeiten, objectName ist #hintLabel
         (*state)->setWordWrap(true);
         (*state)->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-        (*state)->setFixedHeight(fontMetrics().lineSpacing() * 2);
+        (*state)->setFixedHeight(fontMetrics().lineSpacing() * 3);
         *button = new QPushButton(buttonText, this);
         (*button)->setObjectName(buttonName);
         (*button)->setAutoDefault(false);
@@ -313,7 +315,7 @@ void SettingsDialog::createColorRewards()
     if (!vote || !info)
         return;
     // Kosten aus dem Kern: eine noch nicht mit «OK» bestätigte Eingabe gilt erst danach.
-    if (!confirm(this, QStringLiteral("Belohnungen anlegen"),
+    if (!confirm(this, QStringLiteral("Belohnungen anlegen?"),
                  dss::colorRewardsCreateQuestion(*vote, info->settings.colorVoteCost), QStringLiteral("Anlegen"),
                  QStringLiteral("Abbrechen")))
         return;
@@ -324,7 +326,7 @@ void SettingsDialog::createColorRewards()
 
 void SettingsDialog::resetColorVote()
 {
-    if (!confirm(this, QStringLiteral("Abstimmung zurücksetzen"), dss::colorVoteResetQuestion(),
+    if (!confirm(this, QStringLiteral("Abstimmung zurücksetzen?"), dss::colorVoteResetQuestion(),
                  QStringLiteral("Zurücksetzen"), QStringLiteral("Abbrechen")))
         return;
     m_problem->clear();

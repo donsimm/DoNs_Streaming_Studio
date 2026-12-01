@@ -95,14 +95,14 @@ BackgroundPropertiesPage createBackgroundPage(QStackedWidget *pages)
     g->addWidget(new QLabel(QStringLiteral("Jetzt"), page), 7, 0);
     g->addWidget(r.now, 7, 1, 1, 2);
 
-    // Hinweis zu den Bildern (#hintLabel, gelb über state), zwei Zeilen immer reserviert.
+    // Hinweis zu den Bildern (#hintLabel, gelb über state), drei Zeilen immer reserviert (wie «Zustand» bei Twitch).
     r.hint = new QLabel(page);
     r.hint->setObjectName(QStringLiteral("hintLabel"));
     r.hint->setTextFormat(Qt::PlainText);
     r.hint->setWordWrap(true);
     r.hint->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     r.hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    r.hint->setFixedHeight(r.hint->fontMetrics().lineSpacing() * 2);
+    r.hint->setFixedHeight(r.hint->fontMetrics().lineSpacing() * 3);
     g->addWidget(r.hint, 6, 0, 1, 3);
 
     g->setColumnStretch(1, 1);
