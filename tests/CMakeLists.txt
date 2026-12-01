@@ -630,3 +630,8 @@ if(TARGET tst_bildvergleich)
     DSS_TEST_CHAT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/chat"
     DSS_TEST_EMOTES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/emotes")
 endif()
+# A10: Anmeldung bei Google für YouTube (Loopback mit PKCE, Erneuern, Laden, Abmelden) gegen den
+# Testserver tests/youtubetestserver.h auf 127.0.0.1, ohne Netz und ohne Qt Gui
+qt_add_executable(tst_youtubeanmeldung tst_youtubeanmeldung.cpp youtubetestserver.h)
+target_link_libraries(tst_youtubeanmeldung PRIVATE dss_youtube dss_warnings Qt6::Test)
+add_test(NAME tst_youtubeanmeldung COMMAND tst_youtubeanmeldung)

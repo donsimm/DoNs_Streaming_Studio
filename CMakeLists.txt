@@ -51,6 +51,9 @@ option(DSS_CORE_TWITCH "Anbindung an Twitch im Kern (P13)" ON)
 # an einem anderen PC steuert (Regel 8). Aus: Kern ohne dss_camera, camera_service «unavailable»,
 # camera_call wird ohne Anfrage an den Dienst abgewiesen.
 option(DSS_CORE_CAMERA "Anbindung an den Kamera-Dienst im Kern (P15)" ON)
+# P16 A10 (Plan 6): Anbindung an YouTube im Kern (Anmeldung bei Google, Live-Chat lesen). Schalter,
+# weil es eine neue Verbindung nach aussen mit Zugangsdaten ist (Regel 8). Aus: Kern ohne dss_youtube.
+option(DSS_CORE_YOUTUBE "Anbindung an YouTube im Kern (P16)" ON)
 
 # Orte der Installation (CMAKE_INSTALL_BINDIR, CMAKE_INSTALL_FULL_DATADIR):
 # https://cmake.org/cmake/help/v3.31/module/GNUInstallDirs.html
@@ -97,6 +100,7 @@ add_subdirectory(src/secrets) # P13: Geheimnisse (systemd-creds), für dss_obs u
 add_subdirectory(src/obs)
 add_subdirectory(src/twitch) # P13: Anbindung an Twitch (dss_twitch)
 add_subdirectory(src/camera) # P15: Anbindung an den Kamera-Dienst (dss_camera)
+add_subdirectory(src/youtube) # P16 A10: Anbindung an YouTube (dss_youtube)
 add_subdirectory(src/core)
 if(DSS_BUILD_CLI)
   add_subdirectory(src/cli)

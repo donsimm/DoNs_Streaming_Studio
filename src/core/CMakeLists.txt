@@ -66,6 +66,13 @@ if(DSS_CORE_CAMERA)
 else()
   target_compile_definitions(dss-core PRIVATE DSS_CORE_CAMERA=0)
 endif()
+# Anbindung an YouTube (P16 A10, Schalter DSS_CORE_YOUTUBE); im Kern verwendet ab A12
+if(DSS_CORE_YOUTUBE)
+  target_link_libraries(dss-core PRIVATE dss_youtube)
+  target_compile_definitions(dss-core PRIVATE DSS_CORE_YOUTUBE=1)
+else()
+  target_compile_definitions(dss-core PRIVATE DSS_CORE_YOUTUBE=0)
+endif()
 # P12b b4: Meldungen der Seiten (…/clock) an den Mischer; braucht Ton und Overlay-Server
 if(DSS_CORE_AUDIO AND DSS_CORE_OVERLAY_SERVER)
   target_sources(dss-core PRIVATE videoaudio.h videoaudio.cpp)
