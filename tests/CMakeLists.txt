@@ -588,6 +588,7 @@ endif()
 # P16 B
 dss_add_test(tst_hintergrundfarbe) # B1: Farbrechnung der Hintergrund-Quelle, ohne Qt Gui
 dss_add_test(tst_farbwahl) # B5: Abstimmung über die Farbe, farbwahl.json, ohne Qt Gui
+dss_add_test(tst_hintergrundansicht) # B7: Ansicht der Seite «Hintergrund» im Dock, ohne Qt Widgets
 # B3: Zeichner der Hintergrund-Quelle im Editor, ohne Fenster (QImage, kein Qt Widgets)
 if(DSS_BUILD_APP AND DSS_APP_RENDERER)
   qt_add_executable(tst_hintergrundzeichner tst_hintergrundzeichner.cpp)

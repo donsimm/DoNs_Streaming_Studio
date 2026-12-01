@@ -709,6 +709,11 @@ Objekt `changes` (nur angegebene Felder ändern sich, mindestens eines; unbekann
 | `text.font_size` | ganze Zahl | nur Text: Schriftgrösse in Pixeln, ab 1 |
 | `text.color` | Text | nur Text: `#RRGGBBAA` |
 | `text.align` | Text | nur Text: `left`, `center`, `right` |
+| `background.hue_mode` | Text | nur Hintergrund, seit Version 22 (P16 B7): `vote` (Kanalpunkte) oder `fixed` |
+| `background.hue` | ganze Zahl | nur Hintergrund, seit Version 22: Farbton 0 bis 359 |
+| `background.saturation`, `background.glow` | ganze Zahl | nur Hintergrund, seit Version 22: Prozent, 0 bis 200 bzw. 0 bis 100 |
+| `background.bar` | true/false | nur Hintergrund, seit Version 22: Farbleiste zeigen |
+| `background.bar_height` | ganze Zahl | nur Hintergrund, seit Version 22: Höhe der Leiste in Pixeln, 4 bis 100 |
 
 Grenzen und Meldungen kommen aus dem Modell (`docs/06-overlay-format.md`). Eine Eigenschaft, die es bei der Art der Quelle nicht gibt, wird abgewiesen («Wiederholen gibt es nur bei Quellen der Art Video.»).
 

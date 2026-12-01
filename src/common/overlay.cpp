@@ -402,6 +402,12 @@ QString applySourceChanges(Source *source, const SourceChanges &changes)
         return QStringLiteral("Am Ende anhalten gibt es nur bei Quellen der Art Video.");
     if ((changes.volume || changes.muted) && source->kind != SourceKind::Video)
         return QStringLiteral("Lautstärke und Stumm gibt es nur bei Quellen der Art Video.");
+    // P16 B7
+    const bool backgroundOnly = changes.hueMode || changes.hue || changes.saturation || changes.glow
+                                || changes.bar || changes.barHeight;
+    if (backgroundOnly && source->kind != SourceKind::Background)
+        return QStringLiteral("Farbe, Farbton, Sättigung, Glow und Farbleiste gibt es nur bei "
+                              "Quellen der Art Hintergrund.");
     Source changed = *source;
     if (changes.name)
         changed.name = *changes.name;
@@ -437,6 +443,18 @@ QString applySourceChanges(Source *source, const SourceChanges &changes)
         changed.text.color = *changes.color;
     if (changes.align)
         changed.text.align = *changes.align;
+    if (changes.hueMode)
+        changed.background.hueMode = *changes.hueMode;
+    if (changes.hue)
+        changed.background.hue = *changes.hue;
+    if (changes.saturation)
+        changed.background.saturation = *changes.saturation;
+    if (changes.glow)
+        changed.background.glow = *changes.glow;
+    if (changes.bar)
+        changed.background.bar = *changes.bar;
+    if (changes.barHeight)
+        changed.background.barHeight = *changes.barHeight;
     if (const QString e = validateSource(changed); !e.isEmpty())
         return e;
     *source = changed;

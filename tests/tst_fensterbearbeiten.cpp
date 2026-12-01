@@ -930,6 +930,78 @@ private slots:
         QCOMPARE(checked(m_scene).sources.size(), before.sources.size());
     }
 
+    // P16 B7: Seite «Hintergrund» (Checkliste Quellen): Werte aus der Quelle, Änderungen gehen an
+    // den Kern, «Höhe der Leiste» grau ohne Leiste, «Jetzt» aus color_vote, Hinweis aus
+    // background_files (der Kern des Tests hat keine Bilder).
+    void backgroundProperties()
+    {
+        if (!DSS_APP_EDITING)
+            QSKIP("Schalter DSS_APP_EDITING ist aus");
+        selectOverlayNamed(QStringLiteral("Test Szene"));
+        auto *list = child<SourceList>("sourceList");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 3000);
+        child<QToolButton>("sourceAdd")->menu()->actions().at(4)->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 4, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(list->currentRow(), 3, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(child<QStackedWidget>("propertyPages")->currentIndex(), 5, 3000);
+
+        auto *mode = child<QComboBox>("backgroundHueMode");
+        auto *hue = child<QSlider>("backgroundHue");
+        auto *saturation = child<QSlider>("backgroundSaturation");
+        auto *glow = child<QSlider>("backgroundGlow");
+        auto *bar = child<QCheckBox>("backgroundBar");
+        auto *barHeight = child<QSpinBox>("backgroundBarHeight");
+        auto *now = child<QLabel>("backgroundNow");
+        QTRY_VERIFY_WITH_TIMEOUT(hue->isEnabled() && barHeight->isEnabled(), 3000);
+        // Standardwerte (Plan P16, Abschnitt 2)
+        QCOMPARE(mode->currentData().toInt(), int(HueMode::Vote));
+        QCOMPARE(hue->value(), 195);
+        QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("195 °"));
+        QCOMPARE(saturation->value(), 50);
+        QCOMPARE(child<QLabel>("backgroundSaturationValue")->text(), QStringLiteral("50 %"));
+        QCOMPARE(glow->value(), 20);
+        QVERIFY(bar->isChecked());
+        QCOMPARE(barHeight->value(), 12);
+        QCOMPARE(barHeight->suffix(), QStringLiteral(" px"));
+        QCOMPARE(hue->toolTip(), QStringLiteral("Farbton, solange niemand gewählt hat"));
+        QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
+        auto *hint = child<QStackedWidget>("propertyPages")->widget(5)->findChild<QLabel *>(QStringLiteral("hintLabel"));
+        QVERIFY(hint);
+        QTRY_VERIFY_WITH_TIMEOUT(hint->text().startsWith(QStringLiteral(
+                                     "Bilder fehlen: bild.jpg, maske-wellen.png, maske-glow.png in ")),
+                                 5000);
+        QCOMPARE(hint->property("state").toString(), QStringLiteral("warning"));
+
+        // Änderungen gehen an den Kern
+        choose(mode, mode->findData(int(HueMode::Fixed)));
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.hueMode, HueMode::Fixed, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("fest"), 3000);
+        QVERIFY(hue->toolTip().isEmpty());
+        hue->setFocus();
+        QTest::keyClick(hue, Qt::Key_End);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.hue, 359, 3000);
+        QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("359 °"));
+        saturation->setFocus();
+        QTest::keyClick(saturation, Qt::Key_PageUp); // eine Seite: 10 %
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.saturation, 60, 3000);
+        glow->setFocus();
+        QTest::keyClick(glow, Qt::Key_Home);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.glow, 0, 3000);
+        barHeight->setValue(24);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.barHeight, 24, 3000);
+        bar->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!sourceAtRow(3).background.bar, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!barHeight->isEnabled(), 3000);
+        QVERIFY(hue->isEnabled());
+        bar->click();
+        QTRY_VERIFY_WITH_TIMEOUT(sourceAtRow(3).background.bar && barHeight->isEnabled(), 3000);
+
+        // Wieder entfernen, damit die übrigen Prüfungen die drei Quellen vorfinden
+        answerDialog([](QWidget *dialog) { clickButton(dialog, QStringLiteral("Entfernen")); });
+        child<QToolButton>("sourceRemove")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 3000);
+    }
+
     void sourceSelectionFollowsMark()
     {
         // P10b: Gewählt ist die markierte Zeile, nicht die aktuelle. In 6 von 50 Läufen war nach

@@ -1662,6 +1662,14 @@ void MainWindow::refreshProperties()
             d.align->setCurrentIndex(d.align->findData(int(t.align)));
         }
     }
+    if (source && source->kind == dss::SourceKind::Background) { // P16 B7
+        showBackgroundSource(d.background, source->background, pending);
+        showBackgroundView(d.background,
+                           dss::backgroundPageView(source->background, m_client->colorVote(),
+                                                   m_client->backgroundFiles(),
+                                                   m_client->isConnected(),
+                                                   dss::userBackgroundDir()));
+    }
     refreshActions();
 }
 
@@ -1717,6 +1725,10 @@ void MainWindow::refreshActions()
     }
     // «Am Ende anhalten» ist mit «Wiederholen» ausgegraut (Entscheid 9).
     d.holdAtEnd->setEnabled(edit && source && !source->loop);
+    // P16 B7: «Höhe der Leiste» ist ohne Leiste ausgegraut.
+    enableBackgroundPage(d.background, edit && source,
+                         source && dss::backgroundPageView(source->background, {}, {}, false, {})
+                                       .barHeightEnabled);
     m_controlDock.overlayWidth->setEnabled(edit && overlay);
     m_controlDock.overlayHeight->setEnabled(edit && overlay);
 #if DSS_APP_BROWSER_SOURCE

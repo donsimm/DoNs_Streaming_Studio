@@ -61,7 +61,8 @@ namespace dss {
 // 20 seit P16 G2: Overlays im Format 6 (Arten chat und background), add_chat_source und
 //   add_background_source
 // 21 P16 Spur A (Chat, YouTube)
-// 22 seit P16 B2: Bilder des Hintergrunds (background_files); Spur B setzt gleich 22 (Plan P16, 3.1)
+// 22 seit P16 B2: Bilder des Hintergrunds (background_files); Spur B setzt gleich 22 (Plan P16, 3.1);
+//   seit B6 color_vote, seit B7 changes.background in update_source
 // (Begründung: docs/08-kern-schnittstelle.md, «Version»).
 inline constexpr int kProtocolVersion = 22;
 // Längste erlaubte Zeile (ohne Zeilenende). Längere Zeilen beenden die Verbindung.

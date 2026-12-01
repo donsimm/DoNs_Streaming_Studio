@@ -203,6 +203,13 @@ struct SourceChanges
     std::optional<int> fontSize;     // nur Text
     std::optional<QString> color;    // nur Text, #RRGGBBAA
     std::optional<TextAlign> align;  // nur Text
+    // P16 B7: nur Hintergrund (Plan P16, Abschnitt 2), Grenzen wie in BackgroundProperties
+    std::optional<HueMode> hueMode;
+    std::optional<int> hue;
+    std::optional<int> saturation;
+    std::optional<int> glow;
+    std::optional<bool> bar;
+    std::optional<int> barHeight;
 
     bool isEmpty() const;
     bool operator==(const SourceChanges &) const = default;

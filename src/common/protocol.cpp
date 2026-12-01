@@ -669,6 +669,22 @@ QJsonObject sourceChangesToJson(const SourceChanges &c)
         t.insert(QStringLiteral("align"), textAlignName(*c.align));
     if (!t.isEmpty())
         o.insert(QStringLiteral("text"), t);
+    // P16 B7: changes.background, Namen wie in der Overlay-Datei
+    QJsonObject b;
+    if (c.hueMode)
+        b.insert(QStringLiteral("hue_mode"), hueModeName(*c.hueMode));
+    if (c.hue)
+        b.insert(QStringLiteral("hue"), *c.hue);
+    if (c.saturation)
+        b.insert(QStringLiteral("saturation"), *c.saturation);
+    if (c.glow)
+        b.insert(QStringLiteral("glow"), *c.glow);
+    if (c.bar)
+        b.insert(QStringLiteral("bar"), *c.bar);
+    if (c.barHeight)
+        b.insert(QStringLiteral("bar_height"), *c.barHeight);
+    if (!b.isEmpty())
+        o.insert(QStringLiteral("background"), b);
     return o;
 }
 
@@ -735,7 +751,8 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
                            QStringLiteral("width"), QStringLiteral("height"),
                            QStringLiteral("rotation"), QStringLiteral("flip_horizontal"),
                            QStringLiteral("flip_vertical"), QStringLiteral("visible"),
-                           QStringLiteral("video"), QStringLiteral("text")},
+                           QStringLiteral("video"), QStringLiteral("text"),
+                           QStringLiteral("background")},
                        QStringLiteral("changes."), error)
         || !optionalStringChange(o, QStringLiteral("name"), &c.name, error)
         || !optionalIntChange(o, QStringLiteral("x"), &c.x, error)
@@ -784,6 +801,34 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
                 return false;
             }
             c.align = a;
+        }
+    }
+    // P16 B7
+    if (o.contains(QStringLiteral("background"))) {
+        if (!o.value(QStringLiteral("background")).isObject()) {
+            *error = QStringLiteral("Feld changes.background muss ein Objekt sein");
+            return false;
+        }
+        const QJsonObject b = o.value(QStringLiteral("background")).toObject();
+        std::optional<QString> hueMode;
+        if (!onlyKnownKeys(b, {QStringLiteral("hue_mode"), QStringLiteral("hue"),
+                               QStringLiteral("saturation"), QStringLiteral("glow"),
+                               QStringLiteral("bar"), QStringLiteral("bar_height")},
+                           QStringLiteral("changes.background."), error)
+            || !optionalStringChange(b, QStringLiteral("hue_mode"), &hueMode, error)
+            || !optionalIntChange(b, QStringLiteral("hue"), &c.hue, error)
+            || !optionalIntChange(b, QStringLiteral("saturation"), &c.saturation, error)
+            || !optionalIntChange(b, QStringLiteral("glow"), &c.glow, error)
+            || !optionalBoolChange(b, QStringLiteral("bar"), &c.bar, error)
+            || !optionalIntChange(b, QStringLiteral("bar_height"), &c.barHeight, error))
+            return false;
+        if (hueMode) {
+            HueMode m = HueMode::Vote;
+            if (!hueModeFromName(*hueMode, &m)) {
+                *error = QStringLiteral("Feld changes.background.hue_mode muss vote oder fixed sein");
+                return false;
+            }
+            c.hueMode = m;
         }
     }
     *changes = c;
