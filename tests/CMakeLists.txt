@@ -584,3 +584,6 @@ if(DSS_CORE_OVERLAY_SERVER AND TARGET dss_media AND DSS_BUILD_APP AND DSS_APP_RE
     set_tests_properties(tst_bildvergleich PROPERTIES SKIP_RETURN_CODE 77)
   endif()
 endif()
+
+# P16 B
+dss_add_test(tst_hintergrundfarbe) # B1: Farbrechnung der Hintergrund-Quelle, ohne Qt Gui

@@ -47,6 +47,7 @@ add_library(dss_common STATIC
   chatbotoverlay.h chatbotoverlay.cpp # P14 f2: mitgeliefertes Overlay «Chat-Bot»
   cameraprotocol.h cameraprotocol.cpp # P15 d2: Nachrichten zum Kamera-Dienst
   cameraview.h cameraview.cpp # P15 e1: Ansichtslogik des Reiters «Kameras»
+  backgroundcolors.h backgroundcolors.cpp # P16 B1: Farbrechnung der Hintergrund-Quelle
 )
 # P14 f2: Platzhalterbild des Overlays «Chat-Bot», beim Bau von dss-platzhalterbild gezeichnet (Qt
 # Gui nur in diesem Werkzeug, dss_common bleibt ohne) und als Qt-Ressource
