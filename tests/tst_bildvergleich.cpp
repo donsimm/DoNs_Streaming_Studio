@@ -1823,8 +1823,8 @@ private slots:
         const QString texts = js(QStringLiteral("[...document.querySelectorAll('#overlay text')].map(t => t.textContent).join('|')")).toString();
         for (const char *name : {"Zuschauer_Eins", "Zweite_Person", "GIF_Freund"})
             QVERIFY2(texts.count(QLatin1String(name)) == 2, qPrintable(texts));
-        // je Quelle zwei Emotes, ein GIF, drei Symbole
-        QCOMPARE(js(QStringLiteral("document.querySelectorAll('#overlay image').length")).toInt(), 12);
+        // je Quelle zwei Emotes, ein GIF, vier Symbole (seit A13 mit der Nachricht von YouTube)
+        QCOMPARE(js(QStringLiteral("document.querySelectorAll('#overlay image').length")).toInt(), 14);
         // Reserve beim Umbruch (A4, kWrapReserve): Chromium zeichnet jedes Textstück höchstens so viel
         // breiter als der Kern rechnet, wie die Reserve deckt
         const double wider = js(QStringLiteral("Math.max(...[...document.querySelectorAll('#overlay text')]"
