@@ -37,7 +37,11 @@
     coreClock: 0, coreClockReceived: 0,
   };
   const listeners = new Set();
-  const notify = () => { for (const fn of listeners) fn(); };
+  let batching = false; // P17 B4: setFromCore meldet nur einmal
+  const notify = () => {
+    if (!batching)
+      for (const fn of listeners) fn();
+  };
 
   function hue(now) {
     if (state.mode === 'auto')
@@ -73,11 +77,18 @@
       notify();
     },
     // P17 B1: alle Felder aus «event: hue» (Schnittstelle 24) auf einmal, wie
-    // ReglerState::setFromCore; anchor_* sind bei 'points' null
+    // ReglerState::setFromCore; anchor_* sind bei 'points' null. Die Zeichner hören einmal davon
+    // (P17 B4), nicht je Feld.
     setFromCore(v) {
-      this.setVote(v.hue, v.from_hue, v.elapsed_ms);
-      this.setMode(v.mode, v.anchor_hue ?? 0, v.anchor_elapsed_ms ?? 0, v.cycle_ms);
-      this.setCoreClock(v.clock_ms);
+      batching = true;
+      try {
+        this.setVote(v.hue, v.from_hue, v.elapsed_ms);
+        this.setMode(v.mode, v.anchor_hue ?? 0, v.anchor_elapsed_ms ?? 0, v.cycle_ms);
+        this.setCoreClock(v.clock_ms);
+      } finally {
+        batching = false;
+      }
+      notify();
     },
     listen(fn) {
       listeners.add(fn);

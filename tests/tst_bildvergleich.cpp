@@ -205,6 +205,10 @@ const QHash<QString, Limit> kKnown = {
     {QStringLiteral("Chat oben|ganzes Overlay"), {1.8, 14, 22}},             // 1.394, 11, 17.47 %
     {QStringLiteral("Chat oben|oben, im Nachrücken"), {1.9, 14, 23}},        // 1.488, 11, 17.68 %
     {QStringLiteral("Farbfläche|ganzes Overlay"), {0.2, 15, 2}},             // 0.068, 12, 0.33 % (P17 F3, 3 Läufe)
+    // P17 B4: noch nicht gemessen (die Spur baute ohne Fenstertests); vorläufig die Grenze der Art
+    // «Hintergrund», denn Schichten, Leiste und Regler zeichnen beide Seiten wie in P16 B4, nur die
+    // Seite auf zwei Canvas übereinander. Lotse misst und trägt die Werte hier nach.
+    {QStringLiteral("Hintergrund Durchlauf|ganzes Overlay"), {0.6, 9, 1}},
 };
 
 // Nur notieren (Entscheid des Nutzers 2026-11-08): HEVC spielt kein Browser ab, ohne Grenze.
@@ -233,6 +237,7 @@ struct TestOverlay
     bool background = false; // P16 B4: nur in hintergrund(), mit Bildern des Nutzers und Abstimmung
     bool chatTop = false;    // P17 A (C2): nur in chatOben(), mit fester Uhr mitten im Nachrücken
     bool colorArea = false;  // P17 A (F3): nur in farbflaeche(), mit fester Phase des Lichtlaufs
+    bool cycle = false;      // P17 B4: nur in hintergrundDurchlauf() (dazu background)
 };
 
 // P16 A7: Bilder des Chats. Adressen wie die echten (der Kern leitet sie mit --emote-testserver zum
@@ -360,6 +365,11 @@ QJsonObject youTubeChatMessageEvent(const QString &messageId, const QString &cha
 constexpr double kVoteFrom = 60;
 constexpr double kVoteHue = 250;
 constexpr qint64 kVoteElapsedMs = 2000;
+// P17 B4: Durchlauf ab Farbton 0 mit 6 min je Runde (1° je s); Zeiten so gewählt, dass beide Seiten
+// den Farbton exakt rechnen (360 × t / 360000 ganz oder ein Viertel)
+constexpr qint64 kCycleMs = 360000;
+constexpr qint64 kCycleEdgeMs = 359750; // 359,75°: Regler am Rand der Bahn, Stufe 359,5
+constexpr qint64 kCycleStepMs = 240000; // 240°: genau auf einer Grenze der Stufen
 
 // P16 B4: Bilder des Nutzers für die Hintergrund-Quelle (Plan 5.1), zur Laufzeit erzeugt: weiche
 // Verläufe mit wenigen harten Kanten, damit das Skalieren («cover») beider Zeichner wenig abweicht.
@@ -1153,6 +1163,50 @@ private:
             // P16 N1: Leiste und Regler getrennt (der Regler mit Schatten ganz im Bild)
             o->regions.append({QStringLiteral("Leiste ohne Regler"), QStringLiteral("Hintergrund"), QRect(0, 516, 860, 24)});
             o->regions.append({QStringLiteral("Regler mit Schatten"), QStringLiteral("Hintergrund"), QRect(870, 460, 90, 80)});        }
+
+        // P17 B4 (Plan 6, 9): Hintergrund im Durchlauf, dieselben Bilder des Nutzers. Zeiten und Grenzen
+        // in hintergrundDurchlauf(). Oben links «Fest» (bleibt fest), oben rechts und unten «Kanalpunkte»
+        // (folgen dem Durchlauf); unten Leiste 24 px, Kreis 60 px hoch (Zeilen 479 bis 539), Bahn des
+        // Reglers von x 30 bis 930: bei 359,75° Mitte x 929,4, bei 240° x 630.
+        {
+            Overlay bg;
+            bg.id = QUuid::createUuid();
+            bg.name = QStringLiteral("Hintergrund Durchlauf");
+            bg.width = 960;
+            bg.height = 540;
+            const auto add = [&](const QString &name, const QRect &r, HueMode mode, int saturation, int glow, int barHeight) {
+                Source s;
+                s.id = QUuid::createUuid();
+                s.kind = SourceKind::Background;
+                s.name = name;
+                s.x = r.x();
+                s.y = r.y();
+                s.width = r.width();
+                s.height = r.height();
+                s.background.hueMode = mode;
+                s.background.hue = mode == HueMode::Fixed ? 300 : 195;
+                s.background.saturation = saturation;
+                s.background.glow = glow;
+                s.background.barHeight = barHeight;
+                bg.sources.append(s);
+            };
+            add(QStringLiteral("fest im Durchlauf"), QRect(0, 0, 480, 270), HueMode::Fixed, 150, 60, 12);
+            add(QStringLiteral("Durchlauf klein"), QRect(480, 0, 480, 270), HueMode::Vote, 100, 40, 12);
+            add(QStringLiteral("Durchlauf"), QRect(0, 270, 960, 270), HueMode::Vote, 200, 100, 24);
+            QVERIFY2(store.addOverlay(bg, &error), qPrintable(error));
+            m_overlays.append(TestOverlay{});
+            o = &m_overlays.last();
+            o->name = bg.name;
+            o->id = bg.id;
+            o->size = QSize(bg.width, bg.height);
+            o->background = true;
+            o->cycle = true;
+            for (const Source &s : std::as_const(bg.sources))
+                o->regions.append({s.name, QStringLiteral("Hintergrund"), QRect(s.x, s.y, s.width, s.height)});
+            o->regions.append({QStringLiteral("Leiste ohne Regler"), QStringLiteral("Hintergrund"), QRect(0, 516, 560, 24)});
+            o->regions.append({QStringLiteral("Regler bei 240°"), QStringLiteral("Hintergrund"), QRect(585, 460, 90, 80)});
+            o->regions.append({QStringLiteral("Regler über dem Rand"), QStringLiteral("Hintergrund"), QRect(870, 460, 90, 80)});
+        }
 
         // Weitere Formate (nur notieren): HEVC in MP4, zur Laufzeit erzeugt, dazu die Vorlage als PNG,
         // damit das Bild nie einfarbig ist, auch wenn kein Zeichner HEVC abspielt. ProRes gibt es nur in
@@ -1996,7 +2050,7 @@ private slots:
     void hintergrund()
     {
         const auto found = std::find_if(m_overlays.cbegin(), m_overlays.cend(),
-                                        [](const TestOverlay &t) { return t.background; });
+                                        [](const TestOverlay &t) { return t.background && !t.cycle; });
         QVERIFY(found != m_overlays.cend());
         const TestOverlay &o = *found;
 
@@ -2017,7 +2071,7 @@ private slots:
         js(QStringLiteral("window.dssBackground.setClock(() => 0); window.dssBackground.setVote(%1, %2, %3); true")
                .arg(kVoteHue).arg(kVoteFrom).arg(kVoteElapsedMs));
         QVERIFY(QTest::qWaitFor([&] {
-            return js(QStringLiteral("(() => { const c = [...document.querySelectorAll('canvas')];"
+            return js(QStringLiteral("(() => { const c = [...document.querySelectorAll('div.background')];"
                                      " return c.length === 3 && window.dssBackground.ready()"
                                      " && c.every(x => x.dssState.refs.every(r => r !== null)); })()")).toBool();
         }, 15000));
@@ -2130,6 +2184,121 @@ private slots:
         QVERIFY(l);
         qInfo("Absichtlicher Fehler «Übergang 200 ms weiter»: %s, %.2f-fach der Grenze", qPrintable(measureText(m)),
               ratio(m, *l));
+        QVERIFY2(ratio(m, *l) >= 2.0, qPrintable(measureText(m)));
+    }
+
+    // P17 B4 (Plan 6, 3.4): Hintergrund im Durchlauf («Automatisch»), Seite gegen Editor bei fester
+    // Uhr zu zwei Zeiten: 359,75° (Regler am Rand, kurz vor dem Umlauf; Schichten auf Stufe 359,5) und
+    // 240° (Farbton genau auf einer Grenze der Stufen). Farbton und Stufe beider Seiten sind gleich; die
+    // Seite zeichnet die Schichten nur bei neuer Stufe neu (dssBackground.layerRenders). «Fest» bleibt
+    // fest. Den Durchlauf setzt der Test direkt in dssRegler und ReglerState (wie hintergrund() die
+    // Abstimmung), damit die Zeit fest ist.
+    void hintergrundDurchlauf()
+    {
+        const auto found = std::find_if(m_overlays.cbegin(), m_overlays.cend(), [](const TestOverlay &t) { return t.cycle; });
+        QVERIFY(found != m_overlays.cend());
+        const TestOverlay &o = *found;
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->backgroundFiles().has_value(), 5000);
+        const BackgroundFilesInfo files = *m_client->backgroundFiles();
+
+        const QString url = urlOf(o.id);
+        QVERIFY(!url.isEmpty());
+        m_view->setGeometry(3840, 0, o.size.width(), o.size.height());
+        QSignalSpy loaded(m_view.get(), &QWebEngineView::loadFinished);
+        m_view->load(QUrl(url));
+        QVERIFY(loaded.wait(15000));
+        QVERIFY(QTest::qWaitFor([&] { return js(QStringLiteral("window.dssState ? window.dssState.applied : -1")).toInt() >= 1; }, 15000));
+        // Uhr der Seite fest auf t; setMode mit «seit dem Anker t vergangen» legt den Anker auf 0
+        const auto pageAt = [&](qint64 t) {
+            js(QStringLiteral("(() => { const R = window.dssRegler; window.dssTestNow = %1;"
+                              " R.setClock(() => window.dssTestNow); R.setMode('auto', 0, %1, %2); return true; })()")
+                   .arg(t).arg(kCycleMs));
+        };
+        const auto pageHues = [&] {
+            return js(QStringLiteral("(() => { const R = window.dssRegler, n = R.now();"
+                                     " return R.mode() + ' ' + R.hue(n) + ' ' + R.stepHue(n); })()")).toString();
+        };
+        const auto pageReady = [&] {
+            return QTest::qWaitFor([&] {
+                return js(QStringLiteral("(() => { const c = [...document.querySelectorAll('div.background')];"
+                                         " return c.length === 3 && window.dssBackground.ready()"
+                                         " && c.every(x => x.dssState.refs.every(r => r !== null)); })()")).toBool();
+            }, 15000);
+        };
+
+        // Editor: dieselben Bilder, derselbe Durchlauf mit fester Uhr
+        m_client->requestOverlay(o.id);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->overlay(o.id).has_value(), 5000);
+        const Overlay overlay = *m_client->overlay(o.id);
+        SourceRenderer renderer;
+        renderer.setDataDir(m_client->coreHello().dataDir);
+        renderer.setOverlay(&overlay);
+        BackgroundRenderer &background = renderer.backgroundRenderer();
+        background.setFiles(m_backgroundDir, files);
+        QVERIFY(background.hasImages());
+        qint64 now = 0;
+        background.setClock([&now] { return now; });
+        const auto editorAt = [&](qint64 t) {
+            now = t;
+            renderer.regler().setMode(ReglerMode::Auto, 0, t, kCycleMs);
+            return renderOverlayImage(renderer, overlay);
+        };
+        const auto editorHues = [&] {
+            return QStringLiteral("auto %1 %2").arg(*renderer.regler().hue(now), 0, 'g', 17).arg(*renderer.regler().stepHue(now), 0, 'g', 17);
+        };
+
+        QStringList exceeded;
+        QImage pageEdge;
+        for (const qint64 t : {kCycleEdgeMs, kCycleStepMs}) {
+            const QString label = t == kCycleEdgeMs ? QStringLiteral("359,75°") : QStringLiteral("240°");
+            pageAt(t);
+            QVERIFY(pageReady());
+            QTest::qWait(300);
+            const QImage page = grab();
+            QCOMPARE(page.size(), o.size);
+            const QString failed = js(QStringLiteral("window.dssState.reports.join(' | ')")).toString();
+            QVERIFY2(failed.isEmpty(), qPrintable(failed));
+            const QImage editor = editorAt(t);
+            QCOMPARE(editor.size(), o.size);
+            // Kein Stand des Kerns hat den Durchlauf überschrieben; Farbton und Stufe exakt gleich
+            QCOMPARE(pageHues(), editorHues());
+            QCOMPARE(editorHues(), t == kCycleEdgeMs ? QStringLiteral("auto 359.75 359.5") : QStringLiteral("auto 240 240"));
+
+            const QString file = t == kCycleEdgeMs ? QStringLiteral("hintergrund-durchlauf-rand") : QStringLiteral("hintergrund-durchlauf-stufe");
+            save(page, file + QStringLiteral("-seite.png"));
+            save(editor, file + QStringLiteral("-editor.png"));
+            save(bv::differenceImage(page, editor, bv::edgeMask(page, editor)), file + QStringLiteral("-differenz.png"));
+            record(QStringLiteral("Seite–Editor ") + label, o, page, editor, &exceeded);
+            QVERIFY(m_recorder.flush());
+            if (t == kCycleEdgeMs)
+                pageEdge = page;
+        }
+        QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
+                                                 + exceeded.join(QLatin1Char('\n'))));
+
+        // Schichten nur bei neuer Stufe: 359,75° → 359,85° bleibt auf Stufe 359,5 (nur der Regler),
+        // 359,75° → 0,25° nach dem Umlauf ist eine neue Stufe (zwei Quellen «Kanalpunkte»)
+        pageAt(kCycleEdgeMs);
+        QVERIFY(pageReady());
+        const int before = js(QStringLiteral("window.dssBackground.layerRenders()")).toInt();
+        pageAt(kCycleEdgeMs + 100);
+        QVERIFY(pageReady());
+        QCOMPARE(js(QStringLiteral("window.dssBackground.layerRenders()")).toInt(), before);
+        pageAt(kCycleEdgeMs + 500);
+        QVERIFY(pageReady());
+        QCOMPARE(js(QStringLiteral("window.dssBackground.layerRenders()")).toInt(), before + 2);
+
+        // Absichtlicher Fehler: Editor 0,5 s weiter (0,25°, Regler nach dem Umlauf am linken Ende) muss
+        // im Bereich «Regler über dem Rand» mindestens das Doppelte der Grenze erreichen
+        const QImage wrong = editorAt(kCycleEdgeMs + 500);
+        const auto edge = std::find_if(o.regions.cbegin(), o.regions.cend(),
+                                       [](const Region &r) { return r.name == QStringLiteral("Regler über dem Rand"); });
+        QVERIFY(edge != o.regions.cend());
+        const bv::Measure m = bv::measure(pageEdge, wrong, bv::edgeMask(pageEdge, wrong), edge->rect);
+        const Limit *l = limitFor(o.name, edge->name, edge->kind);
+        QVERIFY(l);
+        qInfo("Absichtlicher Fehler «Durchlauf 0,5 s weiter, Regler nach dem Umlauf»: %s, %.2f-fach der Grenze",
+              qPrintable(measureText(m)), ratio(m, *l));
         QVERIFY2(ratio(m, *l) >= 2.0, qPrintable(measureText(m)));
     }
 

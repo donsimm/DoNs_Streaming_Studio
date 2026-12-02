@@ -1,12 +1,15 @@
 // Zeichner der Art «background» in der Browserquelle (P16 B4, Plan Abschnitt 5.2; gleiches Bild wie
-// src/render/backgroundrenderer.cpp, K-07). Ein <canvas> in Grösse des Kastens (Pixel des Overlays):
+// src/render/backgroundrenderer.cpp, K-07). P17 B4 (Plan 6): zwei <canvas> übereinander in einer
+// Hülle (<div class="background">), beide in Grösse des Kastens (Pixel des Overlays):
+//   unten (Schichten), neu nur bei neuer Farbstufe (dssRegler.stepHue, im Durchlauf 0,5°):
 //   1. Grundfarbe #0d0b0a, darüber bild.jpg mit «cover» in den Kasten
 //   2. drei Farbschichten mit Verlauf 60°, je in einem Zwischen-Canvas durch ihre Maske beschnitten
 //      (destination-in) und mit overlay, hard-light bzw. screen über den Grund gelegt
+//   oben (durchsichtig), neu bei jedem neuen Farbton am Regler (dssRegler.hue, stufenlos):
 //   3. Farbleiste über die ganze Breite ganz unten, Regler mit Schatten, weissem Ring und Füllung
 // Fehlt eines der drei Bilder (null in data.background) oder ist es nicht lesbar, bleiben
-// Grundfarbe und Leiste (Plan 5.1). Neu gezeichnet wird nur bei einem neuen Stand und während eines
-// Übergangs (30 Bilder/s), sonst steht das Bild.
+// Grundfarbe und Leiste (Plan 5.1). Neu gezeichnet wird bei einem neuen Stand und je
+// requestAnimationFrame nur, solange ein Übergang oder der Durchlauf läuft; sonst steht das Bild.
 // Die Farben rechnet die Seite selbst mit denselben Formeln wie src/common/backgroundcolors.cpp
 // (K-06); tst_bildvergleich vergleicht die Stopps beider Seiten.
 // overlay.js ruft create(s) beim Einblenden, render(inner, s, data) bei jedem Stand und
@@ -21,6 +24,7 @@
 //   linear-gradient(60deg): https://www.w3.org/TR/css-images-3/#linear-gradients
 //   «cover»: https://www.w3.org/TR/css-backgrounds-3/#background-size
 //   shadowBlur (Gauss mit halber Unschärfe): https://html.spec.whatwg.org/multipage/canvas.html#shadows
+//   requestAnimationFrame: https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#animation-frames
 'use strict';
 
 (() => {
@@ -184,13 +188,14 @@
   // --- Zeichnen ---
 
   const kBase = 'rgb(13, 11, 10)'; // #0d0b0a
-  const kFrameMs = 33;              // 30 Bilder/s während eines Übergangs
   const css = (c) => 'rgb(' + clamp(c.r, 0, 1) * 255 + ', ' + clamp(c.g, 0, 1) * 255 + ', ' + clamp(c.b, 0, 1) * 255 + ')';
 
   const images = new Map(); // Adresse → { img, done, ok }
-  const canvases = new Set();
-  let frameTimer = null;
+  const views = new Set();  // Hüllen der Quellen (P17 B4)
+  let frameId = 0;          // requestAnimationFrame, 0 = steht
   let listening = false; // P17 G3: bei window.dssRegler angemeldet (erst beim Zeichnen, regler.js lädt danach)
+  let layerRenders = 0;  // P17 B4: gezeichnete Schichtbilder seit dem Laden (Tests)
+  let cachedBarStops = null; // die Leiste hängt nicht vom Farbton ab
 
   function image(url) {
     let e = images.get(url);
@@ -259,7 +264,9 @@
     const radius = kKnobRadiusFactor * bh;
     const track = knobTrack(w, bh);
     const bar = ctx.createLinearGradient(track.start, 0, track.end, 0);
-    for (const stop of barStops())
+    if (!cachedBarStops)
+      cachedBarStops = barStops();
+    for (const stop of cachedBarStops)
       bar.addColorStop(stop.position, css(stop.color));
     ctx.fillStyle = bar;
     ctx.fillRect(0, h - bh, w, bh);
@@ -281,22 +288,25 @@
     ctx.fill();
   }
 
-  // P17 G3: Farbton nur noch aus window.dssRegler (Plan 3.4)
-  function currentHue(bg) {
+  // P17 G3/B4: Farbton nur aus window.dssRegler (Plan 3.4), wie BackgroundRenderer::layerHue und
+  // ::currentHue: Schichten aus stepHue, Regler aus hue (beide zum selben Zeitpunkt); bei «Fest» und
+  // ohne Stimme der Farbton der Quelle, auch im Durchlauf
+  function currentHues(bg) {
     const regler = window.dssRegler;
-    const hue = bg.hue_mode === 'vote' ? regler.hue(regler.now()) : null;
-    return hue === null ? bg.hue : hue;
+    if (bg.hue_mode !== 'vote')
+      return { layer: bg.hue, knob: bg.hue };
+    const now = regler.now();
+    const knob = regler.hue(now);
+    return knob === null ? { layer: bg.hue, knob: bg.hue } : { layer: regler.stepHue(now), knob };
   }
 
-  const transitionRunning = () => window.dssRegler.running(window.dssRegler.now());
+  const running = () => window.dssRegler.running(window.dssRegler.now());
 
-  // Neuer Stand des Reglers: Takt neu beginnen und alles zeichnen
+  // Neuer Stand des Reglers: zeichnen, was sich geändert hat, und den Takt neu beginnen
   function reglerChanged() {
-    if (frameTimer !== null)
-      clearTimeout(frameTimer);
-    frameTimer = null;
+    if (frameId)
+      cancelAnimationFrame(frameId);
     frame();
-    drawAll();
   }
 
   function listen() {
@@ -306,25 +316,17 @@
     listening = true;
   }
 
-  function draw(canvas, force) {
-    const st = canvas.dssState;
-    if (!st)
-      return;
-    const s = st.source, bg = s.background;
-    const hue = currentHue(bg);
-    const refs = st.refs;
-    const files = refs.every((r) => r !== null) ? refs.map(image) : null;
-    const complete = !files || files.every((f) => f.done);
-    const ok = files && files.every((f) => f.ok);
-    const key = [hue, ok].join('|');
-    if (!force && st.drawnKey === key)
-      return;
-    const w = Math.max(s.width, 1), h = Math.max(s.height, 1);
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    const ctx = canvas.getContext('2d');
+  // Grösse setzen; true, wenn sie sich geändert hat (der Inhalt ist dann gelöscht)
+  function resize(canvas, w, h) {
+    if (canvas.width === w && canvas.height === h)
+      return false;
+    canvas.width = w;
+    canvas.height = h;
+    return true;
+  }
+
+  function drawLayers(st, bg, w, h, files, ok, hue) {
+    const ctx = st.layers.getContext('2d');
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
     ctx.fillStyle = kBase;
@@ -340,49 +342,96 @@
       drawLayer(ctx, st.work, files[1].img, 'strong', hue, bg, 'hard-light');
       drawLayer(ctx, st.work, files[2].img, 'glow', hue, bg, 'screen');
     }
-    if (bg.bar)
-      drawBar(ctx, w, h, bg.bar_height, hue);
-    st.drawnKey = key;
+    ++layerRenders;
+  }
+
+  // force: neuer Stand der Quelle oder neues Bild; sonst nur, was sich geändert hat
+  function draw(view, force) {
+    const st = view.dssState;
+    if (!st)
+      return;
+    const s = st.source, bg = s.background;
+    const hues = currentHues(bg);
+    const refs = st.refs;
+    const files = refs.every((r) => r !== null) ? refs.map(image) : null;
+    const complete = !files || files.every((f) => f.done);
+    const ok = files && files.every((f) => f.ok);
+    const w = Math.max(s.width, 1), h = Math.max(s.height, 1);
+    const resized = resize(st.layers, w, h) | resize(st.top, w, h);
+    const layerKey = [hues.layer, ok].join('|');
+    if (force || resized || st.layerKey !== layerKey) {
+      drawLayers(st, bg, w, h, files, ok, hues.layer);
+      st.layerKey = layerKey;
+    }
+    const topKey = bg.bar ? hues.knob : null;
+    if (force || resized || st.topKey !== topKey) {
+      const ctx = st.top.getContext('2d');
+      ctx.clearRect(0, 0, w, h);
+      if (bg.bar)
+        drawBar(ctx, w, h, bg.bar_height, hues.knob);
+      st.topKey = topKey;
+    }
     st.complete = complete;
   }
 
   function drawAll() {
-    for (const c of canvases)
-      draw(c, true);
+    for (const v of views)
+      draw(v, true);
   }
 
+  // Ein Bild: Lief beim Start des Bildes etwas, folgt ein weiteres. So zeigt das letzte Bild nach dem
+  // Ende eines Übergangs den Zielfarbton genau.
   function frame() {
-    frameTimer = null;
-    for (const c of canvases)
-      draw(c, false);
-    // Das letzte Bild nach dem Ende des Übergangs zeigt den Zielfarbton genau
-    if (transitionRunning())
-      frameTimer = setTimeout(frame, kFrameMs);
+    frameId = 0;
+    const more = running();
+    for (const v of views)
+      draw(v, false);
+    if (more && views.size > 0)
+      frameId = requestAnimationFrame(frame);
+  }
+
+  function canvasLayer() {
+    const c = document.createElement('canvas');
+    c.style.position = 'absolute';
+    c.style.left = '0';
+    c.style.top = '0';
+    c.style.display = 'block';
+    c.style.width = '100%';
+    c.style.height = '100%';
+    return c;
   }
 
   window.dssBackground = {
     create(s) {
       listen();
-      const canvas = document.createElement('canvas');
-      canvas.style.display = 'block';
-      canvas.style.width = '100%';
-      canvas.style.height = '100%';
-      canvases.add(canvas);
-      return canvas;
+      const view = document.createElement('div');
+      view.className = 'background';
+      view.style.position = 'absolute';
+      view.style.left = '0';
+      view.style.top = '0';
+      view.style.width = '100%';
+      view.style.height = '100%';
+      view.dssLayers = view.appendChild(canvasLayer());
+      view.dssTop = view.appendChild(canvasLayer());
+      views.add(view);
+      return view;
     },
     render(inner, s, data) {
       const b = data.background || {};
       const old = inner.dssState || {};
-      inner.dssState = { source: s, refs: [b.image || null, b.waves || null, b.glow || null], work: old.work };
+      inner.dssState = { source: s, refs: [b.image || null, b.waves || null, b.glow || null], work: old.work,
+                         layers: inner.dssLayers, top: inner.dssTop };
       draw(inner, true);
       // Kam der Stand des Reglers vor der ersten Quelle, läuft der Takt noch nicht
-      if (frameTimer === null && transitionRunning())
-        frameTimer = setTimeout(frame, kFrameMs);
+      if (!frameId && running())
+        frameId = requestAnimationFrame(frame);
     },
     remove(inner) {
-      canvases.delete(inner);
+      views.delete(inner);
       inner.dssState = null;
     },
+    // P17 B4: gezeichnete Schichtbilder seit dem Laden (Tests: neu nur bei neuer Farbstufe)
+    layerRenders: () => layerRenders,
     // Weiterleitung an window.dssRegler (Tests aus P16); zeichnet auch ohne Anmeldung neu
     setVote(hue, fromHue, elapsedMs) {
       listen();
@@ -393,7 +442,7 @@
     },
     // Alle Quellen gezeichnet, ihre Bilder geladen oder gescheitert (Tests)
     ready() {
-      return [...canvases].every((c) => c.dssState && c.dssState.complete);
+      return [...views].every((v) => v.dssState && v.dssState.complete);
     },
     colors: { layerStops, layerOpacity, barStops, barColor, normalizeHue, hueDelta, easeInOutCubic, transitionHue,
               gamutMapToSrgb }, // P17 A (F3): Lichtfarbe der Farbfläche
