@@ -373,9 +373,10 @@ QRectF chatIconRect(double iconSize, const QSizeF &fileSize, bool youtube)
     return {(iconSize - w) / 2, (iconSize - h) / 2, w, h};
 }
 
-double chatRiseOffset(qint64 newestAgeMs, double newestHeight, int fontSize)
+double chatRiseOffset(qint64 newestAgeMs, double newestHeight, int fontSize, ChatNewestAt newestAt)
 {
-    return (1 - chatRiseProgress(0, newestAgeMs)) * (newestHeight + fontSize * chatlayout::kMessageGapFactor);
+    const double sign = newestAt == ChatNewestAt::Top ? -1 : 1; // P17 C2: bei top gespiegelt
+    return sign * (1 - chatRiseProgress(0, newestAgeMs)) * (newestHeight + fontSize * chatlayout::kMessageGapFactor);
 }
 
 } // namespace dss

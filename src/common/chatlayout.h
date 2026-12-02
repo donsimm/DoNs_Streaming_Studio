@@ -178,6 +178,9 @@ QRectF chatIconRect(double iconSize, const QSizeF &fileSize, bool youtube);
 // Versatz nach unten beim Nachrücken, für alle Nachrichten einer Quelle gleich: Die neueste kommt
 // von unten herein, die älteren rücken mit ihr um ihre Höhe plus Abstand nach oben
 // ((1 − chatRiseProgress) × (Höhe der neuesten + Abstand)). newestAgeMs: Alter der neuesten.
-double chatRiseOffset(qint64 newestAgeMs, double newestHeight, int fontSize);
+// Bei newestAt Top (P17 C2, Plan 4.) gespiegelt mit Vorzeichen −1: Die neueste kommt von oben
+// herein, die älteren rücken nach unten.
+double chatRiseOffset(qint64 newestAgeMs, double newestHeight, int fontSize,
+                      ChatNewestAt newestAt = ChatNewestAt::Bottom);
 
 } // namespace dss

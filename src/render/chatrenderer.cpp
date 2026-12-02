@@ -359,7 +359,7 @@ const ChatRenderer::MessageImage &ChatRenderer::messageImage(SourceCache &cache,
     }
 
     // Während des Nachrückens ohne Anschnitt: so enthält das Bild jede spätere Lage (die neueste
-    // Nachricht kommt von unten in den Kasten); in Ruhe mit dem genauen Anschnitt
+    // Nachricht kommt von unten oder bei «oben» von oben in den Kasten); in Ruhe mit dem genauen Anschnitt
     const bool whole = rise != 0;
     MessageImage &image = cache.messages[message.id];
     image.info = key;
@@ -490,7 +490,7 @@ void ChatRenderer::paint(QPainter *painter, const dss::Source &source) const
             sp.emplace(&shadowLayer);
         const dss::ChatMessageInfo &newest = it->messages.constLast();
         // Nachrücken auf ganzen Pixeln: so bleibt das Bild jeder Nachricht gültig (P16 N2)
-        const int rise = int(std::lround(dss::chatRiseOffset(age(newest), newest.height, p.fontSize)));
+        const int rise = int(std::lround(dss::chatRiseOffset(age(newest), newest.height, p.fontSize, p.newestAt)));
         for (const dss::ChatMessageInfo &m : it->messages) {
             const qint64 messageAge = age(m);
             const int fadeAfterS = m.fadeAtMs ? int(*m.fadeAtMs / 1000) : 0;

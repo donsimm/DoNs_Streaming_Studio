@@ -180,6 +180,7 @@ private slots:
     void initTestCase();
     void iconRect();
     void riseOffset();
+    void newestAtTop();
     void shadowBlur();
     void paintsMessage();
     void missingImageLeavesSpace();
@@ -276,6 +277,60 @@ void TestChatRenderer::riseOffset()
     QCOMPARE(dss::chatRiseOffset(5000, kMessageHeight, kFontSize), 0.0);
     // Hälfte der Zeit: ease-out kubisch, 1/8 des Weges bleibt
     QVERIFY(qFuzzyCompare(dss::chatRiseOffset(125, kMessageHeight, kFontSize), (kMessageHeight + kGap) / 8));
+    // P17 C2: bei «oben» gespiegelt, die neueste kommt von oben herein
+    const auto top = dss::ChatNewestAt::Top;
+    QCOMPARE(dss::chatRiseOffset(0, kMessageHeight, kFontSize, top), -(kMessageHeight + kGap));
+    QCOMPARE(dss::chatRiseOffset(250, kMessageHeight, kFontSize, top), 0.0);
+    QVERIFY(qFuzzyCompare(dss::chatRiseOffset(125, kMessageHeight, kFontSize, top), -(kMessageHeight + kGap) / 8));
+    QCOMPARE(dss::chatRiseOffset(125, kMessageHeight, kFontSize, dss::ChatNewestAt::Bottom),
+             dss::chatRiseOffset(125, kMessageHeight, kFontSize));
+}
+
+void TestChatRenderer::newestAtTop()
+{
+    // P17 C2 (Plan 4.): Lage wie vom Kern bei «oben» (neueste bei 0, ältere darunter); mitten im
+    // Nachrücken liegen alle um chatRiseOffset höher, die ältere rückt danach nach unten
+    dss::ChatSourceInfo info = sourceInfo(m_id, 125);
+    dss::ChatMessageInfo older = info.messages.first();
+    older.id = QStringLiteral("twitch:0");
+    older.top = kMessageHeight + kGap;
+    older.ageMs = 10'000;
+    info.messages.first().top = 0;
+    info.messages.prepend(older);
+    dss::Source source = chatSource(false, QStringLiteral("media/semibold.ttf"));
+    source.chat.newestAt = dss::ChatNewestAt::Top;
+    const auto paint = [&](qint64 newestAgeMs) {
+        dss::ChatSourceInfo at = info;
+        at.messages.last().ageMs = newestAgeMs;
+        ChatRenderer renderer;
+        setUp(renderer, 0);
+        renderer.setSources({at});
+        QImage image(kBoxWidth, kBoxHeight, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter p(&image);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        renderer.paint(&p, source);
+        return image;
+    };
+    const int emoteY = int(kLineHeight + kLineHeight / 2); // Mitte des Emotes ab Oberkante
+    const double rise = dss::chatRiseOffset(125, kMessageHeight, kFontSize, dss::ChatNewestAt::Top);
+    QVERIFY(rise < -16);
+    const QImage moving = paint(125);
+    // Neueste halb eingeblendet, um rise nach oben versetzt
+    const QRgb newest = qUnpremultiply(moving.pixel(kEmoteCenter.x(), emoteY + int(std::lround(rise))));
+    QVERIFY2(qAbs(qAlpha(newest) - 128) <= 3, qPrintable(QString::number(qAlpha(newest))));
+    QVERIFY2(qGreen(newest) > 240 && qRed(newest) < 10, qPrintable(QString::number(newest, 16)));
+    // Ältere voll sichtbar, ebenfalls um rise höher (noch nicht ganz unten)
+    const int olderY = int(older.top) + emoteY;
+    QCOMPARE(moving.pixel(kEmoteCenter.x(), olderY + int(std::lround(rise))), qRgba(0, 255, 0, 255));
+    QVERIFY(qAlpha(moving.pixel(kEmoteCenter.x(), olderY + 2)) < 255);
+    // In Ruhe: neueste oben bündig, ältere an ihrer Oberkante darunter
+    const QImage rest = paint(1000);
+    QCOMPARE(rest.pixel(kEmoteCenter.x(), emoteY), qRgba(0, 255, 0, 255));
+    QCOMPARE(rest.pixel(kEmoteCenter.x(), olderY), qRgba(0, 255, 0, 255));
+    // Ganz am Anfang: die neueste über dem Kasten, die ältere noch oben bündig (Höhe plus Abstand höher)
+    const QImage start = paint(0);
+    QCOMPARE(start.pixel(kEmoteCenter.x(), olderY - int(std::lround(kMessageHeight + kGap))), qRgba(0, 255, 0, 255));
 }
 
 void TestChatRenderer::shadowBlur()

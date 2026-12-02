@@ -195,6 +195,8 @@ const QHash<QString, Limit> kKnown = {
     {QStringLiteral("Gesamt|ganzes Overlay"), {0.8, 49, 6}},                 // 0.618, 39, 4.73 %
     {QStringLiteral("Chat|ganzes Overlay"), {2.0, 12, 18}},                  // 1.524, 9, 14.01 % (P16 A7)
     {QStringLiteral("Hintergrund|ganzes Overlay"), {0.5, 9, 1}},             // 0.341, 7, 0.00 % (P16 B4)
+    // P17 A (C2): wie «Chat|ganzes Overlay» (Plan C2: Grenze wie «Chat»), noch nicht gemessen
+    {QStringLiteral("Chat oben|ganzes Overlay"), {2.0, 12, 18}},
 };
 
 // Nur notieren (Entscheid des Nutzers 2026-11-08): HEVC spielt kein Browser ab, ohne Grenze.
@@ -221,6 +223,7 @@ struct TestOverlay
     bool live = false;      // P14 d: nur in laufzustand(), mit Laufzustand gezeichnet
     bool chat = false;      // P16 A7: nur in chat(), mit Nachrichten vom Kern
     bool background = false; // P16 B4: nur in hintergrund(), mit Bildern des Nutzers und Abstimmung
+    bool chatTop = false;    // P17 A (C2): nur in chatOben(), mit fester Uhr mitten im Nachrücken
 };
 
 // P16 A7: Bilder des Chats. Adressen wie die echten (der Kern leitet sie mit --emote-testserver zum
@@ -858,6 +861,7 @@ private:
     std::unique_ptr<emotestub::HttpStub> m_emotes;
     ChatImages m_chatImages;
     QString m_backgroundDir; // P16 B4: Bilder des Nutzers im Ordner der Einstellungen des Kerns
+    QUuid m_chatTopSource;   // P17 A (C2): Quelle im Overlay «Chat oben»
 
     QVariant js(const QString &code)
     {
@@ -1173,10 +1177,29 @@ private:
             QVERIFY2(prores.isNull(), "ProRes (.mov) wird vom Studio angenommen; Overlay «Weitere Formate» nachführen");
             qInfo("ProRes: vom Studio nicht angenommen (nur webm, mp4): %s", qPrintable(error));
         }
+
+        // P17 A (C2): Chat mit neuen Nachrichten oben, höchstens drei (nur die aus chatOben()), nie
+        // ausblenden, mit Schatten
+        {
+            create(QStringLiteral("Chat oben"), QSize(480, 900));
+            o->chatTop = true;
+            const QRect box(10, 10, 460, 880);
+            m_chatTopSource = store.addChatSource(o->id, kVietnam + QStringLiteral("/BeVietnamPro-Regular.ttf"),
+                                                  kVietnam + QStringLiteral("/BeVietnamPro-SemiBold.ttf"), &error);
+            place(m_chatTopSource, box);
+            SourceChanges c;
+            c.chatFadeAfterS = 0;
+            c.chatMaxMessages = 3;
+            c.chatShadow = true;
+            c.chatNewestAt = ChatNewestAt::Top;
+            QVERIFY2(store.updateSource(o->id, m_chatTopSource, c, &error), qPrintable(error));
+            o->regions.append({QStringLiteral("oben, im Nachrücken"), QStringLiteral("Chat"), box});
+        }
     }
 
-    // P16 A7: Editor mit dem Chat-Stand des Kerns und fester Uhr (alle Nachrichten eingeblendet)
-    QImage renderChatEditor(const Overlay &overlay, const QList<ChatSourceInfo> &chat)
+    // P16 A7: Editor mit dem Chat-Stand des Kerns und fester Uhr (alle Nachrichten eingeblendet);
+    // P17 C2: clockMs = Zeit seit dem Empfang (0: Alter wie in chat)
+    QImage renderChatEditor(const Overlay &overlay, const QList<ChatSourceInfo> &chat, qint64 clockMs = 10000)
     {
         qint64 clock = 0;
         SourceRenderer renderer;
@@ -1188,7 +1211,7 @@ private:
         c.setImages(&m_chatImages);
         c.setClock([&clock] { return clock; });
         c.setSources(chat);
-        clock = 10000;
+        clock = clockMs;
         renderer.setOverlay(&overlay);
         if (!QTest::qWaitFor([&] { return renderer.imagesLoaded(); }, 5000))
             return {};
@@ -1485,7 +1508,8 @@ private slots:
     {
         QTest::addColumn<int>("index");
         for (int i = 0; i < m_overlays.size(); ++i)
-            if (!m_overlays.at(i).live && !m_overlays.at(i).chat && !m_overlays.at(i).background)
+            if (!m_overlays.at(i).live && !m_overlays.at(i).chat && !m_overlays.at(i).background
+                && !m_overlays.at(i).chatTop)
                 QTest::newRow(qPrintable(m_overlays.at(i).name)) << i;
     }
 
@@ -2188,6 +2212,136 @@ private slots:
         }
         QVERIFY2(tooSmall.isEmpty(), qPrintable(QStringLiteral("Fehler erreicht nicht das Doppelte der Grenze: ")
                                                  + tooSmall.join(QStringLiteral(", "))));
+    }
+
+    // P17 A (C2, Plan 4.): Chat mit neuen Nachrichten oben in beiden Zeichnern gleich (K-07), mit
+    // festem Alter: die neueste mitten im Nachrücken (125 ms: halb eingeblendet, 1/8 des Weges über
+    // ihrer Lage), die älteren eingeblendet. Die Seite bekommt eine feste Uhr (dssChat.setClock) und
+    // jeden Stand mit diesen Altern, der Editor dieselben. Ohne OBS: die Browserquelle hat keine feste
+    // Uhr. Dazu ein absichtlicher Fehler (Nachrücken nicht gespiegelt) mit mindestens dem Doppelten.
+    void chatOben()
+    {
+        constexpr qint64 kNewestAgeMs = 125;
+        constexpr qint64 kOlderAgeMs = 10000;
+        const auto found = std::find_if(m_overlays.cbegin(), m_overlays.cend(), [](const TestOverlay &t) { return t.chatTop; });
+        QVERIFY(found != m_overlays.cend());
+        const TestOverlay &o = *found;
+        const QString url = urlOf(o.id);
+        QVERIFY(!url.isEmpty());
+
+        // Seite zuerst, damit jeder Stand mit den neuen Nachrichten die festen Alter bekommt
+        m_view->setGeometry(3840, 0, o.size.width(), o.size.height());
+        QSignalSpy loaded(m_view.get(), &QWebEngineView::loadFinished);
+        m_view->load(QUrl(url));
+        QVERIFY(loaded.wait(15000));
+        QVERIFY(QTest::qWaitFor([&] { return js(QStringLiteral("window.dssState ? window.dssState.applied : -1")).toInt() >= 1; }, 15000));
+        QVERIFY(js(QStringLiteral("(() => { const update = window.dssChat.update;"
+                                  " window.dssChat.update = (data) => {"
+                                  "   for (const s of Object.values(data.sources))"
+                                  "     s.messages.forEach((m, i) => { m.age_ms = i === s.messages.length - 1 ? %1 : %2; });"
+                                  "   update(data); };"
+                                  " window.dssChat.setClock(() => 0); return true; })()")
+                       .arg(kNewestAgeMs).arg(kOlderAgeMs)).toBool());
+
+        CoreSession session;
+        QString error;
+        QVERIFY2(session.open(m_socket, QStringLiteral("tst_bildvergleich"), &error), qPrintable(error));
+        const QList<QJsonObject> events = {
+            chatMessageEvent(QStringLiteral("dsstest-oben-1"), QStringLiteral("900000001"), QStringLiteral("Zuschauer_Eins"),
+                             QStringLiteral("#1E90FF"),
+                             {chatFragment(QStringLiteral("text"), QStringLiteral("Neue Nachrichten kommen oben herein, "
+                                                                                  "ältere rücken nach unten: äöü 0123456789"))}),
+            chatMessageEvent(QStringLiteral("dsstest-oben-2"), QStringLiteral("900000002"), QStringLiteral("Zweite_Person"),
+                             QStringLiteral("#B22222"),
+                             {chatFragment(QStringLiteral("text"), QStringLiteral("Schau mal ")), chatEmoteFragment(),
+                              chatFragment(QStringLiteral("text"), QStringLiteral(" gut"))}),
+            youTubeChatMessageEvent(QStringLiteral("dsstest-oben-yt-1"), QStringLiteral("UCdsstest0000000000000001"),
+                                    QStringLiteral("Kanal Vier"), QStringLiteral("Grüezi von oben, schöner Stream!"))};
+        for (const QJsonObject &e : events) {
+            const auto r = session.actionsRequest(QStringLiteral("test_event"), {{QStringLiteral("event"), e}},
+                                                  QString::fromLatin1(msg::kChangeResult), &error);
+            QVERIFY2(r && r->value(QStringLiteral("ok")).toBool(),
+                     r ? QJsonDocument(*r).toJson(QJsonDocument::Compact).constData() : qPrintable(error));
+        }
+
+        // Fertiger Stand beim Kern: die drei, die neueste oben bündig, Emote erkannt, Symbol da
+        const auto mine = [&] {
+            QList<ChatSourceInfo> list;
+            for (const ChatSourceInfo &s : m_client->chatSources())
+                if (s.source == m_chatTopSource)
+                    list.append(s);
+            return list;
+        };
+        const auto settled = [&] {
+            const QList<ChatSourceInfo> list = mine();
+            if (list.size() != 1 || list.first().messages.size() != 3)
+                return false;
+            const ChatSourceInfo &s = list.first();
+            const QStringList names = {QStringLiteral("Zuschauer_Eins"), QStringLiteral("Zweite_Person"), QStringLiteral("Kanal Vier")};
+            for (int i = 0; i < 3; ++i)
+                if (s.messages.at(i).name != names.at(i))
+                    return false;
+            if (s.messages.last().top != 0 || !s.messages.last().icon)
+                return false;
+            int emotes = 0;
+            for (const ChatLineInfo &l : s.messages.at(1).lines)
+                for (const ChatRunInfo &r : l.runs)
+                    emotes += s.images.value(r.emote) == kChatEmoteUrl ? 1 : 0;
+            return emotes == 1;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(settled(), 10000);
+        QList<ChatSourceInfo> chat = mine();
+        QVERIFY(chat.first().messages.at(1).top > chat.first().messages.last().top);
+        for (ChatMessageInfo &m : chat.first().messages)
+            m.ageMs = kOlderAgeMs;
+        chat.first().messages.last().ageMs = kNewestAgeMs;
+
+        // Seite fertig: drei Nachrichten, ein Emote und drei Symbole geladen, Schriften da
+        QVERIFY2(QTest::qWaitFor([&] {
+            return js(QStringLiteral("(() => { const t = [...document.querySelectorAll('#overlay text')].map(x => x.textContent).join('|');"
+                                     " const i = [...document.querySelectorAll('#overlay image')];"
+                                     " return ['Zuschauer_Eins', 'Zweite_Person', 'Kanal Vier'].every(n => t.includes(n))"
+                                     " && i.length === 4 && i.every(x => x.dssDone)"
+                                     " && [...document.fonts].every(f => f.status === 'loaded'); })()")).toBool();
+        }, 15000), "Chat oben der Seite nicht fertig");
+        QTest::qWait(300);
+        const QImage page = grab();
+        QCOMPARE(page.size(), o.size);
+        const QString reports = js(QStringLiteral("window.dssState.reports.join(' | ')")).toString();
+        QVERIFY2(reports.isEmpty(), qPrintable(reports));
+
+        // Editor mit denselben Altern
+        m_client->requestOverlay(o.id);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->overlay(o.id).has_value(), 5000);
+        const Overlay overlay = *m_client->overlay(o.id);
+        const QImage editor = renderChatEditor(overlay, chat, 0);
+        QCOMPARE(editor.size(), o.size);
+
+        save(page, QStringLiteral("chat-oben-seite.png"));
+        save(editor, QStringLiteral("chat-oben-editor.png"));
+        save(bv::differenceImage(page, editor, bv::edgeMask(page, editor)), QStringLiteral("chat-oben-differenz.png"));
+        QStringList exceeded;
+        record(QStringLiteral("Seite–Editor"), o, page, editor, &exceeded);
+        QVERIFY(m_recorder.flush());
+
+        // Absichtlicher Fehler: Nachrücken wie bei «unten» (neueste kommt von unten in ihre Lage)
+        Overlay copy = overlay;
+        for (Source &s : copy.sources)
+            if (s.id == m_chatTopSource)
+                s.chat.newestAt = ChatNewestAt::Bottom;
+        const QImage wrong = renderChatEditor(copy, chat, 0);
+        QVERIFY(!wrong.isNull());
+        const Region &region = o.regions.first();
+        const Limit *l = limitFor(o.name, region.name, region.kind);
+        QVERIFY(l);
+        const bv::Measure m = bv::measure(page, wrong, bv::edgeMask(page, wrong), region.rect);
+        const double times = ratio(m, *l);
+        qInfo("Absichtlicher Fehler %-28s | %s | %s: %s (%s) → %.1f-fach", "Nachrücken nicht gespiegelt", qPrintable(o.name),
+              qPrintable(region.name), qPrintable(measureText(m)), qPrintable(limitText(*l)), times);
+        save(bv::differenceImage(page, wrong, bv::edgeMask(page, wrong)), QStringLiteral("fehler-nachruecken-nicht-gespiegelt.png"));
+        QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
+                                                 + exceeded.join(QLatin1Char('\n'))));
+        QVERIFY2(times >= 2.0, qPrintable(QStringLiteral("Fehler erreicht nicht das Doppelte der Grenze: %1-fach").arg(times, 0, 'f', 1)));
     }
 };
 

@@ -3,13 +3,15 @@
 // wie der Editor (src/render/chatrenderer.cpp, K-07): Kopfzeile mit Symbol und Name, Textzeilen,
 // Emotes (Zero-Width über dem vorigen), GIFs, Schatten, Einblenden, Ausblenden und Nachrücken.
 // overlay.js ruft create(s) beim Einblenden, render(inner, s, data) bei jedem Stand des Overlays,
-// remove(inner) beim Entfernen und update(data) bei jedem «chat».
+// remove(inner) beim Entfernen und update(data) bei jedem «chat». setClock(fn) ersetzt die Uhr
+// (Prüfungen, wie ChatRenderer::setClock).
 //
 // Gleiche Formeln wie dss_common (K-06): chatEaseOut, chatMessageOpacity (chatfeed.h),
 // chatRiseOffset, chatIconRect, kYouTubeBoxFactor, kShadow* (chatlayout.h).
 //   - Alter = age_ms + Zeit seit dem Empfang; Deckkraft chatMessageOpacity(0, Alter, fade_at_ms / 1000).
 //   - Nachrücken: alle Nachrichten um (1 − ease-out(Alter der neuesten / 250 ms)) × (height der
-//     neuesten + 0,75 × font_size) tiefer als top; was über den Kasten geht, ist abgeschnitten.
+//     neuesten + 0,75 × font_size) tiefer als top; was über den Kasten geht, ist abgeschnitten. Bei
+//     chat.newest_at top (P17 C2) gespiegelt: um denselben Betrag höher, die neueste kommt von oben.
 //   - Symbol: Datei mit Seitenverhältnis im Quadrat icon_size (YouTube × kYouTubeBoxFactor), mittig
 //     auf dem Platz icon_size; ohne Schatten. Die Grösse der Datei wie Qt (QSvgRenderer::defaultSize):
 //     width/height des Wurzelelements, sonst viewBox.
@@ -51,6 +53,7 @@
   let filters = 0;
   let frame = 0;
   let timer = 0;
+  let clock = () => performance.now(); // P17 C2: fest in Prüfungen (setClock), wie ChatRenderer::setClock
 
   function say(text) {
     if (typeof report === 'function') // overlay.js
@@ -75,9 +78,10 @@
     return Math.min(fadeIn, clamp01(1 - (ageMs - fadeAfterS * 1000) / kFadeOutMs));
   }
 
-  // chatRiseOffset
-  function riseOffset(newestAgeMs, newestHeight, fontSize) {
-    return (1 - easeOut(newestAgeMs / kFadeInMs)) * (newestHeight + fontSize * kMessageGapFactor);
+  // chatRiseOffset, bei newest_at top gespiegelt (P17 C2)
+  function riseOffset(newestAgeMs, newestHeight, fontSize, newestAt) {
+    const sign = newestAt === 'top' ? -1 : 1;
+    return sign * (1 - easeOut(newestAgeMs / kFadeInMs)) * (newestHeight + fontSize * kMessageGapFactor);
   }
 
   // chatIconRect
@@ -298,7 +302,7 @@
       return result;
     const elapsed = now - state.received;
     const newest = state.messages[state.messages.length - 1];
-    const rise = riseOffset(newest.age_ms + elapsed, newest.height, v.s.chat.font_size);
+    const rise = riseOffset(newest.age_ms + elapsed, newest.height, v.s.chat.font_size, v.s.chat.newest_at);
     for (const m of state.messages) {
       const e = v.messages.get(m.id);
       if (!e)
@@ -329,7 +333,7 @@
   function tick() {
     frame = 0;
     timer = 0;
-    const now = performance.now();
+    const now = clock();
     let moving = false;
     let next = Infinity;
     for (const v of views.values()) {
@@ -380,7 +384,7 @@
     },
     // SSE «chat»: alle Chat-Quellen des Overlays
     update(data) {
-      const now = performance.now();
+      const now = clock();
       chat = {};
       for (const [id, source] of Object.entries(data.sources))
         chat[id] = { messages: source.messages, received: now };
@@ -388,6 +392,11 @@
         sync(v);
       if (window.dssState)
         window.dssState.chat = (window.dssState.chat || 0) + 1;
+    },
+    // Für Prüfungen (P17 C2): Uhr in ms ersetzen, z. B. fest für ein Bild mitten im Nachrücken
+    setClock(fn) {
+      clock = fn;
+      schedule();
     },
     // Für Prüfungen: Schriften und Symbole entschieden, alle Bilder geladen oder gescheitert, nichts
     // blendet ein oder rückt nach
@@ -398,7 +407,7 @@
       for (const e of symbols.values())
         if (e.state === 'loading')
           return false;
-      const now = performance.now();
+      const now = clock();
       for (const v of views.values()) {
         const state = chat[v.id];
         if (!state)
