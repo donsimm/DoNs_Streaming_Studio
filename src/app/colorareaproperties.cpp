@@ -1,6 +1,7 @@
 #include "colorareaproperties.h"
 
 #include "panels.h"
+#include "reglerrows.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -54,23 +55,33 @@ ColorAreaPropertiesPage createColorAreaPage(QStackedWidget *pages)
     r.glow = new QCheckBox(QStringLiteral("Glow (läuft um den Rahmen)"), page);
     g->addWidget(r.glow, 3, 0, 1, 3);
 
+    // V1: «Farbe» mit «Kanalpunkte», «Automatisch» (ohne «Fest», die Farbe kommt immer vom Regler)
+    // und «Runde», gleicher Regler wie im Bereich «Hintergrund» (reglerrows.h)
+    r.regler = createReglerRows(g, 4, false, page);
+
+    // Hinweis zu fremden Belohnungen wie im Bereich «Hintergrund» über «Jetzt»
+    r.hint = hintRow(page);
+    g->addWidget(r.hint, 6, 0, 1, 3);
+
     // «Jetzt» wie im Bereich «Hintergrund», letzte Zeile der Seite: nur Text, ein neuer Stand
     // ändert nur den Text.
     r.now = new QLabel(QStringLiteral("–"), page);
     r.now->setTextFormat(Qt::PlainText);
-    g->addWidget(new QLabel(QStringLiteral("Jetzt"), page), 4, 0);
-    g->addWidget(r.now, 4, 1, 1, 2);
+    g->addWidget(new QLabel(QStringLiteral("Jetzt"), page), 7, 0);
+    g->addWidget(r.now, 7, 1, 1, 2);
 
     g->setColumnStretch(1, 1);
-    g->setRowStretch(5, 1);
+    g->setRowStretch(8, 1);
     pages->addWidget(page);
 
-    // Feste Namen für den Test des Fensters (tst_fensterbearbeiten)
+    // Feste Namen für den Test des Fensters (tst_fensterbearbeiten); hint behält «hintLabel».
     for (const auto &[w, name] : std::initializer_list<std::pair<QWidget *, const char *>>{
              {r.shape, "colorAreaShape"}, {r.border, "colorAreaBorder"},
-             {r.radius, "colorAreaRadius"}, {r.glow, "colorAreaGlow"}, {r.now, "colorAreaNow"}})
+             {r.radius, "colorAreaRadius"}, {r.glow, "colorAreaGlow"},
+             {r.regler.choice, "colorAreaColor"}, {r.regler.cycle, "colorAreaCycle"},
+             {r.now, "colorAreaNow"}})
         w->setObjectName(QString::fromLatin1(name));
-    enableColorAreaPage(r, false, false);
+    enableColorAreaPage(r, false, {});
     return r;
 }
 
@@ -89,21 +100,29 @@ void showColorAreaSource(const ColorAreaPropertiesPage &p, const dss::ColorAreaP
     }
 }
 
-void showColorAreaView(const ColorAreaPropertiesPage &p, const dss::ColorAreaPageView &view)
+void showColorAreaView(const ColorAreaPropertiesPage &p, const dss::ColorAreaPageView &view,
+                       bool keepRegler)
 {
+    showReglerRows(p.regler, view.choice, view.cycleMinutes, keepRegler);
     p.now->setText(view.nowText);
+    p.hint->setText(view.hint);
+    setStyleState(p.hint, view.hint.isEmpty() ? QString() : QStringLiteral("warning"));
 }
 
-void enableColorAreaPage(const ColorAreaPropertiesPage &p, bool edit, bool border)
+void enableColorAreaPage(const ColorAreaPropertiesPage &p, bool edit, const dss::ColorAreaPageView &view)
 {
     for (QWidget *w : std::initializer_list<QWidget *>{p.shape, p.radius, p.glow})
         w->setEnabled(edit);
-    p.border->setEnabled(edit && border);
+    p.border->setEnabled(edit && view.borderEnabled);
+    enableReglerRows(p.regler, edit, view.cycleEnabled);
 }
 
 void connectColorAreaPage(const ColorAreaPropertiesPage &p, QObject *context,
-                          const std::function<void(const dss::SourceChanges &, const QString &)> &update)
+                          const std::function<void(const dss::SourceChanges &, const QString &)> &update,
+                          const std::function<void(dss::ReglerChoice)> &choose,
+                          const std::function<void(int)> &cycle)
 {
+    connectReglerRows(p.regler, context, choose, cycle);
     QObject::connect(p.shape, &QComboBox::activated, context, [p, update](int index) {
         dss::SourceChanges c;
         c.colorAreaShape = dss::ColorAreaShape(p.shape->itemData(index).toInt());

@@ -26,6 +26,7 @@
 #include <QLabel>
 #include <QSlider>
 #include <QSpinBox>
+#include <QTimer>
 #include <QToolButton>
 
 #ifndef DSS_APP_EDITING
@@ -217,17 +218,48 @@ void MainWindow::connectEditing()
         updateSelectedSource(c, QStringLiteral("muted"));
     });
     // P16 B7: Seite «Hintergrund»; «Jetzt» und Hinweis folgen color_vote und background_files.
-    connectBackgroundPage(d.background, this,
-                          [this](const dss::SourceChanges &c, const QString &field) {
-                              updateSelectedSource(c, field);
-                          });
+    // P17 V1: «Farbe» und «Runde» beider Seiten über chooseRegler und update_settings.
+    const auto updateSource = [this](const dss::SourceChanges &c, const QString &field) {
+        updateSelectedSource(c, field);
+    };
+    const auto choose = [this](dss::ReglerChoice choice) { chooseRegler(choice); };
+    const auto cycle = [this](int minutes) {
+        dss::SettingsUpdate update;
+        update.colorCycleMinutes = minutes;
+        sendReglerSettings(update);
+    };
+    connectBackgroundPage(d.background, this, updateSource, choose, cycle);
     // P17 F4: Seite «Farbfläche»; «Jetzt» folgt color_vote (Verbindung darunter).
-    connectColorAreaPage(d.colorArea, this,
-                         [this](const dss::SourceChanges &c, const QString &field) {
-                             updateSelectedSource(c, field);
-                         });
-    connect(m_client, &dss::CoreClient::colorVoteChanged, this, &MainWindow::refreshProperties);
+    connectColorAreaPage(d.colorArea, this, updateSource, choose, cycle);
+    connect(m_client, &dss::CoreClient::colorVoteChanged, this, [this] {
+        m_colorVoteAge.start();
+        refreshProperties();
+    });
     connect(m_client, &dss::CoreClient::backgroundFilesChanged, this, &MainWindow::refreshProperties);
+    connect(m_client, &dss::CoreClient::settingsChanged, this, &MainWindow::refreshProperties);
+    connect(m_client, &dss::CoreClient::settingsUpdateFinished, this, [this](const dss::ChangeResult &result) {
+        if (!m_reglerRequests.removeOne(result.requestId))
+            return; // Antwort an «Ton Videos» oder den Dialog «Einstellungen»
+        if (!result.ok)
+            showStatus(result.message);
+        // Felder nachführen, die während der Änderung nicht gesetzt wurden; bei Fehler zurück auf
+        // den Wert des Kerns.
+        refreshProperties();
+    });
+    // «Jetzt» im Durchlauf: Der Kern schickt nur bei Änderungen, der Farbton läuft weiter.
+    m_reglerNowTimer = new QTimer(this);
+    m_reglerNowTimer->setInterval(1000);
+    // Nur der Text von «Jetzt», damit Eingaben in anderen Feldern unberührt bleiben.
+    connect(m_reglerNowTimer, &QTimer::timeout, this, [this] {
+        const std::optional<dss::Overlay> overlay = selectedOverlay();
+        const dss::Source *source = overlay ? dss::findSource(*overlay, m_selectedSource) : nullptr;
+        if (source && source->kind == dss::SourceKind::Background)
+            m_propertiesDock.background.now->setText(dss::backgroundNowText(
+                source->background, m_client->colorVote(), m_client->isConnected(), colorVoteAgeMs()));
+        else if (source && source->kind == dss::SourceKind::ColorArea)
+            m_propertiesDock.colorArea.now->setText(
+                dss::colorAreaNowText(m_client->colorVote(), m_client->isConnected(), colorVoteAgeMs()));
+    });
 
     // Auflösung des Overlays im Dock «Steuerung» (P09, Entscheid 5)
     connect(m_controlDock.overlayWidth, &QSpinBox::valueChanged, this,
@@ -754,6 +786,43 @@ void MainWindow::updateSelectedSource(const dss::SourceChanges &changes, const Q
         return;
     sendChange(dss::sourceUpdate(m_selectedOverlay, m_selectedSource, changes),
                dss::changeKey(m_selectedSource, field));
+}
+
+void MainWindow::chooseRegler(dss::ReglerChoice choice)
+{
+    const std::optional<dss::Overlay> overlay = selectedOverlay();
+    const dss::Source *source = overlay ? dss::findSource(*overlay, m_selectedSource) : nullptr;
+    if (!source)
+        return;
+    // Fest gilt nur für diesen Hintergrund; Kanalpunkte und Automatisch holen ihn zurück an den
+    // Regler (nur wenn nötig) und stellen den Regler für alle Quellen (Checkliste P17, V1).
+    const bool fixed = source->kind == dss::SourceKind::Background && source->background.hueMode == dss::HueMode::Fixed;
+    if (choice == dss::ReglerChoice::Fixed || fixed) {
+        dss::SourceChanges c;
+        c.hueMode = choice == dss::ReglerChoice::Fixed ? dss::HueMode::Fixed : dss::HueMode::Vote;
+        updateSelectedSource(c, QStringLiteral("hueMode"));
+    }
+    if (choice == dss::ReglerChoice::Fixed)
+        return;
+    const dss::ReglerMode mode = choice == dss::ReglerChoice::Auto ? dss::ReglerMode::Auto : dss::ReglerMode::Points;
+    if (dss::shownReglerMode(m_client->settings(), m_client->colorVote()) == mode)
+        return;
+    dss::SettingsUpdate update;
+    update.colorMode = mode;
+    sendReglerSettings(update);
+}
+
+void MainWindow::sendReglerSettings(const dss::SettingsUpdate &update)
+{
+    if (const qint64 id = m_client->sendSettingsUpdate(update); id > 0)
+        m_reglerRequests.append(id);
+    else
+        showStatus(QStringLiteral("Keine Verbindung zum Kern, Änderung nicht geschickt"));
+}
+
+qint64 MainWindow::colorVoteAgeMs() const
+{
+    return m_colorVoteAge.isValid() ? m_colorVoteAge.elapsed() : 0;
 }
 
 void MainWindow::onOverlaySizeEdited()

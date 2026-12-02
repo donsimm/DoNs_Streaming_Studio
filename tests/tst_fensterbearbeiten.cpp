@@ -1006,9 +1006,20 @@ private slots:
         auto *bar = child<QCheckBox>("backgroundBar");
         auto *barHeight = child<QSpinBox>("backgroundBarHeight");
         auto *now = child<QLabel>("backgroundNow");
+        auto *cycle = child<QSpinBox>("backgroundCycle");
         QTRY_VERIFY_WITH_TIMEOUT(hue->isEnabled() && barHeight->isEnabled(), 3000);
-        // Standardwerte (Plan P16, Abschnitt 2)
-        QCOMPARE(mode->currentData().toInt(), int(HueMode::Vote));
+        // Standardwerte (Plan P16, Abschnitt 2); P17 V1: «Farbe» mit drei Einträgen, «Runde» grau
+        QCOMPARE(mode->count(), 3);
+        QCOMPARE(mode->itemText(0), QStringLiteral("Kanalpunkte"));
+        QCOMPARE(mode->itemText(1), QStringLiteral("Automatisch"));
+        QCOMPARE(mode->itemText(2), QStringLiteral("Fest"));
+        QCOMPARE(mode->toolTip(), QStringLiteral("Kanalpunkte und Automatisch gelten für alle Hintergründe und Farbflächen"));
+        QCOMPARE(mode->currentData().toInt(), int(ReglerChoice::Points));
+        QCOMPARE(cycle->value(), 5);
+        QCOMPARE(cycle->minimum(), 1);
+        QCOMPARE(cycle->maximum(), 10);
+        QCOMPARE(cycle->suffix(), QStringLiteral(" min"));
+        QVERIFY(!cycle->isEnabled());
         QCOMPARE(hue->value(), 195);
         QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("195 °"));
         QCOMPARE(saturation->value(), 50);
@@ -1026,8 +1037,40 @@ private slots:
                                  5000);
         QCOMPARE(hint->property("state").toString(), QStringLiteral("warning"));
 
+        // P17 V1: «Automatisch» stellt den Regler für alle (update_settings), «Runde» frei,
+        // «Farbton» grau, «Jetzt» läuft mit
+        const auto reglerMode = [this] {
+            const std::optional<SettingsInfo> s = m_client->settings();
+            return s ? s->settings.colorMode : ReglerMode::Points;
+        };
+        const auto reglerCycle = [this] {
+            const std::optional<SettingsInfo> s = m_client->settings();
+            return s ? s->settings.colorCycleMinutes : 0;
+        };
+        if (!m_client->settings())
+            m_client->requestSettings();
+        choose(mode, mode->findData(int(ReglerChoice::Auto)));
+        QTRY_COMPARE_WITH_TIMEOUT(reglerMode(), ReglerMode::Auto, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(cycle->isEnabled() && !hue->isEnabled(), 3000);
+        QCOMPARE(sourceAtRow(3).background.hueMode, HueMode::Vote);
+        QCOMPARE(hue->toolTip(), QStringLiteral("Im Modus Automatisch läuft der Farbton von selbst"));
+        QTRY_VERIFY_WITH_TIMEOUT(now->text().startsWith(QStringLiteral("Automatisch, ")), 3000);
+        cycle->setValue(3);
+        QTRY_COMPARE_WITH_TIMEOUT(reglerCycle(), 3, 3000);
+        cycle->setValue(5); // zurück auf den Standard
+        QTRY_COMPARE_WITH_TIMEOUT(reglerCycle(), 5, 3000);
+        choose(mode, mode->findData(int(ReglerChoice::Points)));
+        QTRY_COMPARE_WITH_TIMEOUT(reglerMode(), ReglerMode::Points, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!cycle->isEnabled() && hue->isEnabled(), 3000);
+        QCOMPARE(cycle->value(), 5);
+        // Ohne Stimme nimmt der Kern den gezeigten Farbton als Ziel (Plan P17 3.1); zurücksetzen,
+        // damit die übrigen Prüfungen «noch keine Stimme» vorfinden
+        QTRY_VERIFY_WITH_TIMEOUT(!now->text().startsWith(QStringLiteral("Automatisch")), 3000);
+        QVERIFY(m_client->sendColorVoteRequest(msg::kColorVoteReset) > 0);
+        QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
+
         // Änderungen gehen an den Kern
-        choose(mode, mode->findData(int(HueMode::Fixed)));
+        choose(mode, mode->findData(int(ReglerChoice::Fixed)));
         QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.hueMode, HueMode::Fixed, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("fest"), 3000);
         QVERIFY(hue->toolTip().isEmpty());
@@ -1049,6 +1092,11 @@ private slots:
         QVERIFY(hue->isEnabled());
         bar->click();
         QTRY_VERIFY_WITH_TIMEOUT(sourceAtRow(3).background.bar && barHeight->isEnabled(), 3000);
+        // P17 V1: Von «Fest» zurück auf «Kanalpunkte» nur über die Quelle (Regler schon so)
+        QCOMPARE(mode->currentData().toInt(), int(ReglerChoice::Fixed));
+        choose(mode, mode->findData(int(ReglerChoice::Points)));
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.hueMode, HueMode::Vote, 3000);
+        QCOMPARE(reglerMode(), ReglerMode::Points);
 
         // Wieder entfernen, damit die übrigen Prüfungen die drei Quellen vorfinden
         answerDialog([](QWidget *dialog) { clickButton(dialog, QStringLiteral("Entfernen")); });
@@ -1091,6 +1139,38 @@ private slots:
         QCOMPARE(radius->maximum(), 2000);
         QCOMPARE(glow->text(), QStringLiteral("Glow (läuft um den Rahmen)"));
         QVERIFY(!glow->isChecked());
+        QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
+        // V1: «Farbe» ohne «Fest», «Runde» grau bei Kanalpunkte, Hinweis leer und drei Zeilen hoch
+        auto *color = child<QComboBox>("colorAreaColor");
+        auto *cycle = child<QSpinBox>("colorAreaCycle");
+        QCOMPARE(color->count(), 2);
+        QCOMPARE(color->itemText(0), QStringLiteral("Kanalpunkte"));
+        QCOMPARE(color->itemText(1), QStringLiteral("Automatisch"));
+        QCOMPARE(color->currentData().toInt(), int(ReglerChoice::Points));
+        QCOMPARE(cycle->value(), 5);
+        QCOMPARE(cycle->suffix(), QStringLiteral(" min"));
+        QVERIFY(color->isEnabled() && !cycle->isEnabled());
+        auto *hint = child<QStackedWidget>("propertyPages")->widget(6)->findChild<QLabel *>(QStringLiteral("hintLabel"));
+        QVERIFY(hint);
+        QVERIFY(hint->text().isEmpty());
+        QCOMPARE(hint->height(), hint->fontMetrics().lineSpacing() * 3);
+
+        // Automatisch: gilt für den Regler (update_settings), «Runde» frei, «Jetzt» läuft mit
+        if (!m_client->settings())
+            m_client->requestSettings();
+        const auto reglerMode = [this] {
+            const std::optional<SettingsInfo> s = m_client->settings();
+            return s ? s->settings.colorMode : ReglerMode::Points;
+        };
+        choose(color, color->findData(int(ReglerChoice::Auto)));
+        QTRY_COMPARE_WITH_TIMEOUT(reglerMode(), ReglerMode::Auto, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(cycle->isEnabled(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(now->text().startsWith(QStringLiteral("Automatisch, ")), 3000);
+        QVERIFY(hint->text().isEmpty()); // keine Belohnungen im Kern des Tests
+        choose(color, color->findData(int(ReglerChoice::Points)));
+        QTRY_COMPARE_WITH_TIMEOUT(reglerMode(), ReglerMode::Points, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!cycle->isEnabled() && !now->text().startsWith(QStringLiteral("Automatisch")), 3000);
+        QVERIFY(m_client->sendColorVoteRequest(msg::kColorVoteReset) > 0);
         QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
 
         // Änderungen gehen an den Kern

@@ -2,6 +2,7 @@
 
 #include "actionspage.h"
 #include "actionview.h"
+#include "backgroundview.h"
 #include "canvasedit.h"
 #include "commandspage.h"
 #include "timerspage.h"
@@ -16,6 +17,7 @@
 #include "overlaychatimages.h"
 #endif
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QMainWindow>
@@ -221,6 +223,12 @@ private:
     // Änderungen gehen mit update_settings an den Kern. P14 t: dazu die Zeile «Ton Chat-Bot».
     void refreshAudioRoute();
     void sendAudioRoute(const QString &purpose, const dss::AudioRouteChange &change);
+    // P17 V1: Zeilen «Farbe» und «Runde» in «Hintergrund» und «Farbfläche». Kanalpunkte und
+    // Automatisch gehen mit update_settings an den Kern (gelten für alle), Fest mit update_source.
+    void chooseRegler(dss::ReglerChoice choice);
+    void sendReglerSettings(const dss::SettingsUpdate &update);
+    // Alter des letzten color_vote für «Jetzt» im Durchlauf
+    qint64 colorVoteAgeMs() const;
     void showObsSourceDialog();
     std::optional<dss::Overlay> selectedOverlay() const;
     // P14 d: gewähltes Overlay mit dem Laufzustand darüber (für Leinwand und Zeichner, K-07)
@@ -429,6 +437,9 @@ private:
     enum class SelectNew { Overlay, Source };
     QHash<qint64, SelectNew> m_selectOnResult;
     QList<qint64> m_audioRouteRequests; // P12b b5: offene update_settings der Zeile «Ton Videos»
+    QList<qint64> m_reglerRequests;     // P17 V1: offene update_settings der Zeilen «Farbe»/«Runde»
+    QElapsedTimer m_colorVoteAge;       // seit dem letzten color_vote
+    QTimer *m_reglerNowTimer = nullptr; // «Jetzt» im Durchlauf einmal je Sekunde nachführen
     QString m_lastListError;
     // Auswahl im Dock «Medien» (P10b): höchstens eines davon
     QString m_selectedMediaFile;

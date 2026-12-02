@@ -1177,6 +1177,7 @@ void MainWindow::onCoreConnectedChanged(bool connected)
         refreshGauges(dss::SystemStats());
         m_selectOnResult.clear();
         m_audioRouteRequests.clear();
+        m_reglerRequests.clear(); // P17 V1
     } else {
         // Ausgang und Versatz für die Zeile «Ton Videos» (P12b b5)
         m_client->requestSettings();
@@ -1674,18 +1675,38 @@ void MainWindow::refreshProperties()
         showChatProperties(d.chat, source->chat, pending);
         refreshChatNow();
     }
+    // P17 V1: «Farbe» und «Runde» bleiben, solange ihre Änderung unterwegs ist.
+    const bool reglerPending = !m_reglerRequests.isEmpty();
     if (source && source->kind == dss::SourceKind::Background) { // P16 B7
         showBackgroundSource(d.background, source->background, pending);
         showBackgroundView(d.background,
                            dss::backgroundPageView(source->background, m_client->colorVote(),
                                                    m_client->backgroundFiles(),
                                                    m_client->isConnected(),
-                                                   dss::userBackgroundDir()));
+                                                   dss::userBackgroundDir(), m_client->settings(),
+                                                   colorVoteAgeMs()),
+                           reglerPending || pending(QStringLiteral("hueMode")));
     }
     if (source && source->kind == dss::SourceKind::ColorArea) { // P17 F4
         showColorAreaSource(d.colorArea, source->colorArea, pending);
-        showColorAreaView(d.colorArea, dss::colorAreaPageView(source->colorArea, m_client->colorVote(),
-                                                              m_client->isConnected()));
+        showColorAreaView(d.colorArea,
+                          dss::colorAreaPageView(source->colorArea, m_client->colorVote(),
+                                                 m_client->isConnected(), m_client->settings(),
+                                                 colorVoteAgeMs()),
+                          reglerPending);
+    }
+    // P17 V1: «Jetzt» läuft im Durchlauf mit, solange eine Seite mit dem Regler offen ist.
+    const std::optional<dss::ColorVoteInfo> vote = m_client->colorVote();
+    const bool followsRegler = source
+        && ((source->kind == dss::SourceKind::Background && source->background.hueMode == dss::HueMode::Vote)
+            || source->kind == dss::SourceKind::ColorArea);
+    if (!m_reglerNowTimer) {
+        // noch nicht angelegt (vor connectEditing)
+    } else if (followsRegler && vote && vote->mode == dss::ReglerMode::Auto && m_client->isConnected()) {
+        if (!m_reglerNowTimer->isActive())
+            m_reglerNowTimer->start();
+    } else {
+        m_reglerNowTimer->stop();
     }
     refreshActions();
 }
@@ -1743,13 +1764,21 @@ void MainWindow::refreshActions()
     }
     // «Am Ende anhalten» ist mit «Wiederholen» ausgegraut (Entscheid 9).
     d.holdAtEnd->setEnabled(edit && source && !source->loop);
-    // P16 B7: «Höhe der Leiste» ist ohne Leiste ausgegraut.
-    enableBackgroundPage(d.background, edit && source,
-                         source && dss::backgroundPageView(source->background, {}, {}, false, {})
-                                       .barHeightEnabled);
+    // P16 B7: «Höhe der Leiste» ist ohne Leiste ausgegraut. P17 V1: «Runde» nur bei Automatisch,
+    // «Farbton» bei Automatisch grau.
+    if (source && source->kind == dss::SourceKind::Background)
+        enableBackgroundPage(d.background, edit,
+                             dss::backgroundPageView(source->background, m_client->colorVote(), {}, false,
+                                                     {}, m_client->settings()));
+    else
+        enableBackgroundPage(d.background, false, {});
     // P17 F4: «Randbreite» ist bei «Fläche» ausgegraut.
-    enableColorAreaPage(d.colorArea, edit && source,
-                        source && dss::colorAreaPageView(source->colorArea, {}, false).borderEnabled);
+    if (source && source->kind == dss::SourceKind::ColorArea)
+        enableColorAreaPage(d.colorArea, edit,
+                            dss::colorAreaPageView(source->colorArea, m_client->colorVote(), false,
+                                                   m_client->settings()));
+    else
+        enableColorAreaPage(d.colorArea, false, {});
     m_controlDock.overlayWidth->setEnabled(edit && overlay);
     m_controlDock.overlayHeight->setEnabled(edit && overlay);
 #if DSS_APP_BROWSER_SOURCE

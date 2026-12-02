@@ -1,6 +1,7 @@
 #include "backgroundview.h"
 
 #include "colorvote.h"
+#include "reglerstate.h"
 
 #include <QDir>
 #include <QStringList>
@@ -27,12 +28,19 @@ QString nearestVoteColorName(double hue)
 }
 
 QString backgroundNowText(const BackgroundProperties &background,
-                          const std::optional<ColorVoteInfo> &vote, bool connected)
+                          const std::optional<ColorVoteInfo> &vote, bool connected,
+                          qint64 voteAgeMs)
 {
     if (background.hueMode == HueMode::Fixed)
         return QStringLiteral("fest");
     if (!connected || !vote)
         return QStringLiteral("–");
+    if (vote->mode == ReglerMode::Auto) {
+        // Gleiche Formel wie die Zeichner (reglerstate.h); ohne Anker wie der Kern bei 195°
+        const double hue = reglerHue(vote->anchorHue.value_or(kColorAreaDefaultHue),
+                                     vote->anchorElapsedMs + std::max<qint64>(voteAgeMs, 0), vote->cycleMs);
+        return QStringLiteral("Automatisch, %1 °").arg(int(std::lround(hue)) % 360);
+    }
     if (!vote->hue)
         return QStringLiteral("noch keine Stimme");
     const int degrees = int(std::lround(*vote->hue)) % 360;
@@ -62,15 +70,61 @@ QString backgroundFilesHint(const std::optional<BackgroundFilesInfo> &files, con
     return lines.join(QLatin1Char('\n'));
 }
 
+ReglerMode shownReglerMode(const std::optional<SettingsInfo> &settings,
+                           const std::optional<ColorVoteInfo> &vote)
+{
+    if (settings)
+        return settings->settings.colorMode;
+    return vote ? vote->mode : ReglerMode::Points;
+}
+
+int shownReglerCycle(const std::optional<SettingsInfo> &settings)
+{
+    return settings ? settings->settings.colorCycleMinutes : kReglerCycleDefaultMinutes;
+}
+
+QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connected)
+{
+    if (!connected || !vote || vote->mode != ReglerMode::Auto)
+        return {};
+    const bool foreign = std::any_of(vote->rewards.cbegin(), vote->rewards.cend(), [](const ColorRewardInfo &r) {
+        return r.state == QLatin1String(kRewardForeign);
+    });
+    return foreign ? QStringLiteral("Belohnungen nicht pausiert: von einem anderen Programm angelegt") : QString();
+}
+
+QString reglerChoiceToolTip()
+{
+    return QStringLiteral("Kanalpunkte und Automatisch gelten für alle Hintergründe und Farbflächen");
+}
+
 BackgroundPageView backgroundPageView(const BackgroundProperties &background,
                                       const std::optional<ColorVoteInfo> &vote,
                                       const std::optional<BackgroundFilesInfo> &files,
-                                      bool connected, const QString &dir)
+                                      bool connected, const QString &dir,
+                                      const std::optional<SettingsInfo> &settings, qint64 voteAgeMs)
 {
     BackgroundPageView v;
-    v.nowText = backgroundNowText(background, vote, connected);
-    v.hint = connected ? backgroundFilesHint(files, dir) : QString();
-    if (background.hueMode == HueMode::Vote)
+    v.nowText = backgroundNowText(background, vote, connected, voteAgeMs);
+    // Bilder zuerst, darunter der Hinweis zu den Belohnungen
+    QStringList hints;
+    if (connected) {
+        hints << backgroundFilesHint(files, dir);
+        if (background.hueMode == HueMode::Vote)
+            hints << reglerRewardsHint(vote, connected);
+    }
+    hints.removeAll(QString());
+    v.hint = hints.join(QLatin1Char('\n'));
+    if (background.hueMode == HueMode::Fixed)
+        v.choice = ReglerChoice::Fixed;
+    else
+        v.choice = shownReglerMode(settings, vote) == ReglerMode::Auto ? ReglerChoice::Auto : ReglerChoice::Points;
+    v.cycleMinutes = shownReglerCycle(settings);
+    v.cycleEnabled = v.choice == ReglerChoice::Auto;
+    v.hueEnabled = v.choice != ReglerChoice::Auto;
+    if (v.choice == ReglerChoice::Auto)
+        v.hueToolTip = QStringLiteral("Im Modus Automatisch läuft der Farbton von selbst");
+    else if (v.choice == ReglerChoice::Points)
         v.hueToolTip = QStringLiteral("Farbton, solange niemand gewählt hat");
     v.barHeightEnabled = background.bar;
     return v;

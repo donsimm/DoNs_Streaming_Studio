@@ -104,6 +104,70 @@ private slots:
         QVERIFY(!v.barHeightEnabled);
     }
 
+    // P17 V1: «Farbe» mit Automatisch, «Runde», «Jetzt» im Durchlauf, Hinweis zu fremden Belohnungen
+    void reglerRows()
+    {
+        BackgroundProperties b;
+        ColorVoteInfo vote;
+        vote.hue = 195;
+        // Ohne settings: Modus aus color_vote, Runde Standard
+        BackgroundPageView v = backgroundPageView(b, vote, allValid(), true, QStringLiteral("/d"));
+        QCOMPARE(v.choice, ReglerChoice::Points);
+        QCOMPARE(v.cycleMinutes, 5);
+        QVERIFY(!v.cycleEnabled && v.hueEnabled);
+
+        // Durchlauf: Anker 200°, 1 min je Runde, Anker 2 s alt, 1 s nach dem Empfang → 218°
+        vote.mode = ReglerMode::Auto;
+        vote.anchorHue = 200;
+        vote.anchorElapsedMs = 2000;
+        vote.cycleMs = 60000;
+        QCOMPARE(backgroundNowText(b, vote, true), QStringLiteral("Automatisch, 212 °"));
+        QCOMPARE(backgroundNowText(b, vote, true, 1000), QStringLiteral("Automatisch, 218 °"));
+        vote.anchorHue = 359;
+        QCOMPARE(backgroundNowText(b, vote, true, 0), QStringLiteral("Automatisch, 11 °")); // über den Rand
+        vote.anchorHue = 200;
+        SettingsInfo settings;
+        settings.settings.colorMode = ReglerMode::Auto;
+        settings.settings.colorCycleMinutes = 3;
+        v = backgroundPageView(b, vote, allValid(), true, QStringLiteral("/d"), settings, 1000);
+        QCOMPARE(v.nowText, QStringLiteral("Automatisch, 218 °"));
+        QCOMPARE(v.choice, ReglerChoice::Auto);
+        QCOMPARE(v.cycleMinutes, 3);
+        QVERIFY(v.cycleEnabled && !v.hueEnabled);
+        QCOMPARE(v.hueToolTip, QStringLiteral("Im Modus Automatisch läuft der Farbton von selbst"));
+        QVERIFY(v.hint.isEmpty());
+
+        // settings gehen vor color_vote (Auswahl), «Jetzt» folgt color_vote
+        settings.settings.colorMode = ReglerMode::Points;
+        v = backgroundPageView(b, vote, allValid(), true, QStringLiteral("/d"), settings);
+        QCOMPARE(v.choice, ReglerChoice::Points);
+        QVERIFY(!v.cycleEnabled && v.hueEnabled);
+
+        // Fremde Belohnung im Durchlauf: Hinweis unter dem zu den Bildern
+        vote.rewards.insert(QStringLiteral("red"), ColorRewardInfo{QString::fromLatin1(kRewardForeign), {}});
+        const QString rewards = QStringLiteral("Belohnungen nicht pausiert: von einem anderen Programm angelegt");
+        QCOMPARE(reglerRewardsHint(vote, true), rewards);
+        QCOMPARE(reglerRewardsHint(vote, false), QString());
+        BackgroundFilesInfo files = allValid();
+        files.at(BackgroundFileKind::Image) = {};
+        v = backgroundPageView(b, vote, files, true, QStringLiteral("/tmp/h"), settings);
+        QCOMPARE(v.hint, QStringLiteral("Bilder fehlen: bild.jpg in /tmp/h/\n") + rewards);
+        vote.mode = ReglerMode::Points; // Kanalpunkte: Belohnungen sind nicht pausiert, kein Hinweis
+        QCOMPARE(reglerRewardsHint(vote, true), QString());
+        vote.mode = ReglerMode::Auto;
+
+        // Fest: Auswahl «Fest», Farbton frei, kein Hinweis zu Belohnungen, «Runde» grau
+        b.hueMode = HueMode::Fixed;
+        settings.settings.colorMode = ReglerMode::Auto;
+        v = backgroundPageView(b, vote, allValid(), true, QStringLiteral("/d"), settings);
+        QCOMPARE(v.choice, ReglerChoice::Fixed);
+        QCOMPARE(v.nowText, QStringLiteral("fest"));
+        QVERIFY(!v.cycleEnabled && v.hueEnabled);
+        QVERIFY(v.hint.isEmpty());
+        QCOMPARE(reglerChoiceToolTip(),
+                 QStringLiteral("Kanalpunkte und Automatisch gelten für alle Hintergründe und Farbflächen"));
+    }
+
     // P16 B8: Bereich «Farbwahl mit Kanalpunkten» im Dialog «Einstellungen»
     void colorVoteSettings()
     {

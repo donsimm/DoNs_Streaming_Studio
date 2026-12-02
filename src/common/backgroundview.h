@@ -3,6 +3,7 @@
 #include "backgroundfiles.h"
 #include "overlay.h"
 #include "protocol.h"
+#include "reglerstate.h"
 
 #include <QString>
 
@@ -18,10 +19,27 @@ namespace dss {
 // gleichem Abstand die frühere in der Liste.
 QString nearestVoteColorName(double hue);
 
-// Zeile «Jetzt»: «fest» bei HueMode::Fixed; sonst «Türkis, 195 °» aus dem Ziel der Abstimmung bzw.
+// Zeile «Jetzt»: «fest» bei HueMode::Fixed; im Durchlauf «Automatisch, 212 °» mit dem Farbton
+// voteAgeMs nach dem Empfang von color_vote; sonst «Türkis, 195 °» aus dem Ziel der Abstimmung bzw.
 // «noch keine Stimme». Ohne Verbindung oder ohne color_vote «–».
 QString backgroundNowText(const BackgroundProperties &background,
-                          const std::optional<ColorVoteInfo> &vote, bool connected);
+                          const std::optional<ColorVoteInfo> &vote, bool connected,
+                          qint64 voteAgeMs = 0);
+
+// P17 V1: Zeilen «Farbe» und «Runde» in den Bereichen «Hintergrund» und «Farbfläche» (Checkliste
+// docs/archiv/prompts/P17-quellen-checkliste.md). Kanalpunkte und Automatisch gelten für den Regler
+// aller Quellen (update_settings), Fest nur für einen Hintergrund (update_source).
+enum class ReglerChoice { Points, Auto, Fixed };
+// Modus des Reglers aus settings, ohne settings aus color_vote, sonst Kanalpunkte
+ReglerMode shownReglerMode(const std::optional<SettingsInfo> &settings,
+                           const std::optional<ColorVoteInfo> &vote);
+// Runde in Minuten aus settings, sonst der Standard
+int shownReglerCycle(const std::optional<SettingsInfo> &settings);
+// Hinweis, solange der Durchlauf läuft und Belohnungen fremd sind (lassen sich nicht pausieren,
+// Plan P17 3.2); sonst leer.
+QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connected);
+// Tooltip der Auswahl «Farbe»
+QString reglerChoiceToolTip();
 
 // Hinweis zu den Bildern des Nutzers: fehlende Dateien mit dem Ordner (Heimordner als «~»),
 // ungültige Dateien mit ihrer Meldung, je eine Zeile. Leer, wenn alle gültig oder der Stand
@@ -34,12 +52,21 @@ struct BackgroundPageView
     QString hint;            // leer: kein Hinweis
     QString hueToolTip;      // bei Kanalpunkte: Farbton gilt nur, solange niemand gewählt hat
     bool barHeightEnabled = false; // «Höhe der Leiste» nur mit Leiste
+    // P17 V1: Auswahl «Farbe» (Fest aus hue_mode, sonst Modus des Reglers), «Runde» nur bei
+    // Automatisch frei, «Farbton» bei Automatisch grau
+    ReglerChoice choice = ReglerChoice::Points;
+    int cycleMinutes = kReglerCycleDefaultMinutes;
+    bool cycleEnabled = false;
+    bool hueEnabled = true;
 };
 
+// settings und voteAgeMs seit P17 V1 (Auswahl «Farbe», «Runde», «Jetzt» im Durchlauf)
 BackgroundPageView backgroundPageView(const BackgroundProperties &background,
                                       const std::optional<ColorVoteInfo> &vote,
                                       const std::optional<BackgroundFilesInfo> &files,
-                                      bool connected, const QString &dir);
+                                      bool connected, const QString &dir,
+                                      const std::optional<SettingsInfo> &settings = {},
+                                      qint64 voteAgeMs = 0);
 
 // P16 B8: Bereich «Farbwahl mit Kanalpunkten» im Dialog «Einstellungen» (Checkliste
 // docs/archiv/prompts/P16-einstellungen-checkliste.md). state ist der Wert für #hintLabel[state=…]:
