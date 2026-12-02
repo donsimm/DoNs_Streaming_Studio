@@ -221,6 +221,7 @@ public:
         int cost = 0;
         QString clientId;  // App, die sie angelegt hat
         QJsonObject body;  // Körper von POST (Prüfung im Test)
+        bool paused = false; // P17 B2: is_paused (GET, PATCH)
     };
     struct RewardRedemption
     {
@@ -915,7 +916,8 @@ private:
             return;
         }
         const auto rewardObject = [](const Reward &r) {
-            return QJsonObject{{QStringLiteral("id"), r.id}, {QStringLiteral("title"), r.title}, {QStringLiteral("cost"), r.cost}};
+            return QJsonObject{{QStringLiteral("id"), r.id}, {QStringLiteral("title"), r.title}, {QStringLiteral("cost"), r.cost},
+                               {QStringLiteral("is_paused"), r.paused}};
         };
         const auto findReward = [this](const QString &id) -> Reward * {
             for (Reward &r : rewards) {
@@ -959,6 +961,8 @@ private:
             }
             if (body.contains(QStringLiteral("cost")))
                 r->cost = body.value(QStringLiteral("cost")).toInt();
+            if (body.contains(QStringLiteral("is_paused")))
+                r->paused = body.value(QStringLiteral("is_paused")).toBool();
             rewardPatches.append({request.query, body, token.user.id, QDateTime::currentDateTimeUtc()});
             reply(socket, 200, {{QStringLiteral("data"), QJsonArray{rewardObject(*r)}}});
         } else if (redemptionPath && request.method == "GET") {

@@ -430,6 +430,7 @@ int main(int argc, char *argv[])
     if (twitchTestServer)
         twitchOptions.endpoints = dss::twitch::Endpoints::testServer(*twitchTestServer);
     dss::twitch::TwitchService twitch(service.eventBus(), twitchOptions);
+    service.setColorVoteDemo(parser.isSet(demoOption)); // P17 B2: nie pausieren
     service.setTwitchService(&twitch);
     // P16 A3: Kanal-Listen der Emotes mit der Twitch-ID des angemeldeten Kanals
     QObject::connect(&twitch, &dss::twitch::TwitchService::stateChanged, &chatCore, [&twitch, &chatCore] {

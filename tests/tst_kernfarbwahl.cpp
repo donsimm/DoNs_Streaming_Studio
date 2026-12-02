@@ -10,7 +10,9 @@
 // - color_vote_reset und dss-cli farbwahl / farbwahl-zuruecksetzen;
 // - ungültige farbwahl.json: gemeldet, nicht überschrieben, Zurücksetzen abgewiesen;
 // - P16 B9: Probelauf (--vorfuehrung, Marke demo, dss-cli probelauf-farbe) zählt, erledigt nie;
-// - P17 B1: Durchlauf («Automatisch»), Wechsel ohne Sprung, Neustart, dss-cli farbwahl-modus.
+// - P17 B1: Durchlauf («Automatisch»), Wechsel ohne Sprung, Neustart, dss-cli farbwahl-modus;
+// - P17 B2: Belohnungen im Durchlauf pausiert (is_paused), sonst freigegeben, fremde unberührt, nie mit
+//   --vorfuehrung.
 // Eigener Datenordner, eigener Ordner der Einstellungen; das Token legt systemd-creds --user ab (wie
 // tst_kerntwitch).
 
@@ -31,6 +33,8 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <algorithm>
 
 using namespace dss;
 using testhelp::TwitchTestServer;
@@ -399,6 +403,19 @@ private slots:
         QVERIFY2(window.result(2)->ok, qPrintable(window.result(2)->message));
         const QString redId = rewardTitled(server, QStringLiteral("Farbe: Rot"))->id;
 
+        // P17 B2: Durchlauf mit --vorfuehrung pausiert die Belohnungen nicht (kein PATCH), zurück auch nicht
+        SettingsUpdate update;
+        update.requestId = 20;
+        update.colorMode = ReglerMode::Auto;
+        window.send(settingsUpdateMessage(update));
+        QVERIFY2(core.waitForLog(QStringLiteral("Farbwahl: Belohnungen nicht pausiert (--vorfuehrung)")), qPrintable(core.log()));
+        QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Auto, kWait);
+        QVERIFY(!window.vote()->rewardsPaused);
+        update.requestId = 21;
+        update.colorMode = ReglerMode::Points;
+        window.send(settingsUpdateMessage(update));
+        QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Points, kWait);
+
         const auto redeemed = [&](const QString &id, const QString &rewardId, int cost, std::optional<bool> demo) {
             QJsonObject d{{QStringLiteral("redemption_id"), id}, {QStringLiteral("user_id"), QStringLiteral("1")},
                           {QStringLiteral("user_login"), QStringLiteral("zuschauer")}, {QStringLiteral("user_name"), QStringLiteral("Zuschauer")},
@@ -458,6 +475,108 @@ private slots:
         window.close();
         QVERIFY2(core.stop(), qPrintable(core.log()));
         QCOMPARE(server.fulfilled, QStringList{QStringLiteral("echt-rot-1")});
+        QCOMPARE(server.rewardPatches.size(), 0);
+        for (const TwitchTestServer::Reward &r : std::as_const(server.rewards))
+            QVERIFY(!r.paused);
+    }
+
+    // P17 B2 (Plan P17 3.2): Im Durchlauf sind die eigenen Belohnungen auf Twitch pausiert, sonst
+    // freigegeben: nach dem Anlegen im Durchlauf, bei jedem Wechsel und beim Anmelden nach einem Neustart.
+    // Die fremde bleibt unberührt.
+    void pauseRewards()
+    {
+        TwitchTestServer server;
+        server.deviceInterval = 1;
+        QVERIFY(server.start());
+        const QString greenForeign = server.addForeignReward(QStringLiteral("Farbe: Grün"), 250);
+        const QStringList args{QStringLiteral("--twitch-testserver"), server.baseUrl().toString()};
+        QTemporaryDir data;
+        const auto runtime = testhelp::runtimeDir();
+        QVERIFY(data.isValid() && runtime->isValid());
+        const QString socketPath = runtime->filePath(QStringLiteral("kern.sock"));
+        const QString configHome = twitchConfigHome();
+        // Anzahl PATCH mit is_paused = value
+        const auto pausePatches = [&server](bool value) {
+            return int(std::count_if(server.rewardPatches.cbegin(), server.rewardPatches.cend(),
+                                     [value](const TwitchTestServer::WriteRecord &p) {
+                return p.body.contains(QStringLiteral("is_paused")) && p.body.value(QStringLiteral("is_paused")).toBool() == value;
+            }));
+        };
+        // Alle eigenen Belohnungen auf dem Testserver haben diesen Stand
+        const auto ownPaused = [&server](bool value) {
+            return std::all_of(server.rewards.cbegin(), server.rewards.cend(), [value](const TwitchTestServer::Reward &r) {
+                return r.clientId != QLatin1String("testclient") || r.paused == value;
+            });
+        };
+        const auto setMode = [](Window &window, qint64 requestId, ReglerMode mode) {
+            SettingsUpdate u;
+            u.requestId = requestId;
+            u.colorMode = mode;
+            window.send(settingsUpdateMessage(u));
+        };
+
+        {
+            Core core(data.path(), socketPath, configHome, args);
+            QVERIFY2(core.waitForLog(QStringLiteral("Twitch: eingeschaltet")), qPrintable(core.log()));
+            Window window;
+            QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote().has_value(), kWait);
+            window.send(twitchAccountRequestMessage(msg::kTwitchLoginStart, {1, QStringLiteral("channel")}));
+            QVERIFY(QTest::qWaitFor([&] { return server.approveLatest(kChannelUser); }, kWait));
+            QTRY_COMPARE_WITH_TIMEOUT(window.twitchConnection(), QStringLiteral("connected"), kWait);
+
+            // Durchlauf vor dem Anlegen: keine eigenen Belohnungen, nichts zu pausieren
+            setMode(window, 2, ReglerMode::Auto);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Auto, kWait);
+            QVERIFY(!window.vote()->rewardsPaused);
+
+            // Anlegen im Durchlauf: fünf eigene, danach pausiert; Grün fremd
+            window.send(colorVoteRequestMessage(msg::kColorRewardsCreate, 3));
+            QTRY_VERIFY_WITH_TIMEOUT(window.result(3).has_value(), kWait);
+            QVERIFY2(window.result(3)->ok, qPrintable(window.result(3)->message));
+            QTRY_COMPARE_WITH_TIMEOUT(pausePatches(true), 5, kWait);
+            QVERIFY(ownPaused(true));
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote()->rewardsPaused, kWait);
+            QCOMPARE(window.rewardState("green"), QStringLiteral("foreign"));
+
+            // Zurück auf «Kanalpunkte»: freigegeben
+            setMode(window, 4, ReglerMode::Points);
+            QTRY_COMPARE_WITH_TIMEOUT(pausePatches(false), 5, kWait);
+            QVERIFY(ownPaused(false));
+            QTRY_VERIFY_WITH_TIMEOUT(!window.vote()->rewardsPaused, kWait);
+
+            // Wieder «Automatisch»: pausiert
+            setMode(window, 5, ReglerMode::Auto);
+            QTRY_COMPARE_WITH_TIMEOUT(pausePatches(true), 10, kWait);
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote()->rewardsPaused, kWait);
+            QVERIFY(core.log().contains(QStringLiteral("Farbwahl: red auf Twitch pausiert")));
+
+            // Die fremde bleibt unberührt
+            QCOMPARE(server.rewardPatches.size(), 15);
+            for (const TwitchTestServer::WriteRecord &p : std::as_const(server.rewardPatches))
+                QVERIFY(p.query.queryItemValue(QStringLiteral("id")) != greenForeign);
+            QVERIFY(!rewardTitled(server, QStringLiteral("Farbe: Grün"))->paused);
+            window.close();
+            QVERIFY2(core.stop(), qPrintable(core.log()));
+        }
+
+        // Während der Kern aus war, auf Twitch freigegeben: beim Anmelden nach dem Neustart wieder pausiert
+        for (TwitchTestServer::Reward &r : server.rewards)
+            r.paused = false;
+        {
+            Core core(data.path(), socketPath, configHome, args);
+            Window window;
+            QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote().has_value(), kWait);
+            QCOMPARE(window.vote()->mode, ReglerMode::Auto);
+            QTRY_COMPARE_WITH_TIMEOUT(pausePatches(true), 15, kWait);
+            QVERIFY(ownPaused(true));
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote()->rewardsPaused, kWait);
+            window.close();
+            QVERIFY2(core.stop(), qPrintable(core.log()));
+        }
+        QCOMPARE(server.rewardPatches.size(), 20);
+        QVERIFY(!rewardTitled(server, QStringLiteral("Farbe: Grün"))->paused);
     }
 
     // Ungültige farbwahl.json: gemeldet, nie überschrieben, Zurücksetzen abgewiesen

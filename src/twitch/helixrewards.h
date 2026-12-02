@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <functional>
+#include <optional>
 
 // Belohnungen mit Kanalpunkten über Helix (P16 B6, Plan P16 5.4). Je Aufruf genau eine Anfrage
 // (Einlösungen: eine je Seite); was wann aufgerufen wird, entscheidet der Kern (colorcore.cpp).
@@ -17,7 +18,9 @@
 // - Anlegen: POST …/custom_rewards?broadcaster_id=… mit title (höchstens 45 Zeichen, eindeutig im
 //   Kanal), cost (ab 1), prompt, background_color (#RRGGBB), is_user_input_required false,
 //   should_redemptions_skip_request_queue false (Einlösungen bleiben UNFULFILLED in der Warteschlange).
-// - Kosten ändern: PATCH …/custom_rewards?broadcaster_id=…&id=… mit cost.
+// - Ändern: PATCH …/custom_rewards?broadcaster_id=…&id=… nur mit den geänderten Feldern cost und
+//   is_paused (P17 B2: pausiert nimmt Twitch keine Einlösungen an). Die Antwort von GET und PATCH
+//   enthält is_paused.
 // - Offene Einlösungen: GET …/custom_rewards/redemptions?broadcaster_id=…&reward_id=…&status=UNFULFILLED
 //   &first=50, weitere Seiten mit after = pagination.cursor (höchstens kMaxRedemptionPages).
 // - Erledigen: PATCH …/custom_rewards/redemptions?id=…&broadcaster_id=…&reward_id=… mit
@@ -41,6 +44,14 @@ struct CustomReward
     QString id;
     QString title;
     int cost = 0;
+    bool paused = false; // is_paused (P17 B2)
+};
+
+// P17 B2: Felder für PATCH, nur gesetzte gehen mit
+struct RewardChanges
+{
+    std::optional<int> cost;
+    std::optional<bool> paused;
 };
 
 struct RewardsResult
@@ -85,8 +96,9 @@ void getCustomRewards(HelixClient *helix, TokenSource *token, const QString &bro
                       std::function<void(const RewardsResult &)> done);
 void createCustomReward(HelixClient *helix, TokenSource *token, const QString &broadcasterId,
                         const NewReward &reward, std::function<void(const CreateRewardResult &)> done);
-void updateCustomRewardCost(HelixClient *helix, TokenSource *token, const QString &broadcasterId,
-                            const QString &rewardId, int cost, std::function<void(const HelixCallResult &)> done);
+void updateCustomReward(HelixClient *helix, TokenSource *token, const QString &broadcasterId,
+                        const QString &rewardId, const RewardChanges &changes,
+                        std::function<void(const HelixCallResult &)> done);
 void getUnfulfilledRedemptions(HelixClient *helix, TokenSource *token, const QString &broadcasterId,
                                const QString &rewardId, std::function<void(const RedemptionsResult &)> done);
 void fulfillRedemption(HelixClient *helix, TokenSource *token, const QString &broadcasterId,

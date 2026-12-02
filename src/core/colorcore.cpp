@@ -17,6 +17,11 @@
 // jedem Wechsel ohne Sprung, Einlösungen zählen im Durchlauf weiter, wirken aber nicht; color_vote und
 // «event: hue» mit mode, cycle_ms, anchor_hue, anchor_elapsed_ms und clock_ms. Der Durchlauf selbst
 // schickt nichts, die Zeichner rechnen ihn (ReglerState, web/regler.js).
+// P17 B2: Belohnungen pausieren (Plan P17 3.2): Im Durchlauf sind die eigenen Belohnungen (created) auf
+// Twitch pausiert (is_paused), sonst freigegeben. Abgleich bei jedem Wechsel, beim Anmelden des Kanals
+// und nach dem Anlegen, zusammen mit den Kosten (ein PATCH je Belohnung, nur wenn etwas abweicht).
+// Fremde bleiben unberührt; mit --vorfuehrung nie pausieren oder freigeben. rewards_paused: alle
+// eigenen sind laut Twitch pausiert (zuletzt gelesener oder geänderter Stand).
 
 #include "coreservice.h"
 
@@ -80,6 +85,9 @@ struct ColorCoreState
     QElapsedTimer anchor;
     QElapsedTimer clock;      // monotone Uhr des Kerns für clock_ms
     bool modeApplied = false; // Modus beim Start übernommen
+    // P17 B2: Belohnungen pausieren
+    bool demo = false;                          // --vorfuehrung: nie pausieren oder freigeben
+    QMap<dss::VoteColor, bool> pausedOnTwitch;  // eigene Belohnungen, Stand laut Twitch
 };
 
 namespace {
@@ -249,7 +257,16 @@ QJsonObject CoreService::colorVoteMessage() const
     info.halfLifeMinutes = c.vote.halfLifeMinutes();
     info.cost = m_settings ? m_settings->settings().colorVoteCost : dss::kColorVoteDefaultCost;
     info.fileError = c.fileError;
-    // P17 B1 (rewardsPaused bleibt bis B2 false)
+    // P17 B1, B2
+    bool anyOwn = false;
+    bool allPaused = true;
+    for (auto it = c.vote.data().rewards.cbegin(); it != c.vote.data().rewards.cend(); ++it) {
+        if (it->origin != dss::RewardOrigin::Studio)
+            continue;
+        anyOwn = true;
+        allPaused = allPaused && c.pausedOnTwitch.value(it.key(), false);
+    }
+    info.rewardsPaused = anyOwn && allPaused;
     info.mode = c.mode;
     info.cycleMs = c.cycleMs;
     if (c.mode == dss::ReglerMode::Auto) {
@@ -361,6 +378,11 @@ void CoreService::handleColorVoteRequest(QLocalSocket *socket, const QJsonObject
 
 // --- Twitch ----------------------------------------------------------------------------------------
 
+void CoreService::setColorVoteDemo(bool demo)
+{
+    m_color->demo = demo;
+}
+
 void CoreService::connectColorVoteTwitch()
 {
 #if DSS_CORE_TWITCH
@@ -402,7 +424,8 @@ void CoreService::syncColorRewards()
     }
     if (own.isEmpty())
         return;
-    // Kosten nur ändern, wo sie auf Twitch anders sind (eine Anfrage zum Lesen, dann je Farbe eine)
+    // Kosten und Pause (P17 B2) nur ändern, wo sie auf Twitch anders sind (eine Anfrage zum Lesen, dann
+    // je Farbe höchstens eine). Der gewünschte Modus gilt beim Eintreffen der Antwort.
     const QPointer<CoreService> self(this);
     const QString broadcaster = c.syncedFor;
     dss::twitch::getCustomRewards(m_twitch->helix(), m_twitch->channel(), broadcaster,
@@ -414,28 +437,55 @@ void CoreService::syncColorRewards()
             return;
         }
         ColorCoreState &c = *self->m_color;
+        const bool pause = c.mode == dss::ReglerMode::Auto;
+        bool skippedDemo = false;
         for (dss::VoteColor color : own) {
             const QString id = c.vote.data().rewards.value(color).id;
             const auto found = std::find_if(result.rewards.cbegin(), result.rewards.cend(),
                                             [&](const dss::twitch::CustomReward &r) { return r.id == id; });
-            if (found == result.rewards.cend() || found->cost == cost)
+            if (found == result.rewards.cend())
                 continue;
-            dss::twitch::updateCustomRewardCost(self->m_twitch->helix(), self->m_twitch->channel(), broadcaster, id,
-                                                cost, [self, color, cost](const dss::twitch::HelixCallResult &r) {
+            c.pausedOnTwitch.insert(color, found->paused);
+            dss::twitch::RewardChanges changes;
+            if (found->cost != cost)
+                changes.cost = cost;
+            if (found->paused != pause) {
+                if (c.demo)
+                    skippedDemo = true; // Plan P17 3.2: mit --vorfuehrung nie ein PATCH für die Pause
+                else
+                    changes.paused = pause;
+            }
+            if (!changes.cost && !changes.paused)
+                continue;
+            dss::twitch::updateCustomReward(self->m_twitch->helix(), self->m_twitch->channel(), broadcaster, id,
+                                            changes, [self, color, changes](const dss::twitch::HelixCallResult &r) {
                 if (!self)
                     return;
                 ColorCoreState &c = *self->m_color;
+                const QString what = changes.cost && changes.paused ? QStringLiteral("Kosten und Pause")
+                                     : changes.cost                ? QStringLiteral("Kosten")
+                                                                   : QStringLiteral("Pause");
                 if (r.ok) {
-                    qInfo("Farbwahl: Kosten von %s auf Twitch jetzt %d", qPrintable(dss::voteColorKey(color)), cost);
+                    if (changes.cost)
+                        qInfo("Farbwahl: Kosten von %s auf Twitch jetzt %d", qPrintable(dss::voteColorKey(color)),
+                              *changes.cost);
+                    if (changes.paused) {
+                        c.pausedOnTwitch.insert(color, *changes.paused);
+                        qInfo("Farbwahl: %s auf Twitch %s", qPrintable(dss::voteColorKey(color)),
+                              *changes.paused ? "pausiert" : "freigegeben");
+                    }
                     c.rewardMessages.remove(color);
                 } else {
-                    qWarning("Farbwahl: Kosten von %s nicht geändert: %s", qPrintable(dss::voteColorKey(color)),
-                             qPrintable(r.error));
-                    c.rewardMessages.insert(color, QStringLiteral("Kosten nicht geändert: %1").arg(r.error));
+                    qWarning("Farbwahl: %s von %s nicht geändert: %s", qPrintable(what),
+                             qPrintable(dss::voteColorKey(color)), qPrintable(r.error));
+                    c.rewardMessages.insert(color, QStringLiteral("%1 nicht geändert: %2").arg(what, r.error));
                 }
                 self->recalcColorVote();
             });
         }
+        if (skippedDemo)
+            qInfo("Farbwahl: Belohnungen nicht %s (--vorfuehrung)", pause ? "pausiert" : "freigegeben");
+        self->recalcColorVote(); // Stand der Pause laut Twitch
     });
 #endif
 }
@@ -530,6 +580,7 @@ void CoreService::createColorRewards(QLocalSocket *socket, qint64 requestId)
         const auto finish = [self, target, requestId]() {
             ColorCoreState &c = *self->m_color;
             c.creating = false;
+            self->syncColorRewards(); // P17 B2: im Durchlauf auch neue Belohnungen pausieren
             QStringList failed;
             for (auto it = c.rewardMessages.cbegin(); it != c.rewardMessages.cend(); ++it)
                 failed << QStringLiteral("%1: %2").arg(dss::voteColorName(it.key()), it.value());

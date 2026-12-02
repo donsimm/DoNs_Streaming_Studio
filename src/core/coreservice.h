@@ -99,6 +99,9 @@ public:
     // twitch_logout, Client Secret über update_settings. Ohne Aufruf: twitch_status mit enabled false.
     void setTwitchService(dss::twitch::TwitchService *twitch);
 #endif
+    // P17 B2 (colorcore.cpp), dss-core --vorfuehrung: Belohnungen der Farbwahl auf Twitch nie pausieren
+    // oder freigeben (Plan P17 3.2). Vor setTwitchService aufrufen.
+    void setColorVoteDemo(bool demo);
 #if DSS_CORE_CAMERA
     // Anbindung an den Kamera-Dienst (P15 d2, Plan P15 7., Schalter DSS_CORE_CAMERA). Alle connect zu
     // CameraServiceClient stehen hier: Werte aus kern.ini [kamera-dienst], camera_service und

@@ -18,7 +18,7 @@ const QString kRedemptionsPath = QStringLiteral("/helix/channel_points/custom_re
 CustomReward rewardFrom(const QJsonObject &o)
 {
     return {o.value(QStringLiteral("id")).toString(), o.value(QStringLiteral("title")).toString(),
-            o.value(QStringLiteral("cost")).toInt()};
+            o.value(QStringLiteral("cost")).toInt(), o.value(QStringLiteral("is_paused")).toBool()};
 }
 
 QUrlQuery broadcasterQuery(const QString &broadcasterId)
@@ -130,12 +130,18 @@ void createCustomReward(HelixClient *helix, TokenSource *token, const QString &b
         broadcasterQuery(broadcasterId));
 }
 
-void updateCustomRewardCost(HelixClient *helix, TokenSource *token, const QString &broadcasterId,
-                            const QString &rewardId, int cost, std::function<void(const HelixCallResult &)> done)
+void updateCustomReward(HelixClient *helix, TokenSource *token, const QString &broadcasterId,
+                        const QString &rewardId, const RewardChanges &changes,
+                        std::function<void(const HelixCallResult &)> done)
 {
     QUrlQuery query = broadcasterQuery(broadcasterId);
     query.addQueryItem(QStringLiteral("id"), rewardId);
-    helix->patch(token, kRewardsPath, query, {{QStringLiteral("cost"), cost}},
+    QJsonObject body;
+    if (changes.cost)
+        body.insert(QStringLiteral("cost"), *changes.cost);
+    if (changes.paused)
+        body.insert(QStringLiteral("is_paused"), *changes.paused);
+    helix->patch(token, kRewardsPath, query, body,
                  [done](const HelixClient::Reply &reply) { done(callResult(reply)); });
 }
 
