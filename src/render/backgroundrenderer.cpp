@@ -5,7 +5,6 @@
 
 #include <QColor>
 #include <QDir>
-#include <QElapsedTimer>
 #include <QImageReader>
 #include <QLinearGradient>
 #include <QPainter>
@@ -195,19 +194,10 @@ QImage loadImage(const QString &path)
     return image.isNull() ? image : image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
 }
 
-qint64 monotonicMs()
-{
-    static QElapsedTimer timer;
-    if (!timer.isValid())
-        timer.start();
-    return timer.elapsed();
-}
-
 } // namespace
 
 BackgroundRenderer::BackgroundRenderer(QObject *parent)
     : QObject(parent)
-    , m_clock(monotonicMs)
 {
     m_frameTimer.setInterval(kTransitionFrameMs);
     connect(&m_frameTimer, &QTimer::timeout, this, &BackgroundRenderer::onFrame);
@@ -253,11 +243,19 @@ bool BackgroundRenderer::hasImages() const
                         [](const QImage &image) { return image.isNull(); });
 }
 
+void BackgroundRenderer::setRegler(dss::ReglerState *regler)
+{
+    m_regler = regler ? regler : &m_ownRegler;
+    if (transitionRunning())
+        m_frameTimer.start();
+    else
+        m_frameTimer.stop();
+    emit changed();
+}
+
 void BackgroundRenderer::setVote(std::optional<double> hue, double fromHue, qint64 elapsedMs)
 {
-    m_voteHue = hue;
-    m_voteFrom = fromHue;
-    m_voteStart = m_clock() - std::max<qint64>(elapsedMs, 0);
+    m_regler->setVote(hue, fromHue, elapsedMs);
     if (transitionRunning())
         m_frameTimer.start();
     else
@@ -284,20 +282,19 @@ void BackgroundRenderer::followCore(const dss::CoreClient *client, const QString
 
 double BackgroundRenderer::currentHue(const dss::BackgroundProperties &background) const
 {
-    if (background.hueMode != dss::HueMode::Vote || !m_voteHue)
+    if (background.hueMode != dss::HueMode::Vote)
         return background.hue;
-    return dss::transitionHue(m_voteFrom, *m_voteHue, m_clock() - m_voteStart);
+    return m_regler->hue(m_regler->now()).value_or(background.hue);
 }
 
 bool BackgroundRenderer::transitionRunning() const
 {
-    // Gleicher Start und gleiches Ziel (erstes Ziel im Kern, colorcore.cpp): nichts zu zeichnen (P16 N2)
-    return m_voteHue && dss::hueDelta(m_voteFrom, *m_voteHue) != 0 && m_clock() - m_voteStart < dss::kHueTransitionMs;
+    return m_regler->running(m_regler->now());
 }
 
 void BackgroundRenderer::setClock(Clock clock)
 {
-    m_clock = std::move(clock);
+    m_regler->setClock(std::move(clock));
 }
 
 void BackgroundRenderer::onFrame()

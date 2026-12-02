@@ -692,3 +692,15 @@ if(DSS_CORE_TWITCH)
             ${PROJECT_SOURCE_DIR}/scripts/vorfuehrung.sh ${PROJECT_BINARY_DIR}/src
             ${CMAKE_CURRENT_SOURCE_DIR}/daten/chat)
 endif()
+# P17 G3: gemeinsame Rechnung des Reglers (ReglerState) und dieselben Werte aus web/regler.js in Qt
+# WebEngine (ohne Ansicht, offscreen); ohne Qt WebEngine nur der C++-Teil
+qt_add_executable(tst_regler tst_regler.cpp)
+target_link_libraries(tst_regler PRIVATE dss_common dss_warnings Qt6::Test Qt6::Gui)
+target_compile_definitions(tst_regler PRIVATE DSS_WEB_DIR="${PROJECT_SOURCE_DIR}/web")
+find_package(Qt6 QUIET COMPONENTS WebEngineCore)
+if(TARGET Qt6::WebEngineCore)
+  target_link_libraries(tst_regler PRIVATE Qt6::WebEngineCore)
+  target_compile_definitions(tst_regler PRIVATE DSS_TEST_WEBENGINE)
+endif()
+add_test(NAME tst_regler COMMAND tst_regler)
+set_tests_properties(tst_regler PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

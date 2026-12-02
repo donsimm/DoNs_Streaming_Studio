@@ -10,8 +10,9 @@
 // Die Farben rechnet die Seite selbst mit denselben Formeln wie src/common/backgroundcolors.cpp
 // (K-06); tst_bildvergleich vergleicht die Stopps beider Seiten.
 // overlay.js ruft create(s) beim Einblenden, render(inner, s, data) bei jedem Stand und
-// remove(inner) beim Entfernen. setVote(hue, fromHue, elapsedMs) setzt den Stand der Abstimmung
-// (hue null = keine Stimme) wie BackgroundRenderer::setVote; setClock(fn) ersetzt die Uhr (Tests).
+// remove(inner) beim Entfernen. Den Farbton liest der Zeichner aus window.dssRegler (regler.js, P17
+// G3) und zeichnet bei jedem neuen Stand neu; setVote(hue, fromHue, elapsedMs) und setClock(fn)
+// leiten dorthin weiter wie BackgroundRenderer::setVote und ::setClock (Tests).
 //
 // Quellen (ohne Netz gesammelt, build/vorlage-p16/recherche-apis.md; nicht online nachgeprüft):
 //   OKLab: https://bottosson.github.io/posts/oklab/
@@ -188,9 +189,8 @@
 
   const images = new Map(); // Adresse → { img, done, ok }
   const canvases = new Set();
-  let clock = () => performance.now();
-  const vote = { hue: null, from: 0, start: 0 };
   let frameTimer = null;
+  let listening = false; // P17 G3: bei window.dssRegler angemeldet (erst beim Zeichnen, regler.js lädt danach)
 
   function image(url) {
     let e = images.get(url);
@@ -281,13 +281,30 @@
     ctx.fill();
   }
 
+  // P17 G3: Farbton nur noch aus window.dssRegler (Plan 3.4)
   function currentHue(bg) {
-    if (bg.hue_mode !== 'vote' || vote.hue === null)
-      return bg.hue;
-    return transitionHue(vote.from, vote.hue, clock() - vote.start);
+    const regler = window.dssRegler;
+    const hue = bg.hue_mode === 'vote' ? regler.hue(regler.now()) : null;
+    return hue === null ? bg.hue : hue;
   }
 
-  const transitionRunning = () => vote.hue !== null && clock() - vote.start < kHueTransitionMs;
+  const transitionRunning = () => window.dssRegler.running(window.dssRegler.now());
+
+  // Neuer Stand des Reglers: Takt neu beginnen und alles zeichnen
+  function reglerChanged() {
+    if (frameTimer !== null)
+      clearTimeout(frameTimer);
+    frameTimer = null;
+    frame();
+    drawAll();
+  }
+
+  function listen() {
+    if (listening)
+      return;
+    window.dssRegler.listen(reglerChanged);
+    listening = true;
+  }
 
   function draw(canvas, force) {
     const st = canvas.dssState;
@@ -345,6 +362,7 @@
 
   window.dssBackground = {
     create(s) {
+      listen();
       const canvas = document.createElement('canvas');
       canvas.style.display = 'block';
       canvas.style.width = '100%';
@@ -357,23 +375,21 @@
       const old = inner.dssState || {};
       inner.dssState = { source: s, refs: [b.image || null, b.waves || null, b.glow || null], work: old.work };
       draw(inner, true);
+      // Kam der Stand des Reglers vor der ersten Quelle, läuft der Takt noch nicht
+      if (frameTimer === null && transitionRunning())
+        frameTimer = setTimeout(frame, kFrameMs);
     },
     remove(inner) {
       canvases.delete(inner);
       inner.dssState = null;
     },
+    // Weiterleitung an window.dssRegler (Tests aus P16); zeichnet auch ohne Anmeldung neu
     setVote(hue, fromHue, elapsedMs) {
-      vote.hue = hue === null || hue === undefined ? null : hue;
-      vote.from = fromHue;
-      vote.start = clock() - Math.max(elapsedMs, 0);
-      if (frameTimer !== null)
-        clearTimeout(frameTimer);
-      frameTimer = null;
-      frame();
-      drawAll();
+      listen();
+      window.dssRegler.setVote(hue, fromHue, elapsedMs);
     },
     setClock(fn) {
-      clock = fn;
+      window.dssRegler.setClock(fn);
     },
     // Alle Quellen gezeichnet, ihre Bilder geladen oder gescheitert (Tests)
     ready() {

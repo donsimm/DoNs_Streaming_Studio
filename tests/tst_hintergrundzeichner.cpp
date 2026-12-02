@@ -171,6 +171,7 @@ private slots:
     void knobAtEdgeInside();
     void voteTransition();
     void transitionFrames();
+    void sharedRegler();
     void paintUsesCachedImage();
     void setFilesLoadsOnlyValid();
     void renderTimeFullHd();
@@ -397,6 +398,42 @@ void TestBackgroundRenderer::transitionFrames()
     renderer.setVote(200.0, 100, dss::kHueTransitionMs + 10);
     QTest::qWait(150);
     QCOMPARE(spy.count(), 1);
+}
+
+// P17 G3: Der Zeichner liest den Farbton nur aus dem ReglerState; setVote schreibt in den
+// gemeinsamen Stand, den auch andere Leser sehen. Im Modus «Automatisch» folgt er dem Durchlauf.
+void TestBackgroundRenderer::sharedRegler()
+{
+    dss::ReglerState regler;
+    qint64 now = 500;
+    regler.setClock([&now] { return now; });
+    BackgroundRenderer renderer;
+    renderer.setRegler(&regler);
+    QCOMPARE(&renderer.regler(), &regler);
+    dss::BackgroundProperties vote;
+    vote.hueMode = dss::HueMode::Vote;
+    vote.hue = 195;
+
+    renderer.setVote(10.0, 350, 1000);
+    QCOMPARE(regler.hue(now), std::optional<double>(dss::transitionHue(350, 10, 1000)));
+    QCOMPARE(renderer.currentHue(vote), *regler.hue(now));
+
+    // Stand direkt im ReglerState gesetzt (wie später aus color_vote): der Zeichner folgt
+    regler.setVote(120.0, 120, 0);
+    QCOMPARE(renderer.currentHue(vote), 120.0);
+    QVERIFY(!renderer.transitionRunning());
+
+    // Durchlauf: eine Runde in 60 s, Anker 30°; nach 15 s 120° weiter
+    regler.setMode(dss::ReglerMode::Auto, 30, 0, 60000);
+    QVERIFY(renderer.transitionRunning());
+    now += 15000;
+    QCOMPARE(renderer.currentHue(vote), 120.0);
+    now += 1000; // 6° weiter
+    QVERIFY(std::abs(renderer.currentHue(vote) - 126.0) < 1e-9);
+
+    // Ohne gemeinsamen Stand nutzt der Zeichner wieder seinen eigenen (keine Stimme)
+    renderer.setRegler(nullptr);
+    QCOMPARE(renderer.currentHue(vote), 195.0);
 }
 
 void TestBackgroundRenderer::paintUsesCachedImage()

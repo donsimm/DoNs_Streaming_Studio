@@ -1,0 +1,77 @@
+#pragma once
+
+#include <QtGlobal>
+
+#include <functional>
+#include <optional>
+
+// Gemeinsame Rechnung des Reglers für die Zeichner (P17 G3, Plan Abschnitt 3.4): Farbton im Modus
+// «Kanalpunkte» (Übergang aus color_vote, P16) und «Automatisch» (Durchlauf durch den Farbkreis,
+// Plan 3.1), Farbstufe und Phase des Lichtlaufs. Nur Qt Core (CLAUDE.md Regel 9). Die Seite rechnet
+// dieselben Formeln in web/regler.js (K-06); tst_regler vergleicht beide.
+//
+// Alle Zeitpunkte sind Millisekunden der ersetzbaren monotonen Uhr (setClock). Die Setter merken
+// sich den Empfang mit dieser Uhr; die Abfragen bekommen den Zeitpunkt now (meist now()). Ein
+// Zustand gilt für alle Zeichner (im Editor hält ihn SourceRenderer).
+
+namespace dss {
+
+enum class ReglerMode { Points, Auto };
+
+inline constexpr double kReglerStepDegrees = 0.5;  // Farbstufe im Modus «Automatisch» (Entscheid Lotse 4)
+inline constexpr qint64 kOrbitMs = 6000;           // eine Runde des Lichtlaufs (Plan 5.3)
+inline constexpr double kColorAreaDefaultHue = 195; // Farbfläche ohne Stimme und Durchlauf (Entscheid Lotse 8)
+
+// Durchlauf: normalize(anchorHue + 360 × elapsedMs / cycleMs), 0 bis unter 360. cycleMs ≤ 0: anchorHue.
+double reglerHue(double anchorHue, qint64 elapsedMs, qint64 cycleMs);
+// Farbstufe: floor(hue × 2) / 2
+double reglerStep(double hue);
+// Phase des Lichtlaufs 0 bis unter 1 aus der Uhr des Kerns (clock_ms plus Zeit seit Empfang)
+double reglerOrbitPhase(double coreClockMs);
+
+class ReglerState
+{
+public:
+    using Clock = std::function<qint64()>;
+
+    ReglerState();
+
+    void setClock(Clock clock);
+    qint64 now() const;
+
+    // Stand der Abstimmung (color_vote): hue leer = keine Stimme. Der Übergang läuft von fromHue nach
+    // hue und ist beim Aufruf elapsedMs alt.
+    void setVote(std::optional<double> hue, double fromHue, qint64 elapsedMs);
+    // Modus; bei Auto läuft der Durchlauf ab anchorHue, der Anker ist beim Aufruf anchorElapsedMs alt,
+    // eine Runde dauert cycleMs. Bei Points zählen anchorHue, anchorElapsedMs und cycleMs nicht.
+    void setMode(ReglerMode mode, double anchorHue = 0, qint64 anchorElapsedMs = 0, qint64 cycleMs = 0);
+    // Monotone Uhr des Kerns beim Senden (clock_ms), für den Lichtlauf
+    void setCoreClock(qint64 clockMs);
+
+    ReglerMode mode() const { return m_mode; }
+    // Farbton am Regler (stufenlos): Kanalpunkte aus dem Übergang, ohne Stimme leer; Automatisch
+    // aus dem Durchlauf
+    std::optional<double> hue(qint64 now) const;
+    // Farbton für Wellen, Glow und Farbflächen: im Modus «Automatisch» in Stufen von 0,5 Grad
+    std::optional<double> stepHue(qint64 now) const;
+    double orbitPhase(qint64 now) const;
+    // Ein Übergang oder der Durchlauf läuft: der Farbton ändert sich mit der Zeit
+    bool running(qint64 now) const;
+
+private:
+    Clock m_clock;
+    ReglerMode m_mode = ReglerMode::Points;
+
+    std::optional<double> m_voteHue;
+    double m_voteFrom = 0;
+    qint64 m_voteStart = 0; // Zeitpunkt der Uhr, an dem der Übergang begann
+
+    double m_anchorHue = 0;
+    qint64 m_anchorStart = 0;
+    qint64 m_cycleMs = 0;
+
+    qint64 m_coreClock = 0;
+    qint64 m_coreClockReceived = 0;
+};
+
+} // namespace dss

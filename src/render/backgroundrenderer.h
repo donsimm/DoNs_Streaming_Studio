@@ -2,6 +2,7 @@
 
 #include "backgroundfiles.h"
 #include "overlay.h"
+#include "reglerstate.h"
 
 #include <QHash>
 #include <QImage>
@@ -47,8 +48,14 @@ public:
     void setImages(const QImage &image, const QImage &waves, const QImage &glow);
     bool hasImages() const;
 
-    // Stand der Abstimmung (color_vote, Plan 3.3): hue leer = keine Stimme, dann gilt der Farbton
-    // der Quelle. Der Übergang läuft von fromHue nach hue und ist beim Aufruf elapsedMs alt.
+    // P17 G3: Den Farbton liest der Zeichner nur aus dem ReglerState (Plan 3.4). Ohne Aufruf nutzt er
+    // einen eigenen; SourceRenderer gibt den gemeinsamen aller Zeichner, der länger leben muss.
+    void setRegler(dss::ReglerState *regler);
+    const dss::ReglerState &regler() const { return *m_regler; }
+
+    // Stand der Abstimmung (color_vote, Plan 3.3) in den ReglerState: hue leer = keine Stimme, dann
+    // gilt der Farbton der Quelle. Der Übergang läuft von fromHue nach hue und ist beim Aufruf
+    // elapsedMs alt.
     void setVote(std::optional<double> hue, double fromHue, qint64 elapsedMs);
 
     // P16 N2 (Mangel M2): Bilder (background_files, aus dir = userBackgroundDir()) und Farbwahl
@@ -61,8 +68,8 @@ public:
     double currentHue(const dss::BackgroundProperties &background) const;
     bool transitionRunning() const;
 
-    // Monotone Uhr in Millisekunden; Tests ersetzen sie.
-    using Clock = std::function<qint64()>;
+    // Monotone Uhr des ReglerState in Millisekunden; Tests ersetzen sie.
+    using Clock = dss::ReglerState::Clock;
     void setClock(Clock clock);
 
     // Bild einer Quelle in Grösse ihres Kastens beim Farbton hue (ARGB32 vormultipliziert).
@@ -104,14 +111,12 @@ private:
     const Prepared &prepared(const dss::Source &source) const;
     void onFrame();
 
-    Clock m_clock;
     std::array<QImage, kImageCount> m_images;
     std::array<QString, kImageCount> m_loadedSha;
     quint64 m_serial = 1; // zählt bei jeder Änderung der Bilder
 
-    std::optional<double> m_voteHue;
-    double m_voteFrom = 0;
-    qint64 m_voteStart = 0; // Zeitpunkt der Uhr, an dem der Übergang begann
+    dss::ReglerState m_ownRegler;
+    dss::ReglerState *m_regler = &m_ownRegler;
 
     QTimer m_frameTimer;
     mutable QHash<QUuid, Entry> m_entries;

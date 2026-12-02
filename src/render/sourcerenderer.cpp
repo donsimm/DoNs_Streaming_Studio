@@ -45,6 +45,7 @@ SourceRenderer::SourceRenderer(QObject *parent) : QObject(parent)
     m_timer.setSingleShot(true);
     connect(&m_timer, &QTimer::timeout, this, &SourceRenderer::onTick);
     m_loader.setMaxThreadCount(2);
+    m_background.setRegler(&m_regler); // P17 G3
     // P16 N2: Chat und Hintergrund melden ihr neues Bild über die Leinwand (vorher nur der Chat,
     // verbunden im Fenster; der Hintergrund zeichnete nie neu, Mangel M2)
     connect(&m_chat, &ChatRenderer::changed, this, &SourceRenderer::changed);

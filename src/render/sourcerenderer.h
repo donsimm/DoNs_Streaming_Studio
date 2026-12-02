@@ -80,6 +80,8 @@ public:
     BackgroundRenderer &backgroundRenderer() { return m_background; }
     // P17 G2: Zeichner der Art color_area (Spur A)
     ColorAreaRenderer &colorAreaRenderer() { return m_colorArea; }
+    // P17 G3: ein Stand des Reglers für alle Zeichner (Plan 3.4)
+    dss::ReglerState &regler() { return m_regler; }
 
 signals:
     void changed();
@@ -122,6 +124,7 @@ private:
     std::map<QUuid, VideoEntry> m_videos; // nach Kennung der Quelle
     mutable QHash<QString, FontEntry> m_fonts; // nach Verweis media/…
     ChatRenderer m_chat;
+    dss::ReglerState m_regler; // P17 G3, vor den Zeichnern, die ihn lesen
     BackgroundRenderer m_background;
     ColorAreaRenderer m_colorArea; // P17 G2
     void startTicks();
