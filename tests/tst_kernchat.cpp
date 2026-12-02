@@ -10,6 +10,7 @@
 
 #include "actionprotocol.h"
 #include "browsersource.h"
+#include "chatfeed.h"
 #include "fontcatalog.h"
 #include "overlaystore.h"
 #include "protocol.h"
@@ -22,6 +23,8 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <algorithm>
 
 using namespace dss;
 using namespace testhelp;
@@ -694,6 +697,123 @@ private slots:
                                        QStringLiteral("PixelPilotin"), QStringLiteral("Glitzerkatze"),
                                        QStringLiteral("Bergkristall")}));
         QVERIFY(hasRun(chat->first(), key(kTwitchEmoteUrl)));
+        stop(core);
+    }
+
+    // P16 A13: Probelauf mit YouTube-Nachrichten durch den Kern. Löschen über youtube.message_deleted,
+    // Timeout über youtube.user_banned; Namensfarbe aus der Liste nach Kanal-ID (YouTube hat keine
+    // Farbe, auch nicht die Twitch-Farbe desselben erfundenen Zuschauers); Wörter von BTTV werden
+    // auch in YouTube-Nachrichten Emotes. Ohne youtube-farbig.svg kein Symbol und der Name rückt
+    // nach links; mit der Datei des Nutzers wieder ein Symbol.
+    void demoRunYouTube()
+    {
+        emotestub::HttpStub stub;
+        stub.routes.insert(route(stub, emoteListUrl(EmoteProvider::Bttv, std::nullopt)),
+                           {200, emotestub::readFile("bttv-global.json"), "Content-Type: application/json\r\n"});
+
+        QTemporaryDir data;
+        QUuid overlayId;
+        QUuid chatId;
+        {
+            OverlayStore store(data.path());
+            QString error;
+            QVERIFY(store.load(&error));
+            overlayId = store.createOverlay(QStringLiteral("Chat"), 1920, 1080, &error);
+            chatId = store.addChatSource(overlayId, defaultTextFontFile(), defaultChatNameFontFile(), &error);
+            QVERIFY2(!chatId.isNull(), qPrintable(error));
+        }
+        const QString configHome = testConfigHome();
+        Core core = start(data.path(), {QStringLiteral("--emote-testserver"), stub.url().toString(),
+                                        QStringLiteral("--vorfuehrung")}, configHome);
+        CoreLink link(core.socket);
+        const auto setBox = [&](int requestId, int height) {
+            ChangeRequest r;
+            r.type = QString::fromLatin1(msg::kUpdateSource);
+            r.requestId = requestId;
+            r.overlayId = overlayId;
+            r.sourceId = chatId;
+            r.changes.y = 0;
+            r.changes.height = height;
+            link.send(changeRequestMessage(r));
+        };
+        setBox(900, 1080);
+
+        // Sieben YouTube-Nachrichten: die 4. (Zugvogel) wird gelöscht, die 7. kommt von Timeout_Tobi
+        QProcess cli;
+        cli.start(QStringLiteral(DSS_CLI_BIN), {QStringLiteral("--verbindung"), core.socket, QStringLiteral("probelauf-chat"),
+                                                QStringLiteral("--plattform"), QStringLiteral("youtube"),
+                                                QStringLiteral("--anzahl"), QStringLiteral("7"), QStringLiteral("--abstand"),
+                                                QStringLiteral("0")});
+        QVERIFY(QTest::qWaitFor([&] { return cli.state() == QProcess::NotRunning; }, 15000));
+        const QString out = QString::fromUtf8(cli.readAllStandardOutput());
+        const QString errOut = QString::fromUtf8(cli.readAllStandardError());
+        QVERIFY2(cli.exitCode() == 0, qPrintable(out + errOut));
+        QVERIFY(!errOut.contains(QStringLiteral("weist der Kern ab")));
+        QVERIFY(out.contains(QStringLiteral("Nachricht 1 von 7 (YouTube, Bergkristall)")));
+        QVERIFY(out.contains(QStringLiteral("Nachricht 7 von 7 (YouTube, Timeout_Tobi)")));
+        QVERIFY(out.contains(QStringLiteral("Nachricht von Zugvogel gelöscht.")));
+        QVERIFY(out.contains(QStringLiteral("Timeout für Timeout_Tobi.")));
+        QVERIFY(out.contains(QStringLiteral("Probelauf fertig: 7 Nachrichten.")));
+
+        // SourPls nennt der Kern zuerst (einziges animiertes in tests/daten/emotes/bttv-global.json)
+        Emote sourPls;
+        sourPls.provider = EmoteProvider::Bttv;
+        sourPls.id = QStringLiteral("566ca38765dbbdab32ec0560");
+        sourPls.name = QStringLiteral("SourPls");
+        sourPls.animated = true;
+        const auto hasEmote = [](const ChatSourceInfo &s) {
+            for (const ChatMessageInfo &m : s.messages)
+                for (const ChatLineInfo &l : m.lines)
+                    for (const ChatRunInfo &run : l.runs)
+                        if (!run.emote.isEmpty())
+                            return true;
+            return false;
+        };
+        // Zwischenstände (vor dem Löschen und dem Timeout) zählen nicht
+        std::optional<QList<ChatSourceInfo>> chat = link.nextChat([&](const QList<ChatSourceInfo> &s) {
+            if (s.size() != 1 || s.first().messages.size() != 5)
+                return false;
+            for (const ChatMessageInfo &m : s.first().messages)
+                if (m.name == QLatin1String("Zugvogel") || m.name == QLatin1String("Timeout_Tobi"))
+                    return false;
+            return hasEmote(s.first());
+        });
+        QVERIFY(chat);
+        QStringList authors;
+        double nameXWithout = -1;
+        for (const ChatMessageInfo &m : chat->first().messages) {
+            authors.append(m.name);
+            QCOMPARE(m.platform, QStringLiteral("youtube"));
+            QVERIFY(m.id.startsWith(QStringLiteral("youtube:probelauf-")));
+            QVERIFY(!m.icon);
+            QVERIFY(m.gifs.isEmpty());
+            nameXWithout = m.nameX;
+        }
+        QCOMPARE(authors, (QStringList{QStringLiteral("Bergkristall"), QStringLiteral("Nachteule_42"),
+                                       QStringLiteral("PixelPilotin"), QStringLiteral("Glitzerkatze"),
+                                       QStringLiteral("Bergkristall")}));
+        const ChatMessageInfo &first = chat->first().messages.first();
+        QCOMPARE(first.nameColor, chatNameColor(QString(), QStringLiteral("UCdssprobelauf000000001")));
+        QVERIFY(oklabLightness(first.nameColor) >= 0.62);
+        QVERIFY(chat->first().images.values().contains(emoteImageUrl(sourPls, true, true).toString()));
+        QCOMPARE(nameXWithout, 0.0);
+
+        // Symbol des Nutzers für YouTube (erfunden, kein Markenlogo); neuer Umbruch über die Quelle
+        const QString userSymbols = configHome + QStringLiteral("/dons-streaming-studio/symbole");
+        QVERIFY(QDir().mkpath(userSymbols));
+        {
+            QFile f(userSymbols + QStringLiteral("/youtube-farbig.svg"));
+            QVERIFY(f.open(QIODevice::WriteOnly)
+                    && f.write("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"/>") > 0);
+        }
+        setBox(901, 1079);
+        chat = link.nextChat([](const QList<ChatSourceInfo> &s) {
+            return s.size() == 1 && s.first().messages.size() == 5
+                   && std::all_of(s.first().messages.cbegin(), s.first().messages.cend(),
+                                  [](const ChatMessageInfo &m) { return m.icon; });
+        });
+        QVERIFY(chat);
+        QVERIFY(chat->first().messages.first().nameX > nameXWithout);
         stop(core);
     }
 };

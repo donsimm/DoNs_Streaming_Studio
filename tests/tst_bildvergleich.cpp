@@ -11,9 +11,9 @@
 // WebM nicht stimmt (Punkt 80).
 // laufzustand (P14 d): Overlay «Laufzustand» mit Laufzustand vom Kern (Platzhalter im Text, Text
 // gezeigt, Bild ersetzt, Bild versteckt), Seite gegen Editor mit den Grenzen je Quellenart.
-// chat (P16 A7): Overlay «Chat» mit zwei Chat-Quellen (mit und ohne Schatten, nie ausblenden), drei
+// chat (P16 A7): Overlay «Chat» mit zwei Chat-Quellen (mit und ohne Schatten, nie ausblenden), vier
 // Nachrichten über test_event (--testereignisse): Umlaute und Umbruch, Twitch-Emote zweimal und ein
-// langes Wort, GIF in eigener Zeile. Emote und GIF kommen vom Emote-Stub (--emote-testserver, nie
+// langes Wort, YouTube mit Symbol und Farbe aus der Liste (P16 A13), GIF in eigener Zeile. Emote und GIF kommen vom Emote-Stub (--emote-testserver, nie
 // echtes Netz; Bilder selbst gemacht, GIF mit einem Bild = festes Bild, K-05), die Symbole sind die
 // Testsymbole aus tests/daten/chat/ (Ordner symbole des Nutzers im Test, keine Markenlogos). Festes
 // Alter: nach dem Einblenden; der Editor zeichnet mit fester Uhr. Emoji sind ausgenommen (Plan 4.4).
@@ -309,6 +309,27 @@ QJsonObject chatMessageEvent(const QString &messageId, const QString &userId, co
     return {{QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
             {QStringLiteral("type"), QStringLiteral("twitch.chat_message")},
             {QStringLiteral("origin"), QStringLiteral("twitch")},
+            {QStringLiteral("time"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+            {QStringLiteral("origin_id"), QString()},
+            {QStringLiteral("data"), data}};
+}
+
+// P16 A13: youtube.chat_message mit allen Feldern der Typenliste (eventtypes.h); nur Text, keine Farbe
+QJsonObject youTubeChatMessageEvent(const QString &messageId, const QString &channelId, const QString &name,
+                                    const QString &text)
+{
+    const QJsonObject data{{QStringLiteral("message_id"), messageId},
+                           {QStringLiteral("user_id"), channelId},
+                           {QStringLiteral("user_name"), name},
+                           {QStringLiteral("text"), text},
+                           {QStringLiteral("is_owner"), false},
+                           {QStringLiteral("is_moderator"), false},
+                           {QStringLiteral("is_member"), false},
+                           {QStringLiteral("is_verified"), false},
+                           {QStringLiteral("super_chat"), QJsonValue::Null}};
+    return {{QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
+            {QStringLiteral("type"), QStringLiteral("youtube.chat_message")},
+            {QStringLiteral("origin"), QStringLiteral("youtube")},
             {QStringLiteral("time"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
             {QStringLiteral("origin_id"), QString()},
             {QStringLiteral("data"), data}};
@@ -1009,12 +1030,13 @@ private:
             QVERIFY2(store.setSourceVisible(o->id, m_liveSources.at(1), false, &error), qPrintable(error));
         }
 
-        // P16 A7, Chat: zwei Quellen nebeneinander, hoch genug für alle drei Nachrichten; nie ausblenden
-        // (festes Bild), die zweite ohne Schatten (seit A8 über update_source)
-        create(QStringLiteral("Chat"), QSize(960, 720));
+        // P16 A7, Chat: zwei Quellen nebeneinander, hoch genug für alle vier Nachrichten (seit A13
+        // 900 statt 720 hoch); nie ausblenden (festes Bild), die zweite ohne Schatten (seit A8 über
+        // update_source)
+        create(QStringLiteral("Chat"), QSize(960, 900));
         o->chat = true;
-        for (const auto &[box, region] : {std::pair{QRect(10, 10, 460, 700), QStringLiteral("mit Schatten")},
-                                          std::pair{QRect(490, 10, 460, 700), QStringLiteral("ohne Schatten")}}) {
+        for (const auto &[box, region] : {std::pair{QRect(10, 10, 460, 880), QStringLiteral("mit Schatten")},
+                                          std::pair{QRect(490, 10, 460, 880), QStringLiteral("ohne Schatten")}}) {
             const QUuid s = store.addChatSource(o->id, kVietnam + QStringLiteral("/BeVietnamPro-Regular.ttf"),
                                                 kVietnam + QStringLiteral("/BeVietnamPro-SemiBold.ttf"), &error);
             place(s, box);
@@ -1613,7 +1635,8 @@ private slots:
                                                  + exceeded.join(QLatin1Char('\n'))));
     }
 
-    // P16 A7: Chat in beiden Zeichnern gleich (K-07). Drei Nachrichten über test_event; verglichen
+    // P16 A7: Chat in beiden Zeichnern gleich (K-07). Vier Nachrichten über test_event (seit A13 eine
+    // von YouTube mit Symbol); verglichen
     // wird der fertige Stand (Emote erkannt, GIF mit Grösse aus der Datei, Bilder beim Kern geladen)
     // nach dem Einblenden. Dazu zwei absichtliche Fehler mit mindestens dem Doppelten der Grenze.
     void chat()
@@ -1639,6 +1662,8 @@ private slots:
                              {chatFragment(QStringLiteral("text"), QStringLiteral("Schau mal ")), chatEmoteFragment(),
                               chatFragment(QStringLiteral("text"), QStringLiteral(" Donaudampfschifffahrtsgesellschaftskapitänsmütze ")),
                               chatEmoteFragment(), chatFragment(QStringLiteral("text"), QStringLiteral(" gut"))}),
+            youTubeChatMessageEvent(QStringLiteral("dsstest-yt-1"), QStringLiteral("UCdsstest0000000000000001"),
+                                    QStringLiteral("Kanal Vier"), QStringLiteral("Grüezi aus YouTube, schöner Stream!")),
             chatMessageEvent(QStringLiteral("dsstest-3"), QStringLiteral("900000003"), QStringLiteral("GIF_Freund"), QString(),
                              {chatFragment(QStringLiteral("text"), QStringLiteral("Ein GIF für euch ")), gifFragment})};
         for (const QJsonObject &e : events) {
@@ -1661,7 +1686,10 @@ private slots:
             if (mine.size() != 2)
                 return false;
             for (const ChatSourceInfo &s : mine) {
-                if (s.messages.size() != 3 || s.messages.last().gifs.size() != 1)
+                if (s.messages.size() != 4 || s.messages.last().gifs.size() != 1)
+                    return false;
+                const ChatMessageInfo &yt = s.messages.at(2); // P16 A13: mit Testsymbol (Kreis)
+                if (yt.platform != QLatin1String("youtube") || !yt.icon)
                     return false;
                 const ChatGifInfo &g = s.messages.last().gifs.first();
                 if (std::abs(g.width - 2 * g.height) > 0.5) // 112x56 aus dem Kopf der Datei

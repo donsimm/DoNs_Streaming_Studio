@@ -6,6 +6,7 @@
 #include "eventsubprotocol.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QSet>
 #include <QTest>
 
@@ -83,6 +84,7 @@ class TestChatFeed : public QObject
 private slots:
     void twitchMessage_fields();
     void youTubeMessage_fields();
+    void youTubeMessage_palette();
     void firstMessage_onlyOnce();
     void botMessage_shown();
     void otherTypes_ignored();
@@ -129,6 +131,27 @@ void TestChatFeed::youTubeMessage_fields()
     QCOMPARE(m.fragments.first().text, QStringLiteral("Grüezi aus YouTube"));
     // YouTube hat keine Farbe: Standardfarbe nach Kanal-ID
     QCOMPARE(m.nameColor, chatNameColor(QString(), QStringLiteral("UCtest0001")));
+}
+
+void TestChatFeed::youTubeMessage_palette()
+{
+    // P16 A13: Farbe und Fragmente gibt es nur bei Twitch; steht so etwas in einem YouTube-Ereignis,
+    // gilt es nicht. Farbe aus der Liste nach Kanal-ID, hell genug, fest für denselben Kanal.
+    Event e = youTubeMessage(QStringLiteral("yt-1"), QStringLiteral("UCdunkel"));
+    e.data[QStringLiteral("color")] = QStringLiteral("#000080");
+    e.data[QStringLiteral("fragments")] = QJsonArray{QJsonObject{{QStringLiteral("type"), QStringLiteral("emote")},
+                                                                 {QStringLiteral("text"), QStringLiteral("Kappa")}}};
+    ChatFeed feed;
+    QVERIFY(feed.add(e, 0));
+    QVERIFY(feed.add(youTubeMessage(QStringLiteral("yt-2"), QStringLiteral("UCdunkel")), 1));
+    const ChatFeedMessage &m = feed.messages().first();
+    QCOMPARE(m.nameColor, chatNameColor(QString(), QStringLiteral("UCdunkel")));
+    QVERIFY(chatDefaultNameColors().contains(chatDefaultNameColor(QStringLiteral("UCdunkel"))));
+    QVERIFY(oklabLightness(m.nameColor) >= 0.62);
+    QCOMPARE(feed.messages().last().nameColor, m.nameColor);
+    QCOMPARE(m.fragments.size(), 1);
+    QCOMPARE(m.fragments.first().type, QStringLiteral("text"));
+    QCOMPARE(m.fragments.first().text, QStringLiteral("Grüezi aus YouTube"));
 }
 
 void TestChatFeed::firstMessage_onlyOnce()
@@ -250,6 +273,18 @@ void TestChatFeed::moderation_youTube()
                                   {{QStringLiteral("user_id"), QStringLiteral("UCb")},
                                    {QStringLiteral("ban_type"), QStringLiteral("temporary")},
                                    {QStringLiteral("duration_s"), 300}}), 2));
+    QCOMPARE(ids(feed), QStringList{QStringLiteral("t1")});
+
+    // P16 A13: dauerhafter Bann ebenso; unbekannte Kennung oder leerer Kanal ändern nichts
+    feed.add(youTubeMessage(QStringLiteral("y4"), QStringLiteral("UCc")), 3);
+    QVERIFY(!feed.add(youTubeEvent(QStringLiteral("youtube.message_deleted"),
+                                   {{QStringLiteral("message_id"), QStringLiteral("gibt-es-nicht")}}), 4));
+    QVERIFY(!feed.add(youTubeEvent(QStringLiteral("youtube.user_banned"),
+                                   {{QStringLiteral("user_id"), QString()}, {QStringLiteral("ban_type"), QStringLiteral("permanent")}}), 4));
+    QVERIFY(feed.add(youTubeEvent(QStringLiteral("youtube.user_banned"),
+                                  {{QStringLiteral("user_id"), QStringLiteral("UCc")},
+                                   {QStringLiteral("ban_type"), QStringLiteral("permanent")},
+                                   {QStringLiteral("duration_s"), QJsonValue::Null}}), 5));
     QCOMPARE(ids(feed), QStringList{QStringLiteral("t1")});
 }
 

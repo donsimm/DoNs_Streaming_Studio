@@ -211,7 +211,8 @@ const char *const kUsageTemplate =
     "probelauf-chat (P16): nachgestellte Chat-Nachrichten für die Quelle «Chat», nur mit einem Kern,\n"
     "der mit --vorfuehrung läuft. Nichts geht an Twitch oder YouTube, das Aktionssystem übergeht sie.\n"
     "Twitch-Emotes, Emotes von BTTV, 7TV und FFZ (Namen nennt der Kern), ein GIF, lange Texte, am\n"
-    "Ende eine gelöschte Nachricht und ein Timeout. --plattform: Standard twitch; --anzahl: 1 bis 500\n"
+    "Ende eine gelöschte Nachricht und ein Timeout. YouTube-Nachrichten ohne Twitch-Emotes und GIF (gibt\n"
+    "es dort nicht), mit Emoji. --plattform: Standard twitch, beide = abwechselnd; --anzahl: 1 bis 500\n"
     "(Standard 12); --abstand: ms zwischen zwei Nachrichten, 0 bis 60000 (Standard 1500).\n"
     "youtube-status (P16): Konto, Live-Chat und Kontingent des Tages der Anbindung an YouTube, über\n"
     "den laufenden Kern.\n"
@@ -1758,7 +1759,8 @@ QJsonObject twitchMessage(const QString &messageId, const Viewer &v, const QStri
     return event(QStringLiteral("twitch.chat_message"), QStringLiteral("twitch"), messageId, data);
 }
 
-// youtube.chat_message nach Plan P16 3.5 (den Typ kennt der Kern ab P16 A11)
+// youtube.chat_message mit allen Feldern der Typenliste (eventtypes.h). YouTube kennt keine
+// Fragmente und keine GIFs; Unicode-Emoji bleiben Text (Plan P16, 6.)
 QJsonObject youtubeMessage(const QString &messageId, const Viewer &v, const QString &text)
 {
     const QJsonObject data{{QStringLiteral("message_id"), messageId},
@@ -1869,7 +1871,6 @@ int runDemoChat(const Arguments &args)
     };
     std::optional<Sent> toDelete;
     std::optional<Sent> toTimeout;
-    bool youtubeUnknown = false;
     int sent = 0;
     const QString run = QUuid::createUuid().toString(QUuid::Id128).left(8);
     const auto pause = [&] {
@@ -1882,8 +1883,6 @@ int runDemoChat(const Arguments &args)
         const demo::Line &line = demo::kLines[i % std::size(demo::kLines)];
         const demo::Viewer &viewer = demo::kViewers[line.viewer];
         const bool youtube = platform == QLatin1String("youtube") || (platform == QLatin1String("beide") && i % 2 == 1);
-        if (youtube && youtubeUnknown)
-            continue;
         if (i > 0)
             pause();
         const QString messageId = QStringLiteral("probelauf-%1-%2").arg(run).arg(i + 1);
@@ -1901,6 +1900,9 @@ int runDemoChat(const Arguments &args)
                                                 QString::fromLatin1(demo::kTwitchEmoteId)));
             }
             text += QStringLiteral(" Kappa").repeated(times);
+        } else if (line.kind == demo::Kind::TwitchEmote) {
+            // YouTube: Unicode-Emoji statt Twitch-Emote (winkende Hand U+1F44B)
+            text += QStringLiteral(" \U0001F44B").repeated(line.twitchEmotes);
         } else if (line.kind == demo::Kind::Gif && !youtube) {
             fragments.append(demo::fragment(QStringLiteral("text"), text + QLatin1Char(' ')));
             fragments.append(demo::fragment(QStringLiteral("gif"), QString::fromLatin1(demo::kGifId), {},
@@ -1918,13 +1920,7 @@ int runDemoChat(const Arguments &args)
                 err() << "Fehler: " << error << ". Kern mit --vorfuehrung starten.\n";
                 return kExitError;
             }
-            if (youtube && !code.isEmpty()) {
-                // Bis P16 A11 kennt der Kern youtube.chat_message nicht
-                err() << "Hinweis: YouTube-Nachrichten weist der Kern ab (" << error << "); nur Twitch.\n";
-                youtubeUnknown = true;
-                continue;
-            }
-            err() << "Fehler: " << error << '\n';
+            err()<< "Fehler: " << error << '\n';
             return kExitError;
         }
         ++sent;
