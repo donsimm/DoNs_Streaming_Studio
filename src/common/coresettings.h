@@ -2,6 +2,7 @@
 
 #include "colorvote.h"
 #include "configpaths.h"
+#include "reglerstate.h"
 
 #include <QByteArray>
 #include <QDateTime>
@@ -151,6 +152,9 @@ struct CoreSettings
     // P16 B6, Abschnitt [farbwahl]: Kosten der sechs Belohnungen und Halbwertszeit (Plan P16, 5.3).
     int colorVoteCost = kColorVoteDefaultCost;
     int colorVoteHalfLifeMinutes = kColorVoteDefaultHalfLifeMinutes;
+    // P17 B1, [farbwahl] modus und runde_min: Durchlauf des Reglers (Plan P17, 3.1)
+    ReglerMode colorMode = ReglerMode::Points;
+    int colorCycleMinutes = kReglerCycleDefaultMinutes;
 
     static QMap<QString, AudioRoute> defaultAudioRoutes();
     bool operator==(const CoreSettings &) const = default;
@@ -175,13 +179,15 @@ struct CoreSettingsChange
     std::optional<int> youtubeQuota = {};
     std::optional<int> colorVoteCost = {}; // P16 B6
     std::optional<int> colorVoteHalfLifeMinutes = {};
+    std::optional<ReglerMode> colorMode = {}; // P17 B1
+    std::optional<int> colorCycleMinutes = {};
 
     bool isEmpty() const
     {
         return !port && !homeAddress && !obsEnabled && !obsHost && !obsPort && audioRoutes.isEmpty()
                && !twitchEnabled && !twitchClientId && !cameraEnabled && !cameraHost && !cameraPort
                && !youtubeEnabled && !youtubeClientId && !youtubeQuota && !colorVoteCost
-               && !colorVoteHalfLifeMinutes;
+               && !colorVoteHalfLifeMinutes && !colorMode && !colorCycleMinutes;
     }
 };
 
@@ -229,6 +235,8 @@ inline constexpr int kColorVoteMinCost = 1;
 inline constexpr int kColorVoteMaxCost = 1000000;
 QString validateColorVoteCost(int cost);
 QString validateColorVoteHalfLife(int minutes);
+// P17 B1: Runde des Durchlaufs in Minuten (kReglerCycleMinMinutes bis kReglerCycleMaxMinutes)
+QString validateColorCycle(int minutes);
 
 // Text der Datei lesen bzw. schreiben. Fehlende Angaben gelten mit dem Standardwert; eine
 // unbekannte Angabe, ein Abschnitt ausser [overlay-server], [obs], [twitch], [kamera-dienst],

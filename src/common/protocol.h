@@ -69,8 +69,11 @@ namespace dss {
 //   seit B6 color_vote, seit B7 changes.background in update_source
 // 23 seit P17 G2: Overlays im Format 7 (Art color_area, chat.newest_at), add_color_area_source,
 //   changes.chat.newest_at und changes.color_area in update_source
+// 24 seit P17 B1: Durchlauf des Reglers (settings und update_settings mit color_mode und
+//   color_cycle_min; color_vote und «event: hue» mit mode, cycle_ms, anchor_hue, anchor_elapsed_ms,
+//   clock_ms, color_vote dazu mit rewards_paused); Spur B setzt gleich 24 (Plan P17, 8.2)
 // (Begründung: docs/08-kern-schnittstelle.md, «Version»).
-inline constexpr int kProtocolVersion = 23;
+inline constexpr int kProtocolVersion = 24;
 // Längste erlaubte Zeile (ohne Zeilenende). Längere Zeilen beenden die Verbindung.
 inline constexpr qsizetype kMaxMessageBytes = 16 * 1024 * 1024;
 
@@ -424,6 +427,9 @@ struct SettingsUpdate
     // Belohnungen auf Twitch, die das Studio angelegt hat.
     std::optional<int> colorVoteCost = {};
     std::optional<int> colorVoteHalfLifeMinutes = {};
+    // P17 B1: Durchlauf ([farbwahl] modus, runde_min); Bereich der Runde prüft der Kern
+    std::optional<ReglerMode> colorMode = {};
+    std::optional<int> colorCycleMinutes = {};
 
     bool operator==(const SettingsUpdate &) const = default;
 };
@@ -834,6 +840,16 @@ struct ColorVoteInfo
     int halfLifeMinutes = 0;
     int cost = 0;
     QString fileError; // farbwahl.json ungültig (nicht überschrieben); leer, wenn gültig
+    // P17 B1 (Version 24, Plan P17 3.3): Modus des Reglers; bei Auto läuft der Durchlauf ab
+    // anchorHue, der Anker ist beim Senden anchorElapsedMs alt (bei Points anchorHue leer und
+    // anchorElapsedMs 0, in JSON null). cycleMs: eine Runde laut [farbwahl] runde_min. clockMs:
+    // monotone Uhr des Kerns beim Senden (Lichtlauf). rewardsPaused: Belohnungen auf Twitch pausiert.
+    ReglerMode mode = ReglerMode::Points;
+    qint64 cycleMs = 0;
+    std::optional<double> anchorHue;
+    qint64 anchorElapsedMs = 0;
+    qint64 clockMs = 0;
+    bool rewardsPaused = false;
     bool operator==(const ColorVoteInfo &) const = default;
 };
 QJsonObject colorVoteMessage(const ColorVoteInfo &info);

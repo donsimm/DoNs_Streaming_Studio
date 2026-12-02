@@ -130,6 +130,8 @@ public:
     // keins da war oder es sich um mindestens kColorVoteMinHueChange Grad ändert. true = neues Ziel
     // (der Übergang beginnt). Ohne Gewicht bleibt das letzte Ziel.
     bool update(const QDateTime &now);
+    // P17 B1: Ziel ohne Schwelle setzen (Wechsel «Automatisch» → «Kanalpunkte», Plan P17 3.1)
+    void setHue(double hue);
 
     bool changed() const { return m_changed; }
     void clearChanged() { m_changed = false; }

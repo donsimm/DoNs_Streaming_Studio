@@ -43,6 +43,8 @@ constexpr char kYouTubeQuotaKey[] = "kontingent";
 constexpr char kColorVoteSection[] = "farbwahl";
 constexpr char kColorVoteCostKey[] = "kosten";
 constexpr char kColorVoteHalfLifeKey[] = "halbwertszeit_min";
+constexpr char kColorModeKey[] = "modus";      // P17 B1
+constexpr char kColorCycleKey[] = "runde_min";
 constexpr char kYes[] = "ja";
 constexpr char kNo[] = "nein";
 // P12b b3: Abschnitt je Zweck des Tons (kAudioPurposes)
@@ -181,6 +183,14 @@ QString validateColorVoteHalfLife(int minutes)
     if (minutes < kColorVoteMinHalfLifeMinutes || minutes > kColorVoteMaxHalfLifeMinutes)
         return QStringLiteral("Halbwertszeit der Farbwahl %1 min ungültig, erlaubt sind %2 bis %3 min.")
             .arg(minutes).arg(kColorVoteMinHalfLifeMinutes).arg(kColorVoteMaxHalfLifeMinutes);
+    return {};
+}
+
+QString validateColorCycle(int minutes)
+{
+    if (minutes < kReglerCycleMinMinutes || minutes > kReglerCycleMaxMinutes)
+        return QStringLiteral("Runde des Durchlaufs %1 min ungültig, erlaubt sind %2 bis %3 min.")
+            .arg(minutes).arg(kReglerCycleMinMinutes).arg(kReglerCycleMaxMinutes);
     return {};
 }
 
@@ -390,6 +400,17 @@ bool parseCoreSettings(const QByteArray &text, const CoreSettings &defaults, Cor
                 if (const QString e = validateColorVoteHalfLife(n); !e.isEmpty())
                     return fail(e);
                 s.colorVoteHalfLifeMinutes = n;
+            } else if (key == QLatin1String(kColorModeKey)) { // P17 B1
+                const std::optional<ReglerMode> mode = reglerModeFromIniKey(value);
+                if (!mode)
+                    return fail(QStringLiteral("Modus «%1» muss kanalpunkte oder automatisch sein").arg(value));
+                s.colorMode = *mode;
+            } else if (key == QLatin1String(kColorCycleKey)) {
+                if (!number)
+                    return fail(QStringLiteral("Runde «%1» ist keine ganze Zahl").arg(value));
+                if (const QString e = validateColorCycle(n); !e.isEmpty())
+                    return fail(e);
+                s.colorCycleMinutes = n;
             } else {
                 return fail(QStringLiteral("unbekannte Angabe «%1»").arg(key));
             }
@@ -455,7 +476,10 @@ QByteArray serializeCoreSettings(const CoreSettings &settings)
             "# youtube-token.cred und youtube-client-secret.cred.\n"
             "# [farbwahl]: kosten der sechs Belohnungen «Farbe: …» in Kanalpunkten und halbwertszeit_min\n"
             "# (" + QByteArray::number(kColorVoteMinHalfLifeMinutes) + " bis "
-            + QByteArray::number(kColorVoteMaxHalfLifeMinutes) + "), nach der eine Stimme noch halb zählt.\n";
+            + QByteArray::number(kColorVoteMaxHalfLifeMinutes) + "), nach der eine Stimme noch halb zählt;\n"
+            "# modus kanalpunkte oder automatisch (der Regler läuft durch den Farbkreis), runde_min\n"
+            "# (" + QByteArray::number(kReglerCycleMinMinutes) + " bis " + QByteArray::number(kReglerCycleMaxMinutes)
+            + "): Minuten für eine Runde im Modus automatisch.\n";
     text += '[' + QByteArray(kSection) + "]\n";
     text += QByteArray(kPortKey) + '=' + QByteArray::number(settings.port) + '\n';
     text += QByteArray(kAddressKey) + '=' + settings.homeAddress.toUtf8() + '\n';
@@ -483,6 +507,8 @@ QByteArray serializeCoreSettings(const CoreSettings &settings)
     text += '[' + QByteArray(kColorVoteSection) + "]\n";
     text += QByteArray(kColorVoteCostKey) + '=' + QByteArray::number(settings.colorVoteCost) + '\n';
     text += QByteArray(kColorVoteHalfLifeKey) + '=' + QByteArray::number(settings.colorVoteHalfLifeMinutes) + '\n';
+    text += QByteArray(kColorModeKey) + '=' + reglerModeIniKey(settings.colorMode).toLatin1() + '\n';
+    text += QByteArray(kColorCycleKey) + '=' + QByteArray::number(settings.colorCycleMinutes) + '\n';
     return text;
 }
 
@@ -710,6 +736,14 @@ std::optional<CoreSettings> CoreSettingsStore::applied(const CoreSettingsChange 
         if (const QString e = validateColorVoteHalfLife(*change.colorVoteHalfLifeMinutes); !e.isEmpty())
             return fail(e);
         next.colorVoteHalfLifeMinutes = *change.colorVoteHalfLifeMinutes;
+    }
+    // P17 B1
+    if (change.colorMode)
+        next.colorMode = *change.colorMode;
+    if (change.colorCycleMinutes) {
+        if (const QString e = validateColorCycle(*change.colorCycleMinutes); !e.isEmpty())
+            return fail(e);
+        next.colorCycleMinutes = *change.colorCycleMinutes;
     }
     for (auto it = change.audioRoutes.constBegin(); it != change.audioRoutes.constEnd(); ++it) {
         if (!next.audioRoutes.contains(it.key()))

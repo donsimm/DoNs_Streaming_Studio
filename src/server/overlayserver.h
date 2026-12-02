@@ -132,7 +132,8 @@ public:
     void setBackgroundFiles(BackgroundFileWatcher *files);
     // P16 B6: Farbwahl als «event: hue» ({"hue", "from_hue", "transition_ms", "elapsed_ms"}) an die
     // Seiten der Overlays mit Hintergrund-Quelle: beim Verbinden und nach hueChanged(). hue liefert
-    // den Stand zum Zeitpunkt des Sendens (elapsed_ms); ohne Aufruf kein Ereignis.
+    // den Stand zum Zeitpunkt des Sendens (elapsed_ms); ohne Aufruf kein Ereignis. Seit P17 B1 dazu
+    // "mode", "cycle_ms", "anchor_hue", "anchor_elapsed_ms", "clock_ms" (der Server reicht sie durch).
     void setHueSource(std::function<QJsonObject()> hue) { m_hue = std::move(hue); }
     void hueChanged();
 

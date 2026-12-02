@@ -1265,6 +1265,9 @@ QJsonObject settingsMessage(const SettingsInfo &info)
     // P16 B
     o.insert(QStringLiteral("color_vote_cost"), info.settings.colorVoteCost);
     o.insert(QStringLiteral("color_vote_half_life_min"), info.settings.colorVoteHalfLifeMinutes);
+    // P17 B
+    o.insert(QStringLiteral("color_mode"), reglerModeKey(info.settings.colorMode));
+    o.insert(QStringLiteral("color_cycle_min"), info.settings.colorCycleMinutes);
     return o;
 }
 
@@ -1291,8 +1294,22 @@ bool parseSettings(const QJsonObject &message, SettingsInfo *info, QString *erro
         || !requireIntField(message, QStringLiteral("color_vote_cost"), kColorVoteMinCost, kColorVoteMaxCost,
                             &i.settings.colorVoteCost, error)
         || !requireIntField(message, QStringLiteral("color_vote_half_life_min"), kColorVoteMinHalfLifeMinutes,
-                            kColorVoteMaxHalfLifeMinutes, &i.settings.colorVoteHalfLifeMinutes, error))
+                            kColorVoteMaxHalfLifeMinutes, &i.settings.colorVoteHalfLifeMinutes, error)
+        // P17 B
+        || !requireIntField(message, QStringLiteral("color_cycle_min"), kReglerCycleMinMinutes,
+                            kReglerCycleMaxMinutes, &i.settings.colorCycleMinutes, error))
         return false;
+    {
+        QString mode;
+        if (!requireString(message, QStringLiteral("color_mode"), &mode, error))
+            return false;
+        const std::optional<ReglerMode> m = reglerModeFromKey(mode);
+        if (!m) {
+            *error = QStringLiteral("color_mode «%1» unbekannt").arg(mode);
+            return false;
+        }
+        i.settings.colorMode = *m;
+    }
     // P16 A
     constexpr int quotaMax = std::numeric_limits<int>::max();
     if (!requireBool(message, QStringLiteral("youtube_enabled"), &i.settings.youtubeEnabled, error)
@@ -1392,6 +1409,11 @@ QJsonObject settingsUpdateMessage(const SettingsUpdate &update)
         o.insert(QStringLiteral("color_vote_cost"), *update.colorVoteCost);
     if (update.colorVoteHalfLifeMinutes)
         o.insert(QStringLiteral("color_vote_half_life_min"), *update.colorVoteHalfLifeMinutes);
+    // P17 B
+    if (update.colorMode)
+        o.insert(QStringLiteral("color_mode"), reglerModeKey(*update.colorMode));
+    if (update.colorCycleMinutes)
+        o.insert(QStringLiteral("color_cycle_min"), *update.colorCycleMinutes);
     if (!update.audioRoutes.isEmpty()) {
         QJsonObject routes;
         for (auto it = update.audioRoutes.constBegin(); it != update.audioRoutes.constEnd(); ++it) {
@@ -1533,6 +1555,24 @@ bool parseSettingsUpdate(const QJsonObject &message, SettingsUpdate *update, QSt
             return false;
         *target = value;
     }
+    // P17 B: Modus streng ("points", "auto"); Bereich der Runde prüft der Kern (validateColorCycle)
+    if (message.contains(QStringLiteral("color_mode"))) {
+        QString mode;
+        if (!requireString(message, QStringLiteral("color_mode"), &mode, error))
+            return false;
+        u.colorMode = reglerModeFromKey(mode);
+        if (!u.colorMode) {
+            *error = QStringLiteral("color_mode «%1» unbekannt").arg(mode);
+            return false;
+        }
+    }
+    if (message.contains(QStringLiteral("color_cycle_min"))) {
+        int minutes = 0;
+        if (!requireIntField(message, QStringLiteral("color_cycle_min"), std::numeric_limits<int>::min(),
+                             std::numeric_limits<int>::max(), &minutes, error))
+            return false;
+        u.colorCycleMinutes = minutes;
+    }
     // P12b b3: je Zweck ein Objekt mit output und/oder offset_ms (mindestens eines)
     if (message.contains(QStringLiteral("audio_routes"))) {
         const QJsonValue routes = message.value(QStringLiteral("audio_routes"));
@@ -1567,7 +1607,8 @@ bool parseSettingsUpdate(const QJsonObject &message, SettingsUpdate *update, QSt
     if (!u.port && !u.homeAddress && !u.obsEnabled && !u.obsHost && !u.obsPort && !u.obsPassword
         && u.audioRoutes.isEmpty() && !u.twitchEnabled && !u.twitchClientId && !u.twitchClientSecret
         && !u.cameraEnabled && !u.cameraHost && !u.cameraPort && !u.youtubeEnabled && !u.youtubeClientId
-        && !u.youtubeClientSecret && !u.youtubeQuota && !u.colorVoteCost && !u.colorVoteHalfLifeMinutes) {
+        && !u.youtubeClientSecret && !u.youtubeQuota && !u.colorVoteCost && !u.colorVoteHalfLifeMinutes
+        && !u.colorMode && !u.colorCycleMinutes) {
         *error = QStringLiteral("update_settings ohne Wert");
         return false;
     }
@@ -2801,6 +2842,16 @@ QJsonObject colorVoteMessage(const ColorVoteInfo &info)
     o.insert(QStringLiteral("cost"), info.cost);
     o.insert(QStringLiteral("file_error"), info.fileError.isEmpty() ? QJsonValue(QJsonValue::Null)
                                                                     : QJsonValue(info.fileError));
+    // P17 B1
+    const bool autoMode = info.mode == ReglerMode::Auto;
+    o.insert(QStringLiteral("mode"), reglerModeKey(info.mode));
+    o.insert(QStringLiteral("cycle_ms"), double(info.cycleMs));
+    o.insert(QStringLiteral("anchor_hue"), autoMode && info.anchorHue ? QJsonValue(*info.anchorHue)
+                                                                      : QJsonValue(QJsonValue::Null));
+    o.insert(QStringLiteral("anchor_elapsed_ms"), autoMode ? QJsonValue(double(info.anchorElapsedMs))
+                                                           : QJsonValue(QJsonValue::Null));
+    o.insert(QStringLiteral("clock_ms"), double(info.clockMs));
+    o.insert(QStringLiteral("rewards_paused"), info.rewardsPaused);
     return o;
 }
 
@@ -2846,6 +2897,32 @@ bool parseColorVoteMessage(const QJsonObject &message, ColorVoteInfo *info, QStr
             return false;
         }
         i.rewards.insert(key, reward);
+    }
+    // P17 B1: bei auto anchor_hue (0 bis unter 360) und anchor_elapsed_ms Pflicht, bei points null
+    QString mode;
+    if (!requireString(message, QStringLiteral("mode"), &mode, error)
+        || !requireInt(message, QStringLiteral("cycle_ms"), 0, maxMs, &i.cycleMs, error)
+        || !requireInt(message, QStringLiteral("clock_ms"), 0, maxMs, &i.clockMs, error)
+        || !requireBool(message, QStringLiteral("rewards_paused"), &i.rewardsPaused, error)
+        || !optionalNumber(message, QStringLiteral("anchor_hue"), &i.anchorHue, error))
+        return false;
+    const std::optional<ReglerMode> m = reglerModeFromKey(mode);
+    if (!m) {
+        *error = QStringLiteral("mode «%1» unbekannt").arg(mode);
+        return false;
+    }
+    i.mode = *m;
+    const QJsonValue anchorElapsed = message.value(QStringLiteral("anchor_elapsed_ms"));
+    if (i.mode == ReglerMode::Auto) {
+        if (!i.anchorHue || *i.anchorHue < 0 || *i.anchorHue >= 360) {
+            *error = QStringLiteral("anchor_hue fehlt oder nicht im Bereich 0 bis unter 360");
+            return false;
+        }
+        if (!requireInt(message, QStringLiteral("anchor_elapsed_ms"), 0, maxMs, &i.anchorElapsedMs, error))
+            return false;
+    } else if (i.anchorHue || !anchorElapsed.isNull()) {
+        *error = QStringLiteral("anchor_hue und anchor_elapsed_ms müssen bei points null sein");
+        return false;
     }
     *info = i;
     return true;

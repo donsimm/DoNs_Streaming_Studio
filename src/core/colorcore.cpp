@@ -13,10 +13,15 @@
 // Kennungen aus demoRewardId, werden aber nie auf Twitch erledigt (kein PATCH).
 // - Erstes Ziel ohne früheres: kein Übergang (from_hue = hue), weil der Farbton der Quelle je Quelle
 //   verschieden sein kann; jedes weitere Ziel beginnt beim gerade gezeigten Farbton.
+// P17 B1: Durchlauf des Reglers (Plan P17 3.1 bis 3.3): [farbwahl] modus und runde_min, Anker bei
+// jedem Wechsel ohne Sprung, Einlösungen zählen im Durchlauf weiter, wirken aber nicht; color_vote und
+// «event: hue» mit mode, cycle_ms, anchor_hue, anchor_elapsed_ms und clock_ms. Der Durchlauf selbst
+// schickt nichts, die Zeichner rechnen ihn (ReglerState, web/regler.js).
 
 #include "coreservice.h"
 
 #include "backgroundcolors.h"
+#include "reglerstate.h"
 #include "backgroundfiles.h"
 #include "colorvote.h"
 #include "configpaths.h"
@@ -67,8 +72,68 @@ struct ColorCoreState
     QMap<dss::VoteColor, QString> rewardMessages; // Fehler beim Anlegen oder beim Ändern der Kosten
     QString syncedFor;        // Kanal, für den Abgleich und Nachholen gelaufen sind
     bool creating = false;
-    QJsonObject lastMessage;  // zuletzt verteilt, ohne elapsed_ms
+    QJsonObject lastMessage;  // zuletzt verteilt, ohne elapsed_ms, anchor_elapsed_ms und clock_ms
+    // P17 B1: Durchlauf (Plan P17 3.1). Bei Auto läuft der Farbton ab anchorHue, seit anchor.
+    dss::ReglerMode mode = dss::ReglerMode::Points;
+    qint64 cycleMs = 0;
+    double anchorHue = 0;
+    QElapsedTimer anchor;
+    QElapsedTimer clock;      // monotone Uhr des Kerns für clock_ms
+    bool modeApplied = false; // Modus beim Start übernommen
 };
+
+namespace {
+
+// Gerade gezeigter Farbton am Regler: im Durchlauf aus dem Anker, sonst aus dem Übergang (mitten im
+// Übergang dort, wo er gerade ist); leer ohne Stimme
+std::optional<double> shownHue(const ColorCoreState &c)
+{
+    if (c.mode == dss::ReglerMode::Auto)
+        return dss::reglerHue(c.anchorHue, c.anchor.elapsed(), c.cycleMs);
+    const std::optional<double> hue = c.vote.data().hue;
+    if (!hue)
+        return std::nullopt;
+    return c.transition.isValid() ? dss::transitionHue(c.fromHue, *hue, c.transition.elapsed()) : *hue;
+}
+
+// P17 B1: Modus und Runde übernehmen (Plan P17 3.1); true, wenn sich etwas geändert hat.
+// - Start im Modus «Automatisch»: Durchlauf ab dem gespeicherten Ziel, sonst ab 195 Grad.
+// - «Kanalpunkte» → «Automatisch» und neue Runde: neuer Anker beim gezeigten Farbton, ohne Sprung.
+// - «Automatisch» → «Kanalpunkte»: Übergang vom gezeigten Farbton zum Ziel der Abstimmung mit Gewicht;
+//   ohne Gewicht wird der gezeigte Farbton das Ziel (der Regler bleibt stehen).
+bool applyRegler(ColorCoreState &c, dss::ReglerMode mode, qint64 cycleMs)
+{
+    if (!c.modeApplied) {
+        c.modeApplied = true;
+        c.mode = mode;
+        c.cycleMs = cycleMs;
+        if (mode == dss::ReglerMode::Auto) {
+            c.anchorHue = c.vote.data().hue.value_or(dss::kColorAreaDefaultHue);
+            c.anchor.start();
+            qInfo("Farbwahl: Durchlauf ab %.1f Grad, Runde %lld s", c.anchorHue, static_cast<long long>(cycleMs / 1000));
+        }
+        return false;
+    }
+    if (mode == c.mode && cycleMs == c.cycleMs)
+        return false;
+    const std::optional<double> shown = shownHue(c);
+    if (mode == dss::ReglerMode::Auto) {
+        c.anchorHue = shown.value_or(dss::kColorAreaDefaultHue);
+        c.anchor.start();
+        qInfo("Farbwahl: Durchlauf ab %.1f Grad, Runde %lld s", c.anchorHue, static_cast<long long>(cycleMs / 1000));
+    } else if (c.mode == dss::ReglerMode::Auto) {
+        const std::optional<double> target = c.vote.targetHue(QDateTime::currentDateTimeUtc());
+        c.vote.setHue(target.value_or(*shown));
+        c.fromHue = *shown;
+        c.transition.start();
+        qInfo("Farbwahl: Kanalpunkte, von %.1f nach %.1f Grad", *shown, *c.vote.data().hue);
+    }
+    c.mode = mode;
+    c.cycleMs = cycleMs;
+    return true;
+}
+
+} // namespace
 
 void CoreService::setupBackgroundFiles()
 {
@@ -115,6 +180,7 @@ void CoreService::setupColorVote()
     }
     if (const auto hue = c.vote.data().hue)
         c.fromHue = *hue;
+    c.clock.start();
     c.saver = new dss::SaveScheduler(this, kColorVoteSaveDelayMs, kColorVoteSaveDelayMs);
     connect(c.saver, &dss::SaveScheduler::saveRequested, this, [this] {
         QString e;
@@ -144,10 +210,18 @@ QJsonObject CoreService::hueData() const
     const qint64 elapsed = c.transition.isValid() ? std::min(c.transition.elapsed(), dss::kHueTransitionMs)
                                                   : dss::kHueTransitionMs;
     const auto hue = c.vote.data().hue;
+    // P17 B1: Felder des Durchlaufs wie in color_vote (anchor_* nur bei auto, sonst null)
+    const bool autoMode = c.mode == dss::ReglerMode::Auto;
     return {{QStringLiteral("hue"), hue ? QJsonValue(*hue) : QJsonValue(QJsonValue::Null)},
             {QStringLiteral("from_hue"), c.fromHue},
             {QStringLiteral("transition_ms"), double(dss::kHueTransitionMs)},
-            {QStringLiteral("elapsed_ms"), double(elapsed)}};
+            {QStringLiteral("elapsed_ms"), double(elapsed)},
+            {QStringLiteral("mode"), dss::reglerModeKey(c.mode)},
+            {QStringLiteral("cycle_ms"), double(c.cycleMs)},
+            {QStringLiteral("anchor_hue"), autoMode ? QJsonValue(c.anchorHue) : QJsonValue(QJsonValue::Null)},
+            {QStringLiteral("anchor_elapsed_ms"),
+             autoMode ? QJsonValue(double(c.anchor.elapsed())) : QJsonValue(QJsonValue::Null)},
+            {QStringLiteral("clock_ms"), double(c.clock.elapsed())}};
 }
 
 QJsonObject CoreService::colorVoteMessage() const
@@ -175,6 +249,14 @@ QJsonObject CoreService::colorVoteMessage() const
     info.halfLifeMinutes = c.vote.halfLifeMinutes();
     info.cost = m_settings ? m_settings->settings().colorVoteCost : dss::kColorVoteDefaultCost;
     info.fileError = c.fileError;
+    // P17 B1 (rewardsPaused bleibt bis B2 false)
+    info.mode = c.mode;
+    info.cycleMs = c.cycleMs;
+    if (c.mode == dss::ReglerMode::Auto) {
+        info.anchorHue = c.anchorHue;
+        info.anchorElapsedMs = qint64(hue.value(QStringLiteral("anchor_elapsed_ms")).toDouble());
+    }
+    info.clockMs = qint64(hue.value(QStringLiteral("clock_ms")).toDouble());
     return dss::colorVoteMessage(info);
 }
 
@@ -195,13 +277,16 @@ void CoreService::recalcColorVote(bool force)
     if (c.vote.changed() && c.fileError.isEmpty())
         c.saver->changed();
     QJsonObject message = colorVoteMessage();
-    message.remove(QStringLiteral("elapsed_ms"));
+    for (const char *ticking : {"elapsed_ms", "anchor_elapsed_ms", "clock_ms"})
+        message.remove(QLatin1String(ticking));
     if (force || newTarget || message != c.lastMessage) {
         c.lastMessage = message;
         broadcast(colorVoteMessage());
     }
 #if DSS_CORE_OVERLAY_SERVER
-    if ((newTarget || force) && m_overlayServer)
+    // P17 B1: Im Durchlauf wirkt ein neues Ziel nicht (Plan P17 3.2), die Seiten bekommen nichts
+    const bool shownTarget = newTarget && c.mode == dss::ReglerMode::Points;
+    if ((shownTarget || force) && m_overlayServer)
         m_overlayServer->hueChanged();
 #endif
 }
@@ -210,8 +295,10 @@ void CoreService::applyColorVoteSettings()
 {
     const dss::CoreSettings s = m_settings ? m_settings->settings() : dss::defaultCoreSettings();
     m_color->vote.setHalfLifeMinutes(s.colorVoteHalfLifeMinutes);
+    // P17 B1: Moduswechsel und neue Runde gehen sofort an Fenster und Seiten
+    const bool regler = applyRegler(*m_color, s.colorMode, qint64(s.colorCycleMinutes) * 60000);
     syncColorRewards(); // neue Kosten auf Twitch (nur angemeldet und mit eigenen Belohnungen)
-    recalcColorVote();
+    recalcColorVote(regler);
 }
 
 void CoreService::onColorRedeemed(const dss::events::Event &event)

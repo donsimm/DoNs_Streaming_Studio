@@ -1,6 +1,7 @@
 #include "reglerstate.h"
 
 #include "backgroundcolors.h"
+#include "protocol.h"
 
 #include <QElapsedTimer>
 
@@ -20,6 +21,34 @@ qint64 monotonicMs()
 }
 
 } // namespace
+
+QString reglerModeKey(ReglerMode mode)
+{
+    return mode == ReglerMode::Auto ? QStringLiteral("auto") : QStringLiteral("points");
+}
+
+std::optional<ReglerMode> reglerModeFromKey(const QString &key)
+{
+    if (key == QLatin1String("points"))
+        return ReglerMode::Points;
+    if (key == QLatin1String("auto"))
+        return ReglerMode::Auto;
+    return std::nullopt;
+}
+
+QString reglerModeIniKey(ReglerMode mode)
+{
+    return mode == ReglerMode::Auto ? QStringLiteral("automatisch") : QStringLiteral("kanalpunkte");
+}
+
+std::optional<ReglerMode> reglerModeFromIniKey(const QString &key)
+{
+    if (key == QLatin1String("kanalpunkte"))
+        return ReglerMode::Points;
+    if (key == QLatin1String("automatisch"))
+        return ReglerMode::Auto;
+    return std::nullopt;
+}
 
 double reglerHue(double anchorHue, qint64 elapsedMs, qint64 cycleMs)
 {
@@ -76,6 +105,13 @@ void ReglerState::setCoreClock(qint64 clockMs)
 {
     m_coreClock = clockMs;
     m_coreClockReceived = m_clock();
+}
+
+void ReglerState::setFromCore(const ColorVoteInfo &info)
+{
+    setVote(info.hue, info.fromHue, info.elapsedMs);
+    setMode(info.mode, info.anchorHue.value_or(0), info.anchorElapsedMs, info.cycleMs);
+    setCoreClock(info.clockMs);
 }
 
 std::optional<double> ReglerState::hue(qint64 now) const

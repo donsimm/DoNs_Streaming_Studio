@@ -4,6 +4,10 @@ Stand: 2026-12-02 (P16 G2 bis V3: Versionen 20 bis 22, Abschnitte «Chat-Quelle�
 
 Seit P08 kann das Fenster über die Schnittstelle **ändern** (Abschnitt «Änderungen»). Jede Änderung geht als Nachricht an den Kern; nur der Kern schreibt Dateien (K-03). Der **Token** eines Overlays steht seit P10 nur in der Adresse der Browserquelle (`browser_source`), und die bekommt nur die Verbindung, die danach fragt; geändert wird er mit `new_token`. In Overlays, Listen und im Protokoll steht er nie (CLAUDE.md Regel 12).
 
+### Version 24 (P17 B1)
+
+Der Regler kann automatisch durch den Farbkreis laufen (Abschnitt «Hintergrund und Farbwahl», «Durchlauf»). `settings` hat die Pflichtfelder `color_mode` und `color_cycle_min`, `update_settings` kennt sie; `color_vote` hat die Pflichtfelder `mode`, `cycle_ms`, `anchor_hue`, `anchor_elapsed_ms`, `clock_ms` und `rewards_paused`, `event: hue` dieselben ohne `rewards_paused`. Ein Fenster der Version 23 zeigt den Durchlauf nicht, ein Kern der Version 23 kennt die neuen Felder in `update_settings` nicht, und ein Fenster der Version 24 verlangt die neuen Pflichtfelder. Darum stieg die Version. Spur B setzte gleich 24 (Plan P17, 8.2); 24 enthält alles aus 23.
+
 ### Version 23 (P17 G2)
 
 Overlays kommen im Format 7 mit der Art `color_area` (Farbfläche) und dem Feld `chat.newest_at` (`docs/06-overlay-format.md`) in `overlay` und `overlay_changed`; ein Fenster der Version 22 würde ein solches Overlay als ungültig verwerfen. Neu ist die Änderung `add_color_area_source`, `update_source` kennt `changes.chat.newest_at` und das Objekt `changes.color_area` (Abschnitt «Änderungen»); ein Kern der Version 22 kennt sie nicht. Die Seite der Browserquelle lädt dazu `regler.js` und `farbflaeche.js`, und `event: hue` geht auch an Overlays mit Farbfläche (Abschnitt «Overlay-Server»). Darum stieg die Version.
@@ -872,6 +876,8 @@ halbwertszeit_min=30
 | `[youtube] kontingent` | seit P16 A12: Tagesgrenze in Einheiten, 100 bis 1 000 000, Standard 10 000 (`kYouTubeQuotaDefault`). Ab 95 % hält der Kern die Abfragen bis zum nächsten Tag nach Pazifikzeit an (`YouTubeQuota`) |
 | `[farbwahl] kosten` | seit P16 B6: Kosten der sechs Belohnungen «Farbe: …» in Kanalpunkten, 1 bis 1 000 000, Standard 250 (Abschnitt «Hintergrund und Farbwahl») |
 | `[farbwahl] halbwertszeit_min` | seit P16 B6: Halbwertszeit des Gewichts in Minuten, 1 bis 1440, Standard 30 |
+| `[farbwahl] modus` | seit P17 B1: `kanalpunkte` (Standard) oder `automatisch` (Durchlauf, Abschnitt «Hintergrund und Farbwahl») |
+| `[farbwahl] runde_min` | seit P17 B1: Minuten für eine Runde durch den Farbkreis im Modus `automatisch`, 1 bis 10, Standard 5 |
 
 Ein Abschnitt je Zweck: `[ton-video]` (Kennung des Zwecks in der Schnittstelle: `video`) und seit P14 t `[ton-aktionen]` (`aktionen`, Töne des Chat-Bots, Plan P14 Abschnitt 4.3). Weitere Zwecke (Musikplayer) kommen als eigene Abschnitte dazu (Antwort 2 des Nutzers vom 2026-11-09). Ein Kern vor P14 t liest eine `kern.ini` mit `[ton-aktionen]` nicht («unbekannter Abschnitt»). Programme vor P12b lesen eine `kern.ini` mit `[ton-video]` nicht («unbekannter Abschnitt»); das betrifft nur das Zurückgehen auf eine ältere Version.
 
@@ -901,6 +907,7 @@ Antwort auf `get_settings` und nach jeder Änderung an **alle** begrüssten Verb
 | `youtube_client_secret_set` | wahr/falsch | Ein Client Secret von Google ist gespeichert; der Wert geht nie an ein Fenster, seit Version 21 |
 | `youtube_quota_min`, `youtube_quota_max` | ganze Zahlen | gültiger Bereich des Kontingents (100, 1 000 000), seit Version 21 |
 | `color_vote_cost`, `color_vote_half_life_min` | ganze Zahlen | Abschnitt `[farbwahl]`, seit Version 22 (P16 B6); auch in `update_settings` |
+| `color_mode`, `color_cycle_min` | Text, ganze Zahl | `[farbwahl] modus` als `points` oder `auto` und `runde_min`, seit Version 24 (P17 B1); auch in `update_settings` (Teiländerung; ein anderer Text als `points`/`auto` ist `invalid_message`, eine Runde ausserhalb 1 bis 10 lehnt der Kern ab) |
 
 ```json
 {"audio_offset_max_ms":500,"audio_offset_min_ms":-500,"audio_routes":{"aktionen":{"offset_ms":0,"output":""},"video":{"offset_ms":0,"output":""}},"camera_enabled":false,"camera_host":"","camera_port":8093,"file":"/home/benutzer/.config/dons-streaming-studio-entwicklung/kern.ini","home_address":"<Adresse im Heimnetz>","obs_enabled":false,"obs_host":"","obs_password_set":false,"obs_port":4455,"port":8081,"port_max":32767,"port_min":1024,"settings_error":null,"twitch_client_id":"","twitch_client_secret_set":false,"twitch_enabled":false,"type":"settings","youtube_client_id":"","youtube_client_secret_set":false,"youtube_enabled":false,"youtube_quota":10000,"youtube_quota_max":1000000,"youtube_quota_min":100}
@@ -1061,8 +1068,18 @@ Sechs Belohnungen «Farbe: Rot», «Orange», «Grün», «Türkis», «Blau», 
 - **Nachholen:** Sobald der Kanal angemeldet ist, liest der Kern je eigene Belohnung die offenen Einlösungen (`UNFULFILLED`, bis 10 Seiten zu 50), zählt sie mit ihrem Zeitpunkt und erledigt sie. Die letzten 500 gezählten Kennungen verhindern doppeltes Zählen.
 - **Anlegen** nur auf `color_rewards_create` (Knopf des Nutzers): Zuerst alle Belohnungen des Kanals; was es mit bekannter Kennung schon gibt, bleibt; gleicher Titel ohne bekannte Kennung gilt als fremd; die übrigen legt der Kern an (Kosten aus `[farbwahl]`, `background_color` = Farbe der Leiste, Text «Färbt den Hintergrund. Der Regler wandert dorthin, wo am meisten Kanalpunkte liegen.», ohne Eingabe, `should_redemptions_skip_request_queue` false).
 - **Helix** (Token des Kanals, Recht `channel:manage:redemptions`): `GET`/`POST`/`PATCH /helix/channel_points/custom_rewards`, `GET`/`PATCH /helix/channel_points/custom_rewards/redemptions`. Quellen in `src/twitch/helixrewards.h`.
-- **`dss-cli farbwahl`** zeigt Ziel, Punkte je Farbe, Belohnungen, Kosten und Halbwertszeit; **`dss-cli farbwahl-zuruecksetzen`** leert Punkte und Ziel ohne Rückfrage (Exit-Code 4, wenn der Kern nicht läuft).
+- **`dss-cli farbwahl`** zeigt Ziel, Punkte je Farbe, Belohnungen, Kosten und Halbwertszeit, seit P17 B1 auch Modus und Runde (im Durchlauf mit dem Farbton beim Senden); **`dss-cli farbwahl-modus kanalpunkte|automatisch [--runde MIN]`** (seit P17 B1) ändert `[farbwahl] modus` und `runde_min` über `update_settings` (Exit-Code 2 bei falschem Modus oder einer Runde ausserhalb 1 bis 10, 4 ohne Kern); **`dss-cli farbwahl-zuruecksetzen`** leert Punkte und Ziel ohne Rückfrage (Exit-Code 4, wenn der Kern nicht läuft).
 - **Probelauf (P16 B9):** `dss-cli probelauf-farbe FARBE [PUNKTE] [--anzahl N] [--abstand MS]` legt nachgestellte `twitch.reward_redeemed` mit `"demo": true` in `data` auf den Fluss (Kennung der Belohnung `vorfuehrung-<Farbe>`, zum Beispiel `vorfuehrung-red`; ohne PUNKTE die Kosten aus `[farbwahl]`). Nur mit `dss-core --vorfuehrung`. Einlösungen mit `demo` zählt der Kern wie echte (auch mit diesen festen Kennungen), erledigt sie aber nie auf Twitch (kein `PATCH`). Die Marke `demo` ist bei jedem Typ erlaubt, nur mit dem Wert `true`. Seit P16 V1 geht der Probelauf über `demo_event` aus P16 A9 (Abschnitt «Chat-Quelle», «Probelauf»), das nur `--vorfuehrung` erlaubt.
+
+### Durchlauf (P17 B1, seit Version 24)
+
+Im Modus «Automatisch» (`[farbwahl] modus=automatisch`) läuft der Regler gleichmässig durch den Farbkreis, eine Runde (360 Grad) in `runde_min` Minuten: Farbton = normalize(`anchor_hue` + 360 × Alter des Ankers / `cycle_ms`) (`reglerHue` in `src/common/reglerstate.h`, gleich in `web/regler.js`). Der Kern schickt nur bei einer Änderung (Moduswechsel, neue Runde, neues Ziel, Zurücksetzen), nie im Takt; die Zeichner rechnen den Durchlauf selbst aus dem Anker.
+
+- **«Kanalpunkte» → «Automatisch»** und **neue Runde** im Durchlauf: neuer Anker beim gerade gezeigten Farbton (auch mitten in einem Übergang), also ohne Sprung. Ohne Stimme beginnt der Durchlauf bei 195 Grad.
+- **«Automatisch» → «Kanalpunkte»:** Hat eine Farbe Gewicht, fährt der Regler mit dem Übergang von 4 s vom gezeigten Farbton zum Ziel der Abstimmung (ohne die Schwelle von 2 Grad). Sonst wird der gezeigte Farbton das Ziel, der Regler bleibt stehen.
+- **Einlösungen im Durchlauf** zählen weiter (Gewicht, Verblassen, `counted`, Erledigen auf Twitch), wirken aber nicht: Ein neues Ziel ändert den Anker nicht, und `event: hue` geht dafür nicht an die Seiten (die Fenster bekommen `color_vote` mit den neuen Punkten). Beim Wechsel zurück zählt der Stand von dann.
+- **Neustart** im Modus «Automatisch»: Der Durchlauf beginnt beim gespeicherten Ziel (`hue` in `farbwahl.json`), sonst bei 195 Grad. `farbwahl.json` ändert sein Format nicht.
+- **Belohnungen pausieren** (`rewards_paused`) kommt mit P17 B2; bis dahin ist der Wert immer `false`.
 
 ### `color_vote` (Kern → Fenster)
 
@@ -1072,10 +1089,12 @@ Nach `hello` und bei jeder Änderung an alle (Punkte ganzzahlig gerundet; das Ve
 {"type":"color_vote","hue":145.0,"from_hue":25.0,"transition_ms":4000,"elapsed_ms":1200,
  "points":{"red":250,"orange":0,"green":250,"turquoise":0,"blue":0,"violet":0},
  "rewards":{"red":{"state":"created","message":null},"green":{"state":"foreign","message":null},…},
- "half_life_min":30,"cost":250,"file_error":null}
+ "half_life_min":30,"cost":250,"file_error":null,
+ "mode":"auto","cycle_ms":300000,"anchor_hue":61.3,"anchor_elapsed_ms":2500,"clock_ms":8123456,
+ "rewards_paused":false}
 ```
 
-`hue` ist `null` ohne Stimme (dann gilt der Farbton der Quelle). `rewards.<farbe>.state`: `missing` (keine), `created` (vom Studio), `foreign` (fremd, wird nicht erledigt), `error` (Anlegen gescheitert, `message` mit dem Grund). `message` kann auch bei `created` stehen (Kosten nicht geändert).
+`hue` ist `null` ohne Stimme (dann gilt der Farbton der Quelle). Seit Version 24 (P17 B1): `mode` `points` oder `auto`; `cycle_ms` eine Runde laut `runde_min` (auch bei `points`); `anchor_hue` (0 bis unter 360) und `anchor_elapsed_ms` (Alter des Ankers beim Senden) nur bei `auto`, sonst `null`; `clock_ms` monotone Uhr des Kerns beim Senden (für den Lichtlauf der Farbflächen, alle Zeichner im Gleichtakt); `rewards_paused` ob die Belohnungen auf Twitch pausiert sind (bis P17 B2 immer `false`). Im Modus `auto` gelten `hue`, `from_hue` und `elapsed_ms` für die Abstimmung, die Zeichner nehmen den Farbton aus dem Anker. `rewards.<farbe>.state`: `missing` (keine), `created` (vom Studio), `foreign` (fremd, wird nicht erledigt), `error` (Anlegen gescheitert, `message` mit dem Grund). `message` kann auch bei `created` stehen (Kosten nicht geändert).
 
 ### `color_vote_reset` und `color_rewards_create` (Fenster → Kern)
 
@@ -1119,7 +1138,7 @@ Alles liegt unter `/o/<adresse>/<token>/` (`<adresse>` aus der Overlay-Datei, `<
 | `…/events` (Chat) | GET | seit P16 A5: nur in Overlays mit Chat-Quelle nach `overlay` und `live` und bei jeder Änderung `event: chat` mit `data: {"sources": {"<quelle>": {"messages": […]}}}`, je Quelle wie in `overlay_chat`, aber ohne `images` (Abschnitt «Chat-Quelle»). Jede Änderung schickt neu (`age_ms` ist jedes Mal anders) |
 | `…/chat-bild/<key>` | GET, HEAD | seit P16 A3: Emote oder GIF einer Nachricht, `<key>` = SHA-256 der echten Adresse (64 Zeichen hex, klein), nur in Overlays mit Chat-Quelle und nur, solange eine Nachricht das Bild zeigt und es geladen ist (sonst 404). Typ nach den ersten Bytes; Emotes `Cache-Control: max-age=86400`, GIFs `no-store` (nur im Arbeitsspeicher des Kerns) |
 | `…/symbol/twitch-farbig.svg`, `…/symbol/youtube-farbig.svg` | GET, HEAD | seit P16 A3: Plattform-Symbol, zuerst aus `~/.config/dons-streaming-studio/symbole/`, dann das mitgelieferte; nur in Overlays mit Chat-Quelle, andere Namen 404 |
-| `…/events` (Farbwahl) | GET | seit P16 B6: nur an Overlays mit Hintergrund-Quelle (seit P17 G2 auch mit Farbfläche), beim Verbinden, nach jeder Änderung des Overlays und bei jedem neuen Ziel `event: hue` mit `data: {"hue": Zahl|null, "from_hue", "transition_ms", "elapsed_ms"}` (Abschnitt «Hintergrund und Farbwahl»); die Seite gibt es an `dssBackground.setVote` |
+| `…/events` (Farbwahl) | GET | seit P16 B6: nur an Overlays mit Hintergrund-Quelle (seit P17 G2 auch mit Farbfläche), beim Verbinden, nach jeder Änderung des Overlays und bei jedem neuen Ziel `event: hue` mit `data: {"hue": Zahl|null, "from_hue", "transition_ms", "elapsed_ms"}` (Abschnitt «Hintergrund und Farbwahl»); seit P17 B1 (Version 24) dazu `mode`, `cycle_ms`, `anchor_hue`, `anchor_elapsed_ms`, `clock_ms` wie in `color_vote`, auch bei Moduswechsel und neuer Runde, nicht bei einem neuen Ziel im Durchlauf; die Seite gibt alles an `dssRegler.setFromCore` |
 | `…/live/<sha256>.<png\|jpg>` | GET, HEAD | seit P14 d: Profilbild des Laufzustands aus `<Datenordner>/live-bilder/`, nur solange der Laufzustand dieses Overlays es benutzt (sonst 404), Ausrichtung neutralisiert wie bei `media/`, `Cache-Control` wie `media/`. Eine Datei aus `media/`, die nur der Laufzustand benutzt, liefert `…/media/…` in dieser Zeit ebenfalls |
 | `…/hintergrund/<sha256>.<jpg\|png>` | GET, HEAD | seit P16 B2: Bilder des Nutzers für die Hintergrund-Quelle (Abschnitt «Hintergrund und Farbwahl»), nur an Overlays mit einer Hintergrund-Quelle, nur der aktuelle gültige Stand (sonst 404), `Range` und `Cache-Control` wie `media/`, Bytes unverändert. Wurde die Datei seit der letzten Prüfung geändert (Änderungszeit oder Grösse), prüft der Kern sofort neu und liefert unter dem alten Namen nichts mehr. In `event: overlay` steht dazu `"background": {"image", "waves", "glow"}` je `"hintergrund/…"` oder `null` (fehlt oder ungültig), nur bei Overlays mit Hintergrund-Quelle; ändert sich ein Bild, bekommen deren Seiten das Overlay neu |
 | `…/events/<page>` | GET | seit P12b b4: wie `…/events`, dazu kennt der Server die Seite (`<page>` = `[a-z0-9]{8,32}`, von der Seite beim Laden gewählt). Beginn und Ende der Verbindung gehen an den Kern (Stopp «Seite getrennt», Rückfall `obs_active`). Ungültige Adresse: `event: gone` wie `…/events`. Nur dorthin schickt der Kern `event: obs_active` mit `data: {"active": true|false}` (unten, «Ton der Videos») |

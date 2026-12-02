@@ -138,7 +138,7 @@ private slots:
         QString error;
         QVERIFY2(parseHello(o, &back, &error), qPrintable(error));
         QCOMPARE(back, h);
-        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 23); // seit P17 G2 (Format 7, add_color_area_source)
+        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 24); // seit P17 B1 (Durchlauf des Reglers)
         QVERIFY(!o.contains(QStringLiteral("data_dir")));
 
         // P09: Datenordner des Kerns für die Dateien der Quellen (nur vom Kern)
@@ -321,7 +321,7 @@ private slots:
     // update_source mit changes.chat.newest_at und changes.color_area
     void overlayWithColorAreaAndNewestAt()
     {
-        QCOMPARE(kProtocolVersion, 23);
+        QVERIFY(kProtocolVersion >= 23); // seit P17 B1: 24 enthält alles aus 23
         Overlay overlay = sampleOverlay();
         Source area;
         area.id = QUuid::fromString(QStringLiteral("3a7c1e52-9d04-4b6f-8e21-5c0f7a9b3d44"));
@@ -851,6 +851,91 @@ private slots:
         QCOMPARE(parsed, update);
     }
 
+    // P17 B1 (Version 24): color_vote mit Modus und Anker, Durchlauf in update_settings und settings
+    void colorVoteCycle()
+    {
+        ColorVoteInfo info;
+        info.hue = 145;
+        info.fromHue = 25;
+        info.transitionMs = 4000;
+        for (VoteColor color : kVoteColors) {
+            info.points.insert(voteColorKey(color), 0);
+            info.rewards.insert(voteColorKey(color), {QString::fromLatin1(kRewardMissing), QString()});
+        }
+        info.cycleMs = 300000;
+        info.clockMs = 123456;
+        // «Kanalpunkte»: anchor_* null
+        QJsonObject o = colorVoteMessage(info);
+        QCOMPARE(o.value(QStringLiteral("mode")).toString(), QStringLiteral("points"));
+        QVERIFY(o.value(QStringLiteral("anchor_hue")).isNull());
+        QVERIFY(o.value(QStringLiteral("anchor_elapsed_ms")).isNull());
+        QCOMPARE(o.value(QStringLiteral("rewards_paused")).toBool(true), false);
+        ColorVoteInfo back;
+        QString error;
+        QVERIFY2(parseColorVoteMessage(o, &back, &error), qPrintable(error));
+        QCOMPARE(back, info);
+        // «Automatisch»
+        info.mode = ReglerMode::Auto;
+        info.anchorHue = 359.5;
+        info.anchorElapsedMs = 2500;
+        info.rewardsPaused = true;
+        o = colorVoteMessage(info);
+        QCOMPARE(o.value(QStringLiteral("mode")).toString(), QStringLiteral("auto"));
+        QVERIFY2(parseColorVoteMessage(o, &back, &error), qPrintable(error));
+        QCOMPARE(back, info);
+        // streng: Modus unbekannt, Anker fehlt bei auto, Anker bei points, Felder fehlen
+        const auto rejected = [&](const QJsonObject &m) { return !parseColorVoteMessage(m, &back, &error); };
+        QJsonObject wrong = o;
+        wrong.insert(QStringLiteral("mode"), QStringLiteral("random"));
+        QVERIFY(rejected(wrong));
+        wrong = o;
+        wrong.insert(QStringLiteral("anchor_hue"), QJsonValue::Null);
+        QVERIFY(rejected(wrong));
+        wrong.insert(QStringLiteral("anchor_hue"), 360);
+        QVERIFY(rejected(wrong));
+        wrong = o;
+        wrong.insert(QStringLiteral("anchor_elapsed_ms"), QJsonValue::Null);
+        QVERIFY(rejected(wrong));
+        wrong = o;
+        wrong.insert(QStringLiteral("mode"), QStringLiteral("points"));
+        QVERIFY(rejected(wrong));
+        for (const char *key : {"mode", "cycle_ms", "clock_ms", "rewards_paused", "anchor_hue"}) {
+            wrong = o;
+            wrong.remove(QLatin1String(key));
+            QVERIFY2(rejected(wrong), key);
+        }
+        // update_settings: Modus streng, Runde als Zahl (Bereich prüft der Kern)
+        SettingsUpdate update;
+        update.requestId = 4;
+        update.colorMode = ReglerMode::Auto;
+        update.colorCycleMinutes = 7;
+        SettingsUpdate parsed;
+        QVERIFY2(parseSettingsUpdate(settingsUpdateMessage(update), &parsed, &error), qPrintable(error));
+        QCOMPARE(parsed, update);
+        update.colorMode.reset();
+        QVERIFY2(parseSettingsUpdate(settingsUpdateMessage(update), &parsed, &error), qPrintable(error));
+        QCOMPARE(parsed, update); // nur die Runde (Teiländerung)
+        QJsonObject u = settingsUpdateMessage(update);
+        u.insert(QStringLiteral("color_mode"), QStringLiteral("automatisch"));
+        QVERIFY(!parseSettingsUpdate(u, &parsed, &error));
+        u.insert(QStringLiteral("color_mode"), 1);
+        QVERIFY(!parseSettingsUpdate(u, &parsed, &error));
+        // settings: Modus und Runde hin und zurück, Runde ausserhalb abgewiesen
+        SettingsInfo settings{{8081, QString()}, 1024, 32767, QStringLiteral("/tmp/kern.ini"), QString()};
+        settings.settings.colorMode = ReglerMode::Auto;
+        settings.settings.colorCycleMinutes = 10;
+        SettingsInfo settingsBack;
+        QVERIFY2(parseSettings(settingsMessage(settings), &settingsBack, &error), qPrintable(error));
+        QCOMPARE(settingsBack.settings.colorMode, ReglerMode::Auto);
+        QCOMPARE(settingsBack.settings.colorCycleMinutes, 10);
+        QJsonObject s = settingsMessage(settings);
+        s.insert(QStringLiteral("color_cycle_min"), 11);
+        QVERIFY(!parseSettings(s, &settingsBack, &error));
+        s = settingsMessage(settings);
+        s.remove(QStringLiteral("color_mode"));
+        QVERIFY(!parseSettings(s, &settingsBack, &error));
+    }
+
     // P10-vor: Einstellungen des Kerns
     void settingsMessages()
     {
@@ -859,6 +944,7 @@ private slots:
         const QJsonObject o = settingsMessage(info);
         QCOMPARE(QString::fromUtf8(encodeMessage(o)),
                  QStringLiteral("{\"camera_enabled\":false,\"camera_host\":\"\",\"camera_port\":8093," // P15 d2
+                                "\"color_cycle_min\":5,\"color_mode\":\"points\"," // P17 B1
                                 "\"color_vote_cost\":250,\"color_vote_half_life_min\":30," // P16 B6
                                 "\"file\":\"/tmp/kern.ini\",\"home_address\":\"192.0.2.20\","
                                 "\"obs_enabled\":false,\"obs_host\":\"\",\"obs_password_set\":false,"

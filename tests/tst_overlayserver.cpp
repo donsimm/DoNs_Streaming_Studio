@@ -690,6 +690,26 @@ private slots:
         QCOMPARE(data.value(QStringLiteral("hue")).toDouble(), 145.0);
         QCOMPARE(data.value(QStringLiteral("from_hue")).toDouble(), 25.0);
         QCOMPARE(plain.next(300).first, QByteArray());
+        // P17 B1: Felder des Durchlaufs gehen unverändert mit (Stand zum Zeitpunkt des Sendens)
+        int calls = 0;
+        hue.insert(QStringLiteral("mode"), QStringLiteral("auto"));
+        hue.insert(QStringLiteral("cycle_ms"), 300000);
+        hue.insert(QStringLiteral("anchor_hue"), 359.75);
+        hue.insert(QStringLiteral("clock_ms"), 98765);
+        m_server->setHueSource([&hue, &calls] {
+            QJsonObject h = hue;
+            h.insert(QStringLiteral("anchor_elapsed_ms"), 1000 * ++calls);
+            return h;
+        });
+        m_server->hueChanged();
+        e = events.next();
+        QCOMPARE(e.first, QByteArray("hue"));
+        const QJsonObject cycle = QJsonDocument::fromJson(e.second).object();
+        QCOMPARE(cycle.value(QStringLiteral("mode")).toString(), QStringLiteral("auto"));
+        QCOMPARE(cycle.value(QStringLiteral("cycle_ms")).toDouble(), 300000.0);
+        QCOMPARE(cycle.value(QStringLiteral("anchor_hue")).toDouble(), 359.75);
+        QCOMPARE(cycle.value(QStringLiteral("anchor_elapsed_ms")).toDouble(), 1000.0 * calls);
+        QCOMPARE(cycle.value(QStringLiteral("clock_ms")).toDouble(), 98765.0);
         m_server->setHueSource({});
     }
 

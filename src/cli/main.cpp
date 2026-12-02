@@ -151,6 +151,7 @@ const char *const kUsageTemplate =
     "  farbwahl\n"
     "  farbwahl-zuruecksetzen\n"
     "  probelauf-farbe FARBE [PUNKTE] [--anzahl N] [--abstand MS]\n"
+    "  farbwahl-modus kanalpunkte|automatisch [--runde MIN]\n"
     "\n"
     "--wiederholen: Video am Ende wieder von vorne (ohne: nicht wiederholen).\n"
     "--am-ende-anhalten: letztes Bild am Ende stehen lassen (ohne beides: Quelle wird leer).\n"
@@ -221,17 +222,19 @@ const char *const kUsageTemplate =
     "youtube-status (P16): Konto, Live-Chat und Kontingent des Tages der Anbindung an YouTube, über\n"
     "den laufenden Kern.\n"
     "Farbwahl mit Kanalpunkten (P16, über den laufenden Kern):\n"
-    "farbwahl: Ziel, Punkte je Farbe, Belohnungen auf Twitch, Kosten und Halbwertszeit.\n"
+    "farbwahl: Ziel, Punkte je Farbe, Belohnungen auf Twitch, Kosten, Halbwertszeit, Modus und Runde.\n"
     "farbwahl-zuruecksetzen: Punkte und Ziel leeren (ohne Rückfrage); Belohnungen bleiben.\n"
     "probelauf-farbe: nachgestellte Einlösungen für FARBE (rot, orange, gruen, tuerkis, blau, violett)\n"
     "mit je PUNKTE Kanalpunkten (ohne: Kosten aus kern.ini), --anzahl Mal (Standard 1, höchstens\n"
     "100) im --abstand MS (Standard 1000, 0 bis 60000). Nur mit dss-core --vorfuehrung; nichts geht\n"
     "nach Twitch (die Einlösungen tragen die Marke demo und werden nie erledigt).\n"
+    "farbwahl-modus (P17): Regler nach Kanalpunkten oder automatisch durch den Farbkreis; --runde:\n"
+    "Minuten für eine Runde, 1 bis 10 (ohne: bleibt). Schreibt [farbwahl] in kern.ini über den Kern.\n"
     "Ohne --verbindung: Verbindung des Kerns dieser Version ($XDG_RUNTIME_DIR/%1/kern.sock).\n"
     "Exit-Code: 0 = erfolgreich, 1 = Fehler, 2 = falscher Aufruf, 3 = Kern läuft (Datenordner\n"
     "gesperrt), 4 = Kern läuft nicht (einstellung-port, einstellung-adresse, Medien ändern, live,\n"
     "ereignisse, Aktionssystem, Kamera-Dienst, probelauf-chat, youtube-status, Farbwahl,\n"
-    "probelauf-farbe).\n";
+    "probelauf-farbe, farbwahl-modus).\n";
 
 // Hilfe mit Datenordner und Einheit dieser Version (P10a, Teil B)
 QString usageText()
@@ -266,6 +269,7 @@ struct Arguments
     std::optional<QString> demoPlatform;
     std::optional<QString> demoCount;
     std::optional<QString> demoIntervalMs;
+    std::optional<QString> colorCycle; // P17 B1: farbwahl-modus --runde
     QStringList positional; // Befehl und seine Argumente
 };
 
@@ -356,6 +360,12 @@ bool parseArguments(const QStringList &args, Arguments *result, QString *error)
                 result->demoCount = value;
             else
                 result->demoIntervalMs = value;
+        } else if (a == QLatin1String("--runde")) { // P17 B1
+            if (i + 1 >= args.size()) {
+                *error = QStringLiteral("--runde braucht einen Wert.");
+                return false;
+            }
+            result->colorCycle = args.at(++i);
         } else if (a.startsWith(QLatin1String("--"))) {
             *error = QStringLiteral("Unbekannte Option %1.").arg(a);
             return false;
@@ -2087,6 +2097,13 @@ int runColorVote(const Arguments &args)
     out() << "Ziel: " << (info.hue ? QStringLiteral("%1 Grad").arg(*info.hue, 0, 'f', 1) : QStringLiteral("keines"))
           << '\n';
     out() << "Kosten: " << info.cost << " Kanalpunkte, Halbwertszeit: " << info.halfLifeMinutes << " min\n";
+    // P17 B1: Modus und Runde (im Durchlauf mit dem Farbton beim Senden)
+    out() << "Modus: " << (info.mode == dss::ReglerMode::Auto ? "automatisch" : "kanalpunkte")
+          << ", Runde: " << info.cycleMs / 60000 << " min";
+    if (info.mode == dss::ReglerMode::Auto && info.anchorHue)
+        out() << ", Farbton jetzt "
+              << QString::number(dss::reglerHue(*info.anchorHue, info.anchorElapsedMs, info.cycleMs), 'f', 1) << " Grad";
+    out() << '\n';
     for (dss::VoteColor color : dss::kVoteColors) {
         const QString key = dss::voteColorKey(color);
         const dss::ColorRewardInfo reward = info.rewards.value(key);
@@ -2097,6 +2114,56 @@ int runColorVote(const Arguments &args)
     }
     if (!info.fileError.isEmpty())
         out() << "farbwahl.json ungültig: " << info.fileError << '\n';
+    return kExitOk;
+}
+
+// P17 B1 (Plan P17 3.1): farbwahl-modus kanalpunkte|automatisch [--runde MIN] über update_settings
+int runColorMode(const Arguments &args)
+{
+    const QStringList &a = args.positional;
+    const std::optional<dss::ReglerMode> mode = a.size() == 2 ? dss::reglerModeFromIniKey(a.at(1)) : std::nullopt;
+    if (!mode) {
+        err() << "Fehler: farbwahl-modus braucht kanalpunkte oder automatisch.\n\n" << usageText();
+        return kExitUsage;
+    }
+    dss::SettingsUpdate update;
+    update.colorMode = *mode;
+    if (args.colorCycle) {
+        int minutes = 0;
+        QString parseError;
+        if (!parseInt(*args.colorCycle, QStringLiteral("--runde"), &minutes, &parseError)) {
+            err() << "Fehler: " << parseError << "\n\n" << usageText();
+            return kExitUsage;
+        }
+        if (const QString e = dss::validateColorCycle(minutes); !e.isEmpty()) {
+            err() << "Fehler: " << e << '\n';
+            return kExitUsage;
+        }
+        update.colorCycleMinutes = minutes;
+    }
+    const QString socketPath = args.connection.isEmpty() ? dss::defaultConnectionPath() : args.connection;
+    dss::CoreSession session;
+    QString error;
+    bool notRunning = false;
+    if (!session.open(socketPath, QStringLiteral("dss-cli"), &error, &notRunning)) {
+        err() << "Fehler: " << error << ".\n";
+        if (!notRunning)
+            return kExitError;
+        err() << "Kern starten:  systemctl --user start " << dss::coreUnitName() << '\n';
+        return kExitCoreNotRunning;
+    }
+    const std::optional<dss::ChangeResult> result = session.updateSettings(update, &error);
+    if (!result || !result->ok) {
+        err() << "Fehler: " << (result ? result->message : error) << '\n';
+        return kExitError;
+    }
+    const std::optional<dss::SettingsInfo> info = session.getSettings(&error);
+    if (!info) {
+        err() << "Fehler: " << error << '\n';
+        return kExitError;
+    }
+    out() << "Modus: " << dss::reglerModeIniKey(info->settings.colorMode) << ", Runde: "
+          << info->settings.colorCycleMinutes << " min\n";
     return kExitOk;
 }
 
@@ -2256,6 +2323,10 @@ int main(int argc, char *argv[])
               << usageText();
         return kExitUsage;
     }
+    if (args.colorCycle && args.positional.first() != QLatin1String("farbwahl-modus")) { // P17 B1
+        err() << "Fehler: --runde gilt nur für farbwahl-modus.\n\n" << usageText();
+        return kExitUsage;
+    }
     if (demoChat) {
         if (!args.dataDir.isEmpty() || args.follow || !args.eventTypes.isEmpty()) {
             err() << "Fehler: probelauf-chat geht an den laufenden Kern (--verbindung wählt ihn), ohne "
@@ -2326,6 +2397,18 @@ int main(int argc, char *argv[])
             return kExitUsage;
         }
         const int rc = runColorDemo(args);
+        out().flush();
+        err().flush();
+        return rc;
+    }
+    // P17 B1
+    if (args.positional.first() == QLatin1String("farbwahl-modus")) {
+        if (!args.dataDir.isEmpty()) {
+            err() << "Fehler: --datenordner gilt nicht für die Farbwahl (sie läuft im Kern; "
+                     "--verbindung wählt ihn).\n\n" << usageText();
+            return kExitUsage;
+        }
+        const int rc = runColorMode(args);
         out().flush();
         err().flush();
         return rc;

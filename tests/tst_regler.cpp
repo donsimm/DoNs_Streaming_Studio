@@ -5,6 +5,7 @@
 // offscreen, nur eine Seite ohne Ansicht).
 // Quelle zu runJavaScript und Rückgabewerten: https://doc.qt.io/qt-6/qwebenginepage.html#runJavaScript
 #include "backgroundcolors.h"
+#include "protocol.h"
 #include "reglerstate.h"
 
 #include <QFile>
@@ -55,6 +56,32 @@ struct Step
     std::function<void(dss::ReglerState &)> apply;  // gleicher Aufruf in C++
 };
 
+// P17 B1: Nachricht color_vote mit den Feldern des Durchlaufs (Schnittstelle 24); die Seite bekommt in
+// «event: hue» dieselben Felder
+dss::ColorVoteInfo coreMessage(dss::ReglerMode mode, double hue, double fromHue, qint64 elapsedMs,
+                               std::optional<double> anchorHue, qint64 anchorElapsedMs, qint64 cycleMs, qint64 clockMs)
+{
+    dss::ColorVoteInfo info;
+    info.hue = hue;
+    info.fromHue = fromHue;
+    info.transitionMs = dss::kHueTransitionMs;
+    info.elapsedMs = elapsedMs;
+    info.mode = mode;
+    info.anchorHue = anchorHue;
+    info.anchorElapsedMs = anchorElapsedMs;
+    info.cycleMs = cycleMs;
+    info.clockMs = clockMs;
+    return info;
+}
+
+// C++: ReglerState::setFromCore; Seite: dssRegler.setFromCore mit der geschriebenen Nachricht
+Step fromCore(qint64 at, const dss::ColorVoteInfo &info)
+{
+    const QByteArray json = QJsonDocument(dss::colorVoteMessage(info)).toJson(QJsonDocument::Compact);
+    return {at, QStringLiteral("setFromCore(%1)").arg(QString::fromUtf8(json)),
+            [info](dss::ReglerState &r) { r.setFromCore(info); }};
+}
+
 QList<Step> scenario()
 {
     using dss::ReglerMode;
@@ -84,6 +111,15 @@ QList<Step> scenario()
         {12000, {}, {}},
         {13000, QStringLiteral("setVote(null, 0, 0)"), [](ReglerState &r) { r.setVote(std::nullopt, 0, 0); }},
         {13000, {}, {}},
+        // P17 B1: ganze Nachricht des Kerns (color_vote bzw. «event: hue»), Durchlauf über den Rand
+        fromCore(14000, coreMessage(ReglerMode::Auto, 200, 100, 500, 350, 1000, 60000, 5000)),
+        {14000, {}, {}},
+        {15000, {}, {}},
+        {20000, {}, {}},
+        fromCore(21000, coreMessage(ReglerMode::Points, 40, 300, 1000, std::nullopt, 0, 120000, 7000)),
+        {21000, {}, {}},
+        {22000, {}, {}},
+        {30000, {}, {}},
     };
 }
 
@@ -140,8 +176,29 @@ private slots:
     void pointsMode();
     void autoMode();
     void orbitFollowsCoreClock();
+    void fromCore();
     void javaScriptMatches();
 };
+
+// P17 B1: setFromCore übernimmt Stimme, Modus mit Anker und Uhr des Kerns aus einer Nachricht
+void TestRegler::fromCore()
+{
+    qint64 now = 10000;
+    dss::ReglerState r;
+    r.setClock([&now] { return now; });
+    r.setFromCore(coreMessage(dss::ReglerMode::Auto, 200, 100, 500, 350, 1000, 60000, 4500));
+    QCOMPARE(r.mode(), dss::ReglerMode::Auto);
+    QVERIFY(near(*r.hue(now), 356));            // Anker 350, 1 s alt, 6° je Sekunde
+    now += 2000;
+    QVERIFY(near(*r.hue(now), 8));              // über den Rand
+    QVERIFY(near(r.orbitPhase(now), 0.0833333333333333)); // 4500 + 2000 = 6500 → 500 von 6000
+    r.setFromCore(coreMessage(dss::ReglerMode::Points, 40, 300, 1000, std::nullopt, 0, 60000, 0));
+    QCOMPARE(r.mode(), dss::ReglerMode::Points);
+    QVERIFY(near(*r.hue(now), dss::transitionHue(300, 40, 1000)));
+    QVERIFY(r.running(now));
+    now += dss::kHueTransitionMs;
+    QVERIFY(near(*r.hue(now), 40));
+}
 
 void TestRegler::cycleHue()
 {

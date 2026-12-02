@@ -72,6 +72,13 @@
       state.coreClockReceived = clock();
       notify();
     },
+    // P17 B1: alle Felder aus «event: hue» (Schnittstelle 24) auf einmal, wie
+    // ReglerState::setFromCore; anchor_* sind bei 'points' null
+    setFromCore(v) {
+      this.setVote(v.hue, v.from_hue, v.elapsed_ms);
+      this.setMode(v.mode, v.anchor_hue ?? 0, v.anchor_elapsed_ms ?? 0, v.cycle_ms);
+      this.setCoreClock(v.clock_ms);
+    },
     listen(fn) {
       listeners.add(fn);
     },

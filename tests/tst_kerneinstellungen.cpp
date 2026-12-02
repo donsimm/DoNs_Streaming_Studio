@@ -592,6 +592,62 @@ private slots:
         QCOMPARE(store.settings().colorVoteHalfLifeMinutes, 60);
     }
 
+    // P17 B1: [farbwahl] modus und runde_min. Ohne Angabe: kanalpunkte, 5 min (Entscheid Lotse 3).
+    void parseColorMode()
+    {
+        const CoreSettings defaults{8081, QString()};
+        CoreSettings s;
+        QString error;
+        QVERIFY(parseCoreSettings("[farbwahl]\nkosten=250\n", defaults, &s, &error));
+        QCOMPARE(s.colorMode, ReglerMode::Points);
+        QCOMPARE(s.colorCycleMinutes, 5);
+        QVERIFY2(parseCoreSettings("[farbwahl]\nmodus=automatisch\nrunde_min=10\n", defaults, &s, &error), qPrintable(error));
+        QCOMPARE(s.colorMode, ReglerMode::Auto);
+        QCOMPARE(s.colorCycleMinutes, 10);
+        CoreSettings written{8090, QString()};
+        QVERIFY(serializeCoreSettings(written).contains("halbwertszeit_min=30\nmodus=kanalpunkte\nrunde_min=5\n"));
+        written.colorMode = ReglerMode::Auto;
+        written.colorCycleMinutes = 1;
+        QVERIFY2(parseCoreSettings(serializeCoreSettings(written), defaults, &s, &error), qPrintable(error));
+        QCOMPARE(s, written);
+        for (const auto &[text, message] :
+             {std::pair{QByteArray("[farbwahl]\nmodus=auto\n"), QStringLiteral("kanalpunkte oder automatisch")},
+              std::pair{QByteArray("[farbwahl]\nrunde_min=0\n"), QStringLiteral("erlaubt sind 1 bis 10 min")},
+              std::pair{QByteArray("[farbwahl]\nrunde_min=11\n"), QStringLiteral("erlaubt sind 1 bis 10 min")},
+              std::pair{QByteArray("[farbwahl]\nrunde_min=kurz\n"), QStringLiteral("keine ganze Zahl")}}) {
+            QVERIFY(!parseCoreSettings(text, defaults, &s, &error));
+            QVERIFY2(error.contains(message), qPrintable(error));
+        }
+    }
+
+    void changeColorMode()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("kern.ini"));
+        int calls = 0;
+        CoreSettingsStore store(path, {8081, QString()}, FakeDetector{QString(), QStringLiteral("keine Route"), &calls});
+        QStringList log;
+        QStringList warnings;
+        store.load(&log, &warnings);
+        QString error;
+        CoreSettingsChange change;
+        change.colorMode = ReglerMode::Auto;
+        QVERIFY(!change.isEmpty());
+        QVERIFY2(store.change(change, &error), qPrintable(error));
+        QVERIFY(readFile(path).contains("modus=automatisch\nrunde_min=5\n"));
+        CoreSettingsChange cycle;
+        cycle.colorCycleMinutes = 3;
+        QVERIFY(!cycle.isEmpty());
+        QVERIFY2(store.change(cycle, &error), qPrintable(error));
+        QCOMPARE(store.settings().colorMode, ReglerMode::Auto); // Teiländerung
+        QCOMPARE(store.settings().colorCycleMinutes, 3);
+        CoreSettingsChange wrong;
+        wrong.colorCycleMinutes = 11;
+        QVERIFY(!store.change(wrong, &error));
+        QVERIFY2(error.contains(QStringLiteral("Runde des Durchlaufs 11 min ungültig")), qPrintable(error));
+        QCOMPARE(store.settings().colorCycleMinutes, 3);
+    }
+
     // P12b b3: Abschnitt [ton-video]. Ohne Abschnitt: kein Ausgang, Versatz 0 (Dateien von vor P12b).
     void parseAudio()
     {

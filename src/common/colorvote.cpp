@@ -277,6 +277,15 @@ void ColorVote::setData(const ColorVoteData &data)
     m_counted = QSet<QString>(data.counted.cbegin(), data.counted.cend());
 }
 
+void ColorVote::setHue(double hue)
+{
+    const double h = normalizeHue(hue);
+    if (m_data.hue == h)
+        return;
+    m_data.hue = h;
+    m_changed = true;
+}
+
 double ColorVote::decayed(const ColorWeight &weight, const QDateTime &now) const
 {
     if (!weight.at.isValid() || weight.weight == 0)

@@ -9,11 +9,13 @@
 //   (über mehrere Seiten) und erledigt; neue Kosten gehen an die eigenen Belohnungen auf Twitch;
 // - color_vote_reset und dss-cli farbwahl / farbwahl-zuruecksetzen;
 // - ungültige farbwahl.json: gemeldet, nicht überschrieben, Zurücksetzen abgewiesen;
-// - P16 B9: Probelauf (--vorfuehrung, Marke demo, dss-cli probelauf-farbe) zählt, erledigt nie.
+// - P16 B9: Probelauf (--vorfuehrung, Marke demo, dss-cli probelauf-farbe) zählt, erledigt nie;
+// - P17 B1: Durchlauf («Automatisch»), Wechsel ohne Sprung, Neustart, dss-cli farbwahl-modus.
 // Eigener Datenordner, eigener Ordner der Einstellungen; das Token legt systemd-creds --user ab (wie
 // tst_kerntwitch).
 
 #include "actionprotocol.h"
+#include "backgroundcolors.h"
 #include "colorvote.h"
 #include "event.h"
 #include "prozesshilfe.h"
@@ -21,6 +23,7 @@
 #include "twitchtestserver.h"
 #include "version.h"
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -486,6 +489,184 @@ private slots:
         QVERIFY2(core.stop(), qPrintable(core.log()));
         QVERIFY(core.log().contains(QStringLiteral("farbwahl.json ungültig")));
         QCOMPARE(readFile(voteFile), broken);
+    }
+
+    // P17 B1 (Plan P17 3.1 bis 3.3): Durchlauf. Wechsel ohne Sprung (Anker beim gezeigten Farbton, auch
+    // mitten im Übergang), Einlösungen zählen im Durchlauf, wirken aber nicht, neue Runde ohne Sprung,
+    // zurück zum Ziel mit Gewicht (Übergang), ohne Gewicht stehen bleiben, Neustart beim gespeicherten
+    // Ziel; dss-cli farbwahl und farbwahl-modus. Einlösungen als Probelauf über test_event, ohne Twitch.
+    // Zeitpunkte im Kern kennt der Test nicht genau: Er prüft gegen Grenzen aus seinen eigenen Uhren
+    // (frühester und spätester möglicher Zeitpunkt), die Formeln sind monoton.
+    void autoCycle()
+    {
+        QTemporaryDir data;
+        const auto runtime = testhelp::runtimeDir();
+        QVERIFY(data.isValid() && runtime->isValid());
+        const QString socketPath = runtime->filePath(QStringLiteral("kern.sock"));
+        const QString configHome = testhelp::testConfigHome();
+        const QString voteFile = data.filePath(QStringLiteral("farbwahl.json"));
+        const QStringList args{QStringLiteral("--vorfuehrung"), QStringLiteral("--testereignisse")};
+        const auto redeem = [](Window &window, qint64 requestId, VoteColor color, int cost) {
+            const QJsonObject d{{QStringLiteral("redemption_id"), QStringLiteral("b1-%1").arg(requestId)},
+                                {QStringLiteral("user_id"), QStringLiteral("1")},
+                                {QStringLiteral("user_login"), QStringLiteral("zuschauer")},
+                                {QStringLiteral("user_name"), QStringLiteral("Zuschauer")},
+                                {QStringLiteral("user_input"), QString()}, {QStringLiteral("reward_id"), demoRewardId(color)},
+                                {QStringLiteral("reward_title"), QStringLiteral("Farbe")}, {QStringLiteral("reward_cost"), cost},
+                                {QStringLiteral("status"), QStringLiteral("unfulfilled")}, {QStringLiteral("demo"), true}};
+            const QJsonObject event = events::eventToJson({QUuid::createUuid(), QStringLiteral("twitch.reward_redeemed"),
+                                                           QString(), QDateTime::currentDateTimeUtc(), QString(), d});
+            window.send(actionsRequestMessage({requestId, QString::fromLatin1(msg::kTestEvent), {{QStringLiteral("event"), event}}}));
+        };
+        const auto update = [](Window &window, qint64 requestId, std::optional<ReglerMode> mode, std::optional<int> cycle) {
+            SettingsUpdate u;
+            u.requestId = requestId;
+            u.colorMode = mode;
+            u.colorCycleMinutes = cycle;
+            window.send(settingsUpdateMessage(u));
+        };
+        // value liegt zwischen lo und hi (Grad, ohne Umlauf über 0 in diesem Test)
+        const auto between = [](double value, double lo, double hi) {
+            return value >= lo - 0.01 && value <= hi + 0.01;
+        };
+        QElapsedTimer clock;
+        clock.start();
+        double savedAnchor = 0;
+
+        {
+            Core core(data.path(), socketPath, configHome, args);
+            Window window;
+            QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote().has_value(), kWait);
+            QCOMPARE(window.vote()->mode, ReglerMode::Points);
+            QCOMPARE(window.vote()->cycleMs, 5 * 60000); // Standard runde_min 5
+            QVERIFY(!window.vote()->anchorHue.has_value());
+            QVERIFY(!window.vote()->rewardsPaused);
+
+            // Rot: erstes Ziel 25 Grad; Grün mit mehr Punkten: Übergang 25 → 145
+            redeem(window, 1, VoteColor::Red, 250);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->hue.value_or(-1), 25.0, kWait);
+            const qint64 posted = clock.elapsed();
+            redeem(window, 2, VoteColor::Green, 500);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->hue.value_or(-1), 145.0, kWait);
+            const qint64 seen = clock.elapsed();
+            const ColorVoteInfo green = *window.vote();
+            QCOMPARE(green.fromHue, 25.0);
+
+            // Mitten im Übergang auf «Automatisch», Runde 1 min: Anker beim gezeigten Farbton
+            QTest::qWait(1000);
+            const qint64 sent = clock.elapsed();
+            update(window, 3, ReglerMode::Auto, 1);
+            QTRY_VERIFY_WITH_TIMEOUT(window.result(3).has_value(), kWait);
+            QVERIFY2(window.result(3)->ok, qPrintable(window.result(3)->message));
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Auto, kWait);
+            const qint64 seenAuto = clock.elapsed();
+            ColorVoteInfo autoVote = *window.vote();
+            QCOMPARE(autoVote.cycleMs, 60000);
+            QVERIFY(autoVote.anchorHue.has_value());
+            const double lo = transitionHue(25, 145, green.elapsedMs + (sent - seen));
+            const double hi = transitionHue(25, 145, green.elapsedMs + (seenAuto - posted));
+            QVERIFY2(lo > 26 && between(*autoVote.anchorHue, lo, hi),
+                     qPrintable(QStringLiteral("%1 nicht in %2 bis %3").arg(*autoVote.anchorHue).arg(lo).arg(hi)));
+            QVERIFY(autoVote.clockMs > 0);
+
+            // Einlösung im Durchlauf: zählt, wirkt aber nicht (gleicher Anker)
+            redeem(window, 4, VoteColor::Blue, 2000);
+            QTRY_COMPARE_WITH_TIMEOUT(window.points("blue"), 2000, kWait);
+            QCOMPARE(window.vote()->mode, ReglerMode::Auto);
+            QCOMPARE(window.vote()->anchorHue, autoVote.anchorHue);
+            QVERIFY(core.waitForLog(QStringLiteral("Probelauf-Einlösung gezählt, blue")));
+
+            // Neue Runde 2 min: neuer Anker beim gezeigten Farbton (6 Grad je Sekunde)
+            const qint64 sentCycle = clock.elapsed();
+            update(window, 5, std::nullopt, 2);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->cycleMs, 120000, kWait);
+            const qint64 seenCycle = clock.elapsed();
+            const ColorVoteInfo cycleVote = *window.vote();
+            QCOMPARE(cycleVote.mode, ReglerMode::Auto);
+            const double cycleLo = reglerHue(*autoVote.anchorHue, autoVote.anchorElapsedMs + (sentCycle - seenAuto), 60000);
+            const double cycleHi = reglerHue(*autoVote.anchorHue, autoVote.anchorElapsedMs + (seenCycle - sent), 60000);
+            QVERIFY2(between(*cycleVote.anchorHue, cycleLo, cycleHi),
+                     qPrintable(QStringLiteral("%1 nicht in %2 bis %3").arg(*cycleVote.anchorHue).arg(cycleLo).arg(cycleHi)));
+
+            // dss-cli farbwahl zeigt Modus und Runde
+            testhelp::CliResult cli = testhelp::runCliOnly({QStringLiteral("farbwahl"), QStringLiteral("--verbindung"), socketPath});
+            QCOMPARE(cli.exitCode, 0);
+            QVERIFY2(cli.out.contains(QStringLiteral("Modus: automatisch, Runde: 2 min, Farbton jetzt ")), qPrintable(cli.out));
+
+            // Zurück auf «Kanalpunkte» (dss-cli): Übergang vom gezeigten Farbton zum Ziel Blau (255)
+            const qint64 sentBack = clock.elapsed();
+            cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("kanalpunkte"),
+                                        QStringLiteral("--verbindung"), socketPath});
+            QVERIFY2(cli.exitCode == 0, qPrintable(cli.err));
+            QVERIFY2(cli.out.contains(QStringLiteral("Modus: kanalpunkte, Runde: 2 min")), qPrintable(cli.out));
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Points, kWait);
+            const qint64 seenBack = clock.elapsed();
+            const ColorVoteInfo back = *window.vote();
+            QCOMPARE(back.hue.value_or(-1), 255.0);
+            QVERIFY(!back.anchorHue.has_value());
+            const double backLo = reglerHue(*cycleVote.anchorHue, cycleVote.anchorElapsedMs + (sentBack - seenCycle), 120000);
+            const double backHi = reglerHue(*cycleVote.anchorHue, cycleVote.anchorElapsedMs + (seenBack - sentCycle), 120000);
+            QVERIFY2(between(back.fromHue, backLo, backHi),
+                     qPrintable(QStringLiteral("%1 nicht in %2 bis %3").arg(back.fromHue).arg(backLo).arg(backHi)));
+            QVERIFY(back.elapsedMs < dss::kHueTransitionMs);
+
+            // Durchlauf, Stand leeren, zurück: ohne Gewicht bleibt der Regler stehen (Ziel = gezeigter Farbton)
+            update(window, 6, ReglerMode::Auto, std::nullopt);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Auto, kWait);
+            window.send(colorVoteRequestMessage(msg::kColorVoteReset, 7));
+            QTRY_VERIFY_WITH_TIMEOUT(window.result(7).has_value() && !window.vote()->hue.has_value(), kWait);
+            QCOMPARE(window.vote()->mode, ReglerMode::Auto);
+            update(window, 8, ReglerMode::Points, std::nullopt);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Points, kWait);
+            QVERIFY(window.vote()->hue.has_value());
+            QCOMPARE(window.vote()->fromHue, *window.vote()->hue);
+
+            // Wieder «Automatisch», dann Neustart
+            update(window, 9, ReglerMode::Auto, std::nullopt);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Auto, kWait);
+            savedAnchor = *window.vote()->anchorHue;
+
+            // Falsche Aufrufe
+            cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("automatisch"), QStringLiteral("--runde"),
+                                        QStringLiteral("11"), QStringLiteral("--verbindung"), socketPath});
+            QCOMPARE(cli.exitCode, 2);
+            cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("bunt"), QStringLiteral("--verbindung"), socketPath});
+            QCOMPARE(cli.exitCode, 2);
+            cli = testhelp::runCliOnly({QStringLiteral("farbwahl"), QStringLiteral("--runde"), QStringLiteral("3"),
+                                        QStringLiteral("--verbindung"), socketPath});
+            QCOMPARE(cli.exitCode, 2);
+            window.close();
+            QVERIFY2(core.stop(), qPrintable(core.log()));
+        }
+
+        // kern.ini hat Modus und Runde; farbwahl.json das letzte Ziel
+        const QByteArray ini = readFile(configHome + QStringLiteral("/dons-streaming-studio-entwicklung/kern.ini"));
+        QVERIFY2(ini.contains("modus=automatisch\nrunde_min=2\n"), ini.constData());
+        ColorVoteData saved;
+        QString error;
+        QVERIFY2(parseColorVote(readFile(voteFile), &saved, &error), qPrintable(error));
+        QVERIFY(saved.hue.has_value());
+        QVERIFY2(qAbs(*saved.hue - savedAnchor) < 0.01, qPrintable(QString::number(*saved.hue)));
+
+        // Neustart im Modus «Automatisch»: Durchlauf beginnt beim gespeicherten Ziel
+        {
+            Core core(data.path(), socketPath, configHome, args);
+            Window window;
+            QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote().has_value(), kWait);
+            QCOMPARE(window.vote()->mode, ReglerMode::Auto);
+            QCOMPARE(window.vote()->cycleMs, 120000);
+            QVERIFY(window.vote()->anchorHue.has_value());
+            QVERIFY2(qAbs(*window.vote()->anchorHue - *saved.hue) < 1e-9, qPrintable(QString::number(*window.vote()->anchorHue)));
+            window.close();
+            QVERIFY2(core.stop(), qPrintable(core.log()));
+        }
+
+        // Ohne Kern: Exit-Code 4
+        const testhelp::CliResult cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("automatisch"),
+                                                              QStringLiteral("--verbindung"), socketPath});
+        QCOMPARE(cli.exitCode, 4);
     }
 };
 

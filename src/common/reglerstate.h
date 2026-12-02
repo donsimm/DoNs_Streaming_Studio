@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QString>
 #include <QtGlobal>
 
 #include <functional>
@@ -16,11 +17,25 @@
 
 namespace dss {
 
+struct ColorVoteInfo;
+
 enum class ReglerMode { Points, Auto };
 
 inline constexpr double kReglerStepDegrees = 0.5;  // Farbstufe im Modus «Automatisch» (Entscheid Lotse 4)
 inline constexpr qint64 kOrbitMs = 6000;           // eine Runde des Lichtlaufs (Plan 5.3)
 inline constexpr double kColorAreaDefaultHue = 195; // Farbfläche ohne Stimme und Durchlauf (Entscheid Lotse 8)
+
+// P17 B1 (Plan 3.1): kern.ini [farbwahl] runde_min, eine Runde des Durchlaufs in Minuten (Entscheid
+// Lotse 3). Der Durchlauf beginnt nach einem Neustart ohne gespeichertes Ziel bei kColorAreaDefaultHue.
+inline constexpr int kReglerCycleMinMinutes = 1;
+inline constexpr int kReglerCycleMaxMinutes = 10;
+inline constexpr int kReglerCycleDefaultMinutes = 5;
+
+// Modus in der Schnittstelle ("points", "auto") und in kern.ini ("kanalpunkte", "automatisch")
+QString reglerModeKey(ReglerMode mode);
+std::optional<ReglerMode> reglerModeFromKey(const QString &key);
+QString reglerModeIniKey(ReglerMode mode);
+std::optional<ReglerMode> reglerModeFromIniKey(const QString &key);
 
 // Durchlauf: normalize(anchorHue + 360 × elapsedMs / cycleMs), 0 bis unter 360. cycleMs ≤ 0: anchorHue.
 double reglerHue(double anchorHue, qint64 elapsedMs, qint64 cycleMs);
@@ -47,6 +62,8 @@ public:
     void setMode(ReglerMode mode, double anchorHue = 0, qint64 anchorElapsedMs = 0, qint64 cycleMs = 0);
     // Monotone Uhr des Kerns beim Senden (clock_ms), für den Lichtlauf
     void setCoreClock(qint64 clockMs);
+    // P17 B1: alle Felder aus color_vote (Schnittstelle 24) auf einmal: setVote, setMode, setCoreClock
+    void setFromCore(const ColorVoteInfo &info);
 
     ReglerMode mode() const { return m_mode; }
     // Farbton am Regler (stufenlos): Kanalpunkte aus dem Übergang, ohne Stimme leer; Automatisch
