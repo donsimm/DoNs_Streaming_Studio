@@ -32,6 +32,17 @@ void setMessagesSuffix(QSpinBox *spin, int value)
     spin->setSuffix(value == 1 ? QStringLiteral(" Nachricht") : QStringLiteral(" Nachrichten"));
 }
 
+// Farbfeld und Text #RRGGBBAA im Knopf «Textfarbe»
+void setColorButton(QToolButton *button, const QString &color)
+{
+    int r = 0, g = 0, b = 0, a = 0;
+    dss::colorParts(color, &r, &g, &b, &a);
+    QPixmap swatch(14, 14);
+    swatch.fill(QColor(r, g, b, a));
+    button->setIcon(QIcon(swatch));
+    button->setText(color);
+}
+
 void setBox(QCheckBox *box, bool value, bool pending)
 {
     const QSignalBlocker block(box);
@@ -77,6 +88,10 @@ ChatPropertiesPage createChatPage(QStackedWidget *pages)
     r.textColor->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     r.textColor->setAccessibleName(QStringLiteral("Textfarbe"));
     r.textColor->setToolTip(QStringLiteral("Farbe mit Deckkraft wählen"));
+    // Schon beim Anlegen mit Farbfeld und Text: Leer ist der Knopf 2 px niedriger. Wuchs er erst
+    // beim ersten Anzeigen der Quelle, verteilte das Raster die Zeilen kurz in der alten Höhe der
+    // Seite, bis der Bildlaufbereich nachzog, und «Grösse» sprang um 1 px (P17 M1).
+    setColorButton(r.textColor, dss::ChatProperties().textColor);
     r.shadow = new QCheckBox(QStringLiteral("Schatten"), r.page);
     r.platformIcon = new QCheckBox(QStringLiteral("Plattform-Symbol"), r.page);
     r.platformIcon->setToolTip(QStringLiteral("Symbol der Plattform vor dem Namen"));
@@ -137,12 +152,7 @@ void showChatProperties(const ChatPropertiesPage &page, const dss::ChatPropertie
             page.newestAt->setCurrentIndex(page.newestAt->findData(int(chat.newestAt)));
     }
     setSpin(page.fadeAfter, chat.fadeAfterS, pending(QStringLiteral("chatFadeAfterS")));
-    int r = 0, g = 0, b = 0, a = 0;
-    dss::colorParts(chat.textColor, &r, &g, &b, &a);
-    QPixmap swatch(14, 14);
-    swatch.fill(QColor(r, g, b, a));
-    page.textColor->setIcon(QIcon(swatch));
-    page.textColor->setText(chat.textColor);
+    setColorButton(page.textColor, chat.textColor);
     setBox(page.shadow, chat.shadow, pending(QStringLiteral("chatShadow")));
     setBox(page.platformIcon, chat.platformIcon, pending(QStringLiteral("chatPlatformIcon")));
 }
