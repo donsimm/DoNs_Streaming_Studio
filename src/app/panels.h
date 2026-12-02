@@ -30,6 +30,9 @@ void keepValueVisible(QAbstractSpinBox *spin);
 // (numberBox in chatproperties.cpp, barHeightBox in backgroundproperties.cpp).
 // https://doc.qt.io/qt-6.8/qabstractspinbox.html#keyboardTracking-prop
 QSpinBox *numberBox(int minimum, int maximum, const QString &suffix, QWidget *parent);
+// Zahlenfeld nur setzen, wenn keine Änderung unterwegs ist (pending) und der Wert abweicht; meldet
+// valueChanged nicht (P17 N1: eine Hilfe statt drei Kopien in Chat, Hintergrund und Farbfläche).
+void setSpin(QSpinBox *spin, int value, bool pending);
 // Ganze Pixel der Overlay-Auflösung (CLAUDE.md Regel 11), Einheit « px».
 inline constexpr int kPixelBoxMax = 100000;
 QSpinBox *pixelBox(int value, int minimum, QWidget *parent, int maximum = kPixelBoxMax);

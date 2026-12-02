@@ -11,20 +11,6 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 
-namespace {
-
-// Zahlenfeld nur setzen, wenn keine Änderung unterwegs ist und der Wert abweicht (wie «Höhe der
-// Leiste» im Bereich «Hintergrund»).
-void setSpin(QSpinBox *spin, int value, bool pending)
-{
-    if (pending || spin->value() == value)
-        return;
-    const QSignalBlocker block(spin);
-    spin->setValue(value);
-}
-
-} // namespace
-
 ColorAreaPropertiesPage createColorAreaPage(QStackedWidget *pages)
 {
     ColorAreaPropertiesPage r;
@@ -105,8 +91,7 @@ void showColorAreaView(const ColorAreaPropertiesPage &p, const dss::ColorAreaPag
 {
     showReglerRows(p.regler, view.choice, view.cycleMinutes, keepRegler);
     p.now->setText(view.nowText);
-    p.hint->setText(view.hint);
-    setStyleState(p.hint, view.hint.isEmpty() ? QString() : QStringLiteral("warning"));
+    showHint(p.hint, view.hint);
 }
 
 void enableColorAreaPage(const ColorAreaPropertiesPage &p, bool edit, const dss::ColorAreaPageView &view)

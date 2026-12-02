@@ -119,10 +119,7 @@ void showBackgroundSource(const BackgroundPropertiesPage &p, const dss::Backgrou
         const QSignalBlocker block(p.bar);
         p.bar->setChecked(b.bar);
     }
-    if (!pending(QStringLiteral("barHeight")) && p.barHeight->value() != b.barHeight) {
-        const QSignalBlocker block(p.barHeight);
-        p.barHeight->setValue(b.barHeight);
-    }
+    setSpin(p.barHeight, b.barHeight, pending(QStringLiteral("barHeight")));
 }
 
 void showBackgroundView(const BackgroundPropertiesPage &p, const dss::BackgroundPageView &view,
@@ -130,8 +127,7 @@ void showBackgroundView(const BackgroundPropertiesPage &p, const dss::Background
 {
     showReglerRows(p.regler, view.choice, view.cycleMinutes, keepRegler);
     p.now->setText(view.nowText);
-    p.hint->setText(view.hint);
-    setStyleState(p.hint, view.hint.isEmpty() ? QString() : QStringLiteral("warning"));
+    showHint(p.hint, view.hint);
     p.hue->setToolTip(view.hueToolTip);
 }
 

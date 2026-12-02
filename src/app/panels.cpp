@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QPainter>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStyle>
 #include <QtMath>
@@ -89,6 +90,14 @@ QSpinBox *numberBox(int minimum, int maximum, const QString &suffix, QWidget *pa
     spin->setSuffix(suffix);
     spin->setKeyboardTracking(false);
     return spin;
+}
+
+void setSpin(QSpinBox *spin, int value, bool pending)
+{
+    if (pending || spin->value() == value)
+        return;
+    const QSignalBlocker block(spin);
+    spin->setValue(value);
 }
 
 QSpinBox *pixelBox(int value, int minimum, QWidget *parent, int maximum)

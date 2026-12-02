@@ -40,6 +40,8 @@ int shownReglerCycle(const std::optional<SettingsInfo> &settings);
 QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connected);
 // Tooltip der Auswahl «Farbe»
 QString reglerChoiceToolTip();
+// Tooltip von «Runde» (P17 N1)
+QString reglerCycleToolTip();
 
 // Hinweis zu den Bildern des Nutzers: fehlende Dateien mit dem Ordner (Heimordner als «~»),
 // ungültige Dateien mit ihrer Meldung, je eine Zeile. Leer, wenn alle gültig oder der Stand

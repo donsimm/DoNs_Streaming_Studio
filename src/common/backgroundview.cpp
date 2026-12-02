@@ -98,6 +98,11 @@ QString reglerChoiceToolTip()
     return QStringLiteral("Kanalpunkte und Automatisch gelten für alle Hintergründe und Farbflächen");
 }
 
+QString reglerCycleToolTip()
+{
+    return QStringLiteral("Runde gilt nur im Modus Automatisch");
+}
+
 BackgroundPageView backgroundPageView(const BackgroundProperties &background,
                                       const std::optional<ColorVoteInfo> &vote,
                                       const std::optional<BackgroundFilesInfo> &files,
@@ -106,12 +111,13 @@ BackgroundPageView backgroundPageView(const BackgroundProperties &background,
 {
     BackgroundPageView v;
     v.nowText = backgroundNowText(background, vote, connected, voteAgeMs);
-    // Bilder zuerst, darunter der Hinweis zu den Belohnungen
+    // Hinweis zu den Belohnungen zuerst (eine Zeile, sonst schneidet die feste Höhe von drei Zeilen
+    // ihn nach vielen Bilder-Zeilen ab), darunter die Bilder
     QStringList hints;
     if (connected) {
-        hints << backgroundFilesHint(files, dir);
         if (background.hueMode == HueMode::Vote)
             hints << reglerRewardsHint(vote, connected);
+        hints << backgroundFilesHint(files, dir);
     }
     hints.removeAll(QString());
     v.hint = hints.join(QLatin1Char('\n'));

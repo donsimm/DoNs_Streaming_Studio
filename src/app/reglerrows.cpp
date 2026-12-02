@@ -20,6 +20,14 @@ QLabel *hintRow(QWidget *page)
     return hint;
 }
 
+void showHint(QLabel *hint, const QString &text)
+{
+    hint->setText(text);
+    // Voller Text auch dann, wenn mehr als drei Zeilen anfallen und die feste Höhe abschneidet
+    hint->setToolTip(text);
+    setStyleState(hint, text.isEmpty() ? QString() : QStringLiteral("warning"));
+}
+
 ReglerRows createReglerRows(QGridLayout *g, int row, bool withFixed, QWidget *page)
 {
     ReglerRows r;
@@ -38,6 +46,7 @@ ReglerRows createReglerRows(QGridLayout *g, int row, bool withFixed, QWidget *pa
     r.cycle = numberBox(dss::kReglerCycleMinMinutes, dss::kReglerCycleMaxMinutes, QStringLiteral(" min"), page);
     r.cycle->setValue(dss::kReglerCycleDefaultMinutes);
     r.cycle->setAccessibleName(QStringLiteral("Runde"));
+    r.cycle->setToolTip(dss::reglerCycleToolTip());
     g->addWidget(new QLabel(QStringLiteral("Runde"), page), row + 1, 0);
     g->addWidget(r.cycle, row + 1, 1);
     return r;

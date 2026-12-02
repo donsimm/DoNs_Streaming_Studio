@@ -40,8 +40,8 @@ Dock «Eigenschaften»
       Glow                       QCheckBox «Glow (läuft um den Rahmen)» über alle Spalten
       Farbe                      (V1) QComboBox «Kanalpunkte», «Automatisch» (gleicher Regler wie «Hintergrund»)
       Runde                      (V1) numberBox 1–10 « min», frei nur bei «Automatisch»
-      Jetzt                      QLabel, Farbe des Reglers («Türkis, 195 °», «Automatisch, 212 °»)
       Hinweis                    #hintLabel, drei Zeilen reserviert wie «Hintergrund» (nur bei fremden, nicht pausierbaren Belohnungen)
+      Jetzt                      QLabel, Farbe des Reglers («Türkis, 195 °», «Automatisch, 212 °»), letzte Zeile
 ```
 
 ---

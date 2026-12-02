@@ -143,7 +143,7 @@ private slots:
         QCOMPARE(v.choice, ReglerChoice::Points);
         QVERIFY(!v.cycleEnabled && v.hueEnabled);
 
-        // Fremde Belohnung im Durchlauf: Hinweis unter dem zu den Bildern
+        // Fremde Belohnung im Durchlauf: Hinweis über dem zu den Bildern
         vote.rewards.insert(QStringLiteral("red"), ColorRewardInfo{QString::fromLatin1(kRewardForeign), {}});
         const QString rewards = QStringLiteral("Belohnungen nicht pausiert: von einem anderen Programm angelegt");
         QCOMPARE(reglerRewardsHint(vote, true), rewards);
@@ -151,7 +151,7 @@ private slots:
         BackgroundFilesInfo files = allValid();
         files.at(BackgroundFileKind::Image) = {};
         v = backgroundPageView(b, vote, files, true, QStringLiteral("/tmp/h"), settings);
-        QCOMPARE(v.hint, QStringLiteral("Bilder fehlen: bild.jpg in /tmp/h/\n") + rewards);
+        QCOMPARE(v.hint, rewards + QStringLiteral("\nBilder fehlen: bild.jpg in /tmp/h/"));
         vote.mode = ReglerMode::Points; // Kanalpunkte: Belohnungen sind nicht pausiert, kein Hinweis
         QCOMPARE(reglerRewardsHint(vote, true), QString());
         vote.mode = ReglerMode::Auto;
@@ -166,6 +166,7 @@ private slots:
         QVERIFY(v.hint.isEmpty());
         QCOMPARE(reglerChoiceToolTip(),
                  QStringLiteral("Kanalpunkte und Automatisch gelten für alle Hintergründe und Farbflächen"));
+        QCOMPARE(reglerCycleToolTip(), QStringLiteral("Runde gilt nur im Modus Automatisch"));
     }
 
     // P16 B8: Bereich «Farbwahl mit Kanalpunkten» im Dialog «Einstellungen»

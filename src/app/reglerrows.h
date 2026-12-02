@@ -23,6 +23,8 @@ struct ReglerRows
 // Hinweis der beiden Seiten (#hintLabel, gelb über state «warning»): drei Zeilen fest reserviert,
 // schon beim Anlegen in der endgültigen Höhe (sonst springen die Zeilen darüber, Nacharbeit M1).
 QLabel *hintRow(QWidget *page);
+// Text, Tooltip (voller Text, falls die drei Zeilen nicht reichen) und state «warning» des Hinweises.
+void showHint(QLabel *hint, const QString &text);
 
 // Legt «Farbe» in Zeile row und «Runde» in Zeile row + 1 an; withFixed: dritter Eintrag «Fest».
 ReglerRows createReglerRows(QGridLayout *g, int row, bool withFixed, QWidget *page);

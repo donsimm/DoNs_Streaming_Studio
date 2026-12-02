@@ -18,13 +18,6 @@
 
 namespace {
 
-void setSpin(QSpinBox *spin, int value, bool pending)
-{
-    const QSignalBlocker block(spin);
-    if (!pending && spin->value() != value)
-        spin->setValue(value);
-}
-
 // «1 Nachricht» im Singular, wie chatSourceNowText; setValue unter QSignalBlocker meldet
 // valueChanged nicht, darum ruft showChatProperties dies selbst auf.
 void setMessagesSuffix(QSpinBox *spin, int value)
