@@ -3,7 +3,8 @@
 # P14 b3: actionservice (Aktionssystem im Kern); angelegt nur mit DSS_CORE_ACTIONS
 qt_add_executable(dss-core main.cpp coreservice.h coreservice.cpp obsevents.h obsevents.cpp
   actionservice.h actionservice.cpp
-  chatcore.h chatcore.cpp) # P16 A3: Chat-Quellen, Emotes und GIFs im Kern
+  chatcore.h chatcore.cpp # P16 A3: Chat-Quellen, Emotes und GIFs im Kern
+  youtubecore.cpp) # P16 A12: youtube_status auch ohne YouTube (enabled false)
 target_link_libraries(dss-core PRIVATE dss_common dss_obs dss_events dss_actions dss_warnings Qt6::Network)
 target_compile_definitions(dss-core PRIVATE DSS_CORE_ACTIONS=$<BOOL:${DSS_CORE_ACTIONS}>)
 # Watchdog von systemd (P10a, Punkt 41, Schalter DSS_CORE_WATCHDOG)
@@ -66,10 +67,11 @@ if(DSS_CORE_CAMERA)
 else()
   target_compile_definitions(dss-core PRIVATE DSS_CORE_CAMERA=0)
 endif()
-# Anbindung an YouTube (P16 A10, Schalter DSS_CORE_YOUTUBE); im Kern verwendet ab A12
+# Anbindung an YouTube (P16 A10, Schalter DSS_CORE_YOUTUBE); im Kern verwendet ab A12 (YouTubeCore)
 if(DSS_CORE_YOUTUBE)
   target_link_libraries(dss-core PRIVATE dss_youtube)
   target_compile_definitions(dss-core PRIVATE DSS_CORE_YOUTUBE=1)
+  target_sources(dss-core PRIVATE youtubecore.h)
 else()
   target_compile_definitions(dss-core PRIVATE DSS_CORE_YOUTUBE=0)
 endif()

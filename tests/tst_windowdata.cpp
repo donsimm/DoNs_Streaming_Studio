@@ -344,6 +344,102 @@ private slots:
                                                      "Abzeichen nicht aktiv: kein Client Secret"));
     }
 
+    // P16 A12: Bereich «YouTube» im Dialog «Einstellungen»
+    void youtubeSection()
+    {
+        // Formular → update_settings: nur Geändertes, Secret wie bei Twitch
+        CoreSettings current{8081, QString()};
+        SettingsForm form;
+        form.port = 8081;
+        QVERIFY(!settingsUpdateFromForm(current, form, false));
+        form.youtubeEnabled = true;
+        form.youtubeClientId = QStringLiteral(" abc.apps.googleusercontent.com ");
+        form.youtubeQuota = 20000;
+        std::optional<SettingsUpdate> update = settingsUpdateFromForm(current, form, false);
+        QVERIFY(update);
+        QCOMPARE(update->youtubeEnabled, std::optional<bool>(true));
+        QCOMPARE(update->youtubeClientId, std::optional<QString>(QStringLiteral("abc.apps.googleusercontent.com")));
+        QCOMPARE(update->youtubeQuota, std::optional<int>(20000));
+        QVERIFY(!update->youtubeClientSecret && !update->twitchEnabled);
+        form = SettingsForm();
+        form.port = 8081;
+        form.deleteYouTubeClientSecret = true;
+        update = settingsUpdateFromForm(current, form, false);
+        QVERIFY(update);
+        QCOMPARE(update->youtubeClientSecret, std::optional<QString>(QString()));
+        form.youtubeClientSecret = QStringLiteral("neu");
+        QCOMPARE(settingsUpdateFromForm(current, form, false)->youtubeClientSecret,
+                 std::optional<QString>(QStringLiteral("neu")));
+
+        SettingsInfo info;
+        info.youtubeClientSecretSet = true;
+        QCOMPARE(youtubeSecretPlaceholder(info, false), QStringLiteral("gespeichert; leer lassen = behalten"));
+        QCOMPARE(youtubeSecretPlaceholder(info, true), QStringLiteral("wird mit «OK» gelöscht"));
+        info.youtubeClientSecretSet = false;
+        QCOMPARE(youtubeSecretPlaceholder(info, false), QStringLiteral("kein Secret gespeichert"));
+        QVERIFY(youtubeSecretPlaceholder(std::nullopt, false).isEmpty());
+
+        // Kontozeile
+        TwitchAccountView v = youtubeAccountView(std::nullopt);
+        QCOMPARE(v.text, QStringLiteral("–"));
+        QVERIFY(!v.loginEnabled && !v.logoutEnabled && !v.loginPending);
+        YouTubeStatusInfo s;
+        QVERIFY(!youtubeAccountView(s).loginEnabled); // Kern ohne YouTube
+        s.enabled = true;
+        v = youtubeAccountView(s);
+        QCOMPARE(v.text, QStringLiteral("nicht angemeldet"));
+        QVERIFY(v.loginEnabled && !v.logoutEnabled);
+        s.accountState = QStringLiteral("ok");
+        s.channelTitle = QStringLiteral("Testkanal");
+        v = youtubeAccountView(s);
+        QCOMPARE(v.text, QStringLiteral("angemeldet als Testkanal"));
+        QVERIFY(!v.loginEnabled && v.logoutEnabled);
+        s.accountState = QStringLiteral("expired");
+        s.accountMessage = QStringLiteral("Anmeldung abgelaufen");
+        v = youtubeAccountView(s);
+        QCOMPARE(v.text, QStringLiteral("angemeldet als Testkanal\nAnmeldung abgelaufen"));
+        QVERIFY(v.loginEnabled && v.logoutEnabled);
+        // Anmeldung im Browser unterwegs: kein Code, nur Hinweis und Adresse für «Im Browser öffnen»
+        const QDateTime expires(QDate(2026, 12, 2), QTime(12, 10), QTimeZone::UTC);
+        s.loginPending = YouTubeLoginPending{QStringLiteral("http://127.0.0.1:9/o/oauth2/v2/auth?state=x"), expires};
+        v = youtubeAccountView(s);
+        QVERIFY(v.loginPending);
+        QCOMPARE(v.userCode, QStringLiteral("Anmeldung im Browser läuft …"));
+        QCOMPARE(v.verificationUri, QStringLiteral("http://127.0.0.1:9/o/oauth2/v2/auth?state=x"));
+        QCOMPARE(v.expiresAt, expires);
+        QCOMPARE(youtubeLoginRemainingText(expires, expires.addSecs(-245)), QStringLiteral("Gültig noch 4:05"));
+        QCOMPARE(youtubeLoginRemainingText(expires, expires), QStringLiteral("Anmeldung abgelaufen, neu anmelden"));
+
+        // Zustand: Live-Chat und Kontingent
+        const QString nnbsp(QChar(0x202F));
+        QCOMPARE(groupedNumber(0), QStringLiteral("0"));
+        QCOMPARE(groupedNumber(999), QStringLiteral("999"));
+        QCOMPARE(groupedNumber(1240), QStringLiteral("1") + nnbsp + QStringLiteral("240"));
+        QCOMPARE(groupedNumber(1000000), QStringLiteral("1") + nnbsp + QStringLiteral("000") + nnbsp + QStringLiteral("000"));
+        QVERIFY(youtubeStatusText(std::nullopt).isEmpty());
+        YouTubeStatusInfo status;
+        QCOMPARE(youtubeStatusText(status), QStringLiteral("Kern ohne Anbindung an YouTube gebaut."));
+        status.enabled = true;
+        status.quotaUsed = 1240;
+        const QString quota = QStringLiteral("Kontingent heute: 1") + nnbsp + QStringLiteral("240 von 10") + nnbsp
+                              + QStringLiteral("000");
+        QCOMPARE(youtubeStatusText(status), QStringLiteral("Live-Chat: aus\n") + quota);
+        status.chatState = QStringLiteral("searching");
+        QCOMPARE(youtubeStatusText(status), QStringLiteral("Live-Chat: kein aktiver Stream\n") + quota);
+        status.chatState = QStringLiteral("live");
+        status.broadcastTitle = QStringLiteral("Test-Stream");
+        QCOMPARE(youtubeStatusText(status), QStringLiteral("Live-Chat verbunden: «Test-Stream»\n") + quota);
+        status.chatState = QStringLiteral("quota_stop");
+        status.quotaResetAt = QDateTime(QDate(2026, 12, 3), QTime(8, 0), QTimeZone::UTC);
+        QCOMPARE(youtubeStatusText(status),
+                 QStringLiteral("Kontingent fast aufgebraucht, Abfragen angehalten bis %1\n")
+                         .arg(status.quotaResetAt.toLocalTime().toString(QStringLiteral("HH:mm")))
+                     + quota);
+        status.chatState = QStringLiteral("error");
+        status.chatMessage = QStringLiteral("Netzfehler, neuer Versuch");
+        QCOMPARE(youtubeStatusText(status), QStringLiteral("Live-Chat: Netzfehler, neuer Versuch\n") + quota);
+    }
+
     void twitchBotAndHeader()
     {
         // Ohne Stand vom Kern

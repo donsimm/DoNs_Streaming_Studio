@@ -425,6 +425,107 @@ private slots:
         QCOMPARE(store.settings().cameraPort, 8094);
     }
 
+    // P16 A12: Abschnitt [youtube]. Ohne Abschnitt bleibt YouTube aus, Kontingent 10 000 (Dateien
+    // von vor P16).
+    void parseYouTube()
+    {
+        const CoreSettings defaults{8081, QString()};
+        CoreSettings s;
+        QString error;
+        QVERIFY(parseCoreSettings("[overlay-server]\nport=8090\n", defaults, &s, &error));
+        QCOMPARE(s.youtubeEnabled, false);
+        QCOMPARE(s.youtubeClientId, QString());
+        QCOMPARE(s.youtubeQuota, 10000);
+        // «aktiv» und «client-id» gibt es auch in [twitch]; doppelt gilt je Abschnitt.
+        QVERIFY2(parseCoreSettings("[twitch]\naktiv=nein\nclient-id=abc\n[youtube]\naktiv=ja\n"
+                                   "client-id=123-ab_c.apps.googleusercontent.com\nkontingent=20000\n",
+                                   defaults, &s, &error),
+                 qPrintable(error));
+        QCOMPARE(s.youtubeEnabled, true);
+        QCOMPARE(s.youtubeClientId, QStringLiteral("123-ab_c.apps.googleusercontent.com"));
+        QCOMPARE(s.youtubeQuota, 20000);
+        // Hin und zurück, Standard wie im Plan
+        CoreSettings written{8090, QString()};
+        QVERIFY(serializeCoreSettings(written).contains("[youtube]\naktiv=nein\nclient-id=\nkontingent=10000\n"));
+        written.youtubeEnabled = true;
+        written.youtubeClientId = QStringLiteral("x.apps.googleusercontent.com");
+        written.youtubeQuota = 100;
+        const QByteArray text = serializeCoreSettings(written);
+        QVERIFY(text.contains("[youtube]\naktiv=ja\nclient-id=x.apps.googleusercontent.com\nkontingent=100\n"));
+        QVERIFY2(parseCoreSettings(text, defaults, &s, &error), qPrintable(error));
+        QCOMPARE(s, written);
+        // Token und Secret stehen nie in der Datei: keine solche Angabe
+        QVERIFY(!parseCoreSettings("[youtube]\nclient-secret=x\n", defaults, &s, &error));
+        QVERIFY(!parseCoreSettings("[youtube]\ntoken=x\n", defaults, &s, &error));
+    }
+
+    void parseYouTubeInvalid_data()
+    {
+        QTest::addColumn<QByteArray>("text");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("aktiv") << QByteArray("[youtube]\naktiv=1\n") << QStringLiteral("ja oder nein");
+        QTest::newRow("aktiv ohne Client-ID") << QByteArray("[youtube]\naktiv=ja\n") << QStringLiteral("braucht die Client-ID");
+        QTest::newRow("Client-ID Zeichen") << QByteArray("[youtube]\nclient-id=a b\n")
+                                           << QStringLiteral("Client-ID von Google ungültig");
+        QTest::newRow("Client-ID lang") << QByteArray("[youtube]\nclient-id=" + QByteArray(129, 'a') + "\n")
+                                        << QStringLiteral("höchstens 128");
+        QTest::newRow("Kontingent Text") << QByteArray("[youtube]\nkontingent=viel\n") << QStringLiteral("keine ganze Zahl");
+        QTest::newRow("Kontingent klein") << QByteArray("[youtube]\nkontingent=99\n")
+                                          << QStringLiteral("erlaubt sind 100 bis 1000000");
+        QTest::newRow("Kontingent gross") << QByteArray("[youtube]\nkontingent=1000001\n")
+                                          << QStringLiteral("erlaubt sind 100 bis 1000000");
+        QTest::newRow("doppelt") << QByteArray("[youtube]\naktiv=nein\naktiv=nein\n") << QStringLiteral("«aktiv» doppelt");
+        QTest::newRow("unbekannt") << QByteArray("[youtube]\nkanal=x\n") << QStringLiteral("unbekannte Angabe «kanal»");
+    }
+
+    void parseYouTubeInvalid()
+    {
+        QFETCH(QByteArray, text);
+        QFETCH(QString, message);
+        CoreSettings s;
+        QString error;
+        QVERIFY(!parseCoreSettings(text, {8081, QString()}, &s, &error));
+        QVERIFY2(error.contains(message), qPrintable(error));
+    }
+
+    void changeYouTube()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("kern.ini"));
+        int calls = 0;
+        CoreSettingsStore store(path, {8081, QString()}, FakeDetector{QString(), QStringLiteral("keine Route"), &calls});
+        QStringList log;
+        QStringList warnings;
+        store.load(&log, &warnings);
+        QString error;
+        // Einschalten braucht eine Client-ID
+        CoreSettingsChange change;
+        change.youtubeEnabled = true;
+        QVERIFY(!change.isEmpty());
+        QVERIFY(store.checkChange(change).contains(QStringLiteral("braucht die Client-ID")));
+        QVERIFY(!store.change(change, &error));
+        QCOMPARE(store.settings().youtubeEnabled, false);
+        change.youtubeClientId = QStringLiteral("testclient.apps.googleusercontent.com");
+        change.youtubeQuota = 5000;
+        QVERIFY2(store.change(change, &error), qPrintable(error));
+        QCOMPARE(store.settings().youtubeEnabled, true);
+        QCOMPARE(store.settings().youtubeQuota, 5000);
+        QVERIFY(readFile(path).contains("[youtube]\naktiv=ja\nclient-id=testclient.apps.googleusercontent.com\n"
+                                        "kontingent=5000\n"));
+        // Client-ID leeren geht nur, wenn YouTube gleichzeitig aus ist
+        CoreSettingsChange clear;
+        clear.youtubeClientId = QString();
+        QVERIFY(!store.change(clear, &error));
+        clear.youtubeEnabled = false;
+        QVERIFY2(store.change(clear, &error), qPrintable(error));
+        CoreSettingsChange wrong;
+        wrong.youtubeQuota = 50;
+        QVERIFY(!wrong.isEmpty());
+        QVERIFY(!store.change(wrong, &error));
+        QVERIFY2(error.contains(QStringLiteral("Tageskontingent 50 ungültig")), qPrintable(error));
+        QCOMPARE(store.settings().youtubeQuota, 5000);
+    }
+
     // P12b b3: Abschnitt [ton-video]. Ohne Abschnitt: kein Ausgang, Versatz 0 (Dateien von vor P12b).
     void parseAudio()
     {

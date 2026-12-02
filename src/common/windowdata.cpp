@@ -189,9 +189,22 @@ std::optional<SettingsUpdate> settingsUpdateFromForm(const CoreSettings &current
         update.cameraHost = cameraHost;
     if (form.cameraPort != current.cameraPort)
         update.cameraPort = form.cameraPort;
+    // P16 A12
+    const QString youtubeClientId = form.youtubeClientId.trimmed();
+    if (form.youtubeEnabled != current.youtubeEnabled)
+        update.youtubeEnabled = form.youtubeEnabled;
+    if (youtubeClientId != current.youtubeClientId)
+        update.youtubeClientId = youtubeClientId;
+    if (!form.youtubeClientSecret.isEmpty())
+        update.youtubeClientSecret = form.youtubeClientSecret;
+    else if (form.deleteYouTubeClientSecret)
+        update.youtubeClientSecret = QString();
+    if (form.youtubeQuota != current.youtubeQuota)
+        update.youtubeQuota = form.youtubeQuota;
     if (!update.port && !update.homeAddress && !update.obsEnabled && !update.obsHost && !update.obsPort
         && !update.obsPassword && !update.twitchEnabled && !update.twitchClientId && !update.twitchClientSecret
-        && !update.cameraEnabled && !update.cameraHost && !update.cameraPort) {
+        && !update.cameraEnabled && !update.cameraHost && !update.cameraPort && !update.youtubeEnabled
+        && !update.youtubeClientId && !update.youtubeClientSecret && !update.youtubeQuota) {
         if (!form.obsEnabled || !obsInError)
             return std::nullopt;
         update.obsEnabled = form.obsEnabled;
@@ -338,6 +351,95 @@ QString twitchToolTip(ConnectionState state, const std::optional<TwitchStatusInf
     const QString bot = twitchBotProblem(status);
     if (!bot.isEmpty())
         lines.append(bot);
+    return lines.join(QLatin1Char('\n'));
+}
+
+// --- P16 A12: YouTube ----------------------------------------------------------------------------
+
+QString youtubeSecretPlaceholder(const std::optional<SettingsInfo> &info, bool deleting)
+{
+    if (!info)
+        return {};
+    if (deleting)
+        return QStringLiteral("wird mit «OK» gelöscht");
+    return info->youtubeClientSecretSet ? QStringLiteral("gespeichert; leer lassen = behalten")
+                                        : QStringLiteral("kein Secret gespeichert");
+}
+
+TwitchAccountView youtubeAccountView(const std::optional<YouTubeStatusInfo> &status)
+{
+    TwitchAccountView v;
+    if (!status) {
+        v.text = QStringLiteral("–");
+        return v;
+    }
+    if (status->loginPending) {
+        v.loginPending = true;
+        v.userCode = QStringLiteral("Anmeldung im Browser läuft …");
+        v.verificationUri = status->loginPending->authorizationUrl;
+        v.expiresAt = status->loginPending->expiresAt;
+    }
+    QStringList lines;
+    if (status->channelTitle.isEmpty())
+        lines.append(QStringLiteral("nicht angemeldet"));
+    else if (status->accountState == QLatin1String("checking"))
+        lines.append(QStringLiteral("angemeldet als %1, wird geprüft …").arg(status->channelTitle));
+    else
+        lines.append(QStringLiteral("angemeldet als %1").arg(status->channelTitle));
+    if (!status->accountMessage.isEmpty())
+        lines.append(status->accountMessage);
+    v.text = lines.join(QLatin1Char('\n'));
+    // Wie bei Twitch: neu anmelden nur ohne gültige (oder gerade geprüfte) Anmeldung.
+    const bool valid = !status->channelTitle.isEmpty()
+                       && (status->accountState == QLatin1String("ok") || status->accountState == QLatin1String("checking"));
+    v.loginEnabled = status->enabled && !valid;
+    v.logoutEnabled = status->enabled && (!status->channelTitle.isEmpty() || status->accountState != QLatin1String("off"));
+    return v;
+}
+
+QString youtubeLoginRemainingText(const QDateTime &expiresAt, const QDateTime &now)
+{
+    const qint64 seconds = now.secsTo(expiresAt);
+    if (!expiresAt.isValid() || seconds <= 0)
+        return QStringLiteral("Anmeldung abgelaufen, neu anmelden");
+    return QStringLiteral("Gültig noch %1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+}
+
+QString groupedNumber(int value)
+{
+    QString digits = QString::number(qAbs(value));
+    for (qsizetype i = digits.size() - 3; i > 0; i -= 3)
+        digits.insert(i, QChar(0x202F)); // schmales geschütztes Leerzeichen
+    return value < 0 ? QStringLiteral("-") + digits : digits;
+}
+
+QString youtubeStatusText(const std::optional<YouTubeStatusInfo> &status)
+{
+    if (!status)
+        return {};
+    if (!status->enabled)
+        return QStringLiteral("Kern ohne Anbindung an YouTube gebaut.");
+    QStringList lines;
+    const QString chatMessage = status->chatMessage;
+    if (status->chatState == QLatin1String("live")) {
+        lines.append(status->broadcastTitle.isEmpty() ? QStringLiteral("Live-Chat verbunden")
+                                                      : QStringLiteral("Live-Chat verbunden: «%1»").arg(status->broadcastTitle));
+    } else if (status->chatState == QLatin1String("searching")) {
+        lines.append(QStringLiteral("Live-Chat: kein aktiver Stream"));
+    } else if (status->chatState == QLatin1String("no_login")) {
+        lines.append(QStringLiteral("Live-Chat: nicht angemeldet"));
+    } else if (status->chatState == QLatin1String("quota_stop")) {
+        lines.append(status->quotaResetAt.isValid()
+                         ? QStringLiteral("Kontingent fast aufgebraucht, Abfragen angehalten bis %1")
+                               .arg(status->quotaResetAt.toLocalTime().toString(QStringLiteral("HH:mm")))
+                         : QStringLiteral("Kontingent fast aufgebraucht, Abfragen angehalten"));
+    } else if (status->chatState == QLatin1String("error")) {
+        lines.append(chatMessage.isEmpty() ? QStringLiteral("Live-Chat: Fehler") : QStringLiteral("Live-Chat: %1").arg(chatMessage));
+    } else {
+        lines.append(QStringLiteral("Live-Chat: aus"));
+    }
+    lines.append(QStringLiteral("Kontingent heute: %1 von %2")
+                     .arg(groupedNumber(status->quotaUsed), groupedNumber(status->quotaLimit)));
     return lines.join(QLatin1Char('\n'));
 }
 

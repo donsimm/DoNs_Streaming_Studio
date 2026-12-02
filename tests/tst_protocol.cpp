@@ -665,6 +665,53 @@ private slots:
                                            &parsed, &error));
     }
 
+    // P16 A12: youtube_status und youtube_login_*
+    void youtubeMessages()
+    {
+        YouTubeStatusInfo info;
+        info.enabled = true;
+        info.accountState = QStringLiteral("ok");
+        info.channelId = QStringLiteral("UCtest");
+        info.channelTitle = QStringLiteral("Testkanal");
+        info.loginPending = YouTubeLoginPending{QStringLiteral("http://127.0.0.1:1/o/oauth2/v2/auth?state=x"),
+                                                QDateTime(QDate(2026, 12, 2), QTime(10, 5), QTimeZone::UTC)};
+        info.chatState = QStringLiteral("live");
+        info.broadcastTitle = QStringLiteral("Test-Stream");
+        info.quotaUsed = 1240;
+        info.quotaStopAt = 9500;
+        info.quotaResetAt = QDateTime(QDate(2026, 12, 3), QTime(8, 0), QTimeZone::UTC);
+        const QJsonObject o = youtubeStatusMessage(info);
+        YouTubeStatusInfo back;
+        QString error;
+        QVERIFY2(parseYouTubeStatus(o, &back, &error), qPrintable(error));
+        QCOMPARE(back, info);
+        // Ohne YouTube im Kern: leere Felder als null
+        YouTubeStatusInfo off;
+        off.accountMessage = QStringLiteral("Kern ohne Anbindung an YouTube gebaut");
+        QVERIFY2(parseYouTubeStatus(youtubeStatusMessage(off), &back, &error), qPrintable(error));
+        QCOMPARE(back, off);
+        QCOMPARE(youtubeStatusMessage(off).value(QStringLiteral("quota")).toObject().value(QStringLiteral("reset_at")),
+                 QJsonValue(QJsonValue::Null));
+        QJsonObject bad = o;
+        bad.insert(QStringLiteral("chat"), QJsonObject{{QStringLiteral("state"), QStringLiteral("unbekannt")}});
+        QVERIFY(!parseYouTubeStatus(bad, &back, &error));
+        bad = o;
+        QJsonObject account = bad.value(QStringLiteral("account")).toObject();
+        account.insert(QStringLiteral("state"), QStringLiteral("nein"));
+        bad.insert(QStringLiteral("account"), account);
+        QVERIFY(!parseYouTubeStatus(bad, &back, &error));
+        bad = o;
+        bad.remove(QStringLiteral("quota"));
+        QVERIFY(!parseYouTubeStatus(bad, &back, &error));
+
+        qint64 id = 0;
+        const QJsonObject request = youtubeRequestMessage(msg::kYouTubeLoginStart, 42);
+        QCOMPARE(messageType(request), QStringLiteral("youtube_login_start"));
+        QVERIFY2(parseYouTubeRequest(request, &id, &error), qPrintable(error));
+        QCOMPARE(id, 42);
+        QVERIFY(!parseYouTubeRequest(QJsonObject{{QStringLiteral("type"), QStringLiteral("youtube_logout")}}, &id, &error));
+    }
+
     // P10-vor: Einstellungen des Kerns
     void settingsMessages()
     {
@@ -679,7 +726,11 @@ private slots:
                                 "\"port_max\":32767,\"port_min\":1024,\"settings_error\":null,"
                                 // P13
                                 "\"twitch_client_id\":\"\",\"twitch_client_secret_set\":false,\"twitch_enabled\":false,"
-                                "\"type\":\"settings\"}\n")
+                                "\"type\":\"settings\","
+                                // P16 A12
+                                "\"youtube_client_id\":\"\",\"youtube_client_secret_set\":false,"
+                                "\"youtube_enabled\":false,\"youtube_quota\":10000,\"youtube_quota_max\":1000000,"
+                                "\"youtube_quota_min\":100}\n")
                      .insert(1, QStringLiteral("\"audio_offset_max_ms\":500,\"audio_offset_min_ms\":-500,"
                                                "\"audio_routes\":{\"aktionen\":{\"offset_ms\":0,\"output\":\"\"},"
                                                "\"video\":{\"offset_ms\":0,\"output\":\"\"}},")));
@@ -779,6 +830,42 @@ private slots:
         QJsonObject badUpdate = settingsUpdateMessage(cameraUpdate);
         badUpdate.insert(QStringLiteral("camera_port"), QStringLiteral("8093"));
         QVERIFY(!parseSettingsUpdate(badUpdate, &cameraParsed, &error));
+
+        // P16 A12: YouTube; das Secret geht nur hinein, zurück kommt «gesetzt»
+        SettingsInfo youtube = info;
+        youtube.settings.youtubeEnabled = true;
+        youtube.settings.youtubeClientId = QStringLiteral("123-abc.apps.googleusercontent.com");
+        youtube.settings.youtubeQuota = 20000;
+        youtube.youtubeClientSecretSet = true;
+        QVERIFY2(parseSettings(settingsMessage(youtube), &back, &error), qPrintable(error));
+        QCOMPARE(back, youtube);
+        for (const QString &field :
+             {QStringLiteral("youtube_enabled"), QStringLiteral("youtube_client_id"), QStringLiteral("youtube_client_secret_set"),
+              QStringLiteral("youtube_quota"), QStringLiteral("youtube_quota_min"), QStringLiteral("youtube_quota_max")}) {
+            bad = o;
+            bad.remove(field);
+            QVERIFY2(!parseSettings(bad, &back, &error), qPrintable(field));
+        }
+        bad = o;
+        bad.insert(QStringLiteral("youtube_quota_min"), 2000000);
+        QVERIFY(!parseSettings(bad, &back, &error));
+        SettingsUpdate youtubeUpdate;
+        youtubeUpdate.requestId = 10;
+        youtubeUpdate.youtubeEnabled = true;
+        youtubeUpdate.youtubeClientId = QStringLiteral("abc.apps.googleusercontent.com");
+        youtubeUpdate.youtubeClientSecret = QStringLiteral("geheim");
+        youtubeUpdate.youtubeQuota = 5000;
+        SettingsUpdate youtubeParsed;
+        QVERIFY2(parseSettingsUpdate(settingsUpdateMessage(youtubeUpdate), &youtubeParsed, &error), qPrintable(error));
+        QCOMPARE(youtubeParsed, youtubeUpdate);
+        youtubeUpdate = SettingsUpdate();
+        youtubeUpdate.requestId = 11;
+        youtubeUpdate.youtubeClientSecret = QString(); // löschen
+        QVERIFY2(parseSettingsUpdate(settingsUpdateMessage(youtubeUpdate), &youtubeParsed, &error), qPrintable(error));
+        QCOMPARE(youtubeParsed, youtubeUpdate);
+        badUpdate = settingsUpdateMessage(youtubeUpdate);
+        badUpdate.insert(QStringLiteral("youtube_quota"), QStringLiteral("5000"));
+        QVERIFY(!parseSettingsUpdate(badUpdate, &youtubeParsed, &error));
 
         SettingsUpdate update;
         update.requestId = 7;

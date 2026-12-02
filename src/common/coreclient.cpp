@@ -195,6 +195,16 @@ qint64 CoreClient::sendTwitchAccountRequest(const char *type, const QString &acc
     return id;
 }
 
+qint64 CoreClient::sendYouTubeRequest(const char *type)
+{
+    if (!m_connected)
+        return 0;
+    const qint64 id = m_nextRequestId++;
+    m_youtubeRequests.insert(id);
+    send(youtubeRequestMessage(type, id));
+    return id;
+}
+
 qint64 CoreClient::callCamera(CameraCall call)
 {
     if (!m_connected)
@@ -651,6 +661,14 @@ void CoreClient::handleMessage(const QJsonObject &message)
         }
         m_twitchStatus = info;
         emit twitchStatusChanged();
+    } else if (type == QLatin1String(msg::kYouTubeStatus)) { // P16 A12
+        YouTubeStatusInfo info;
+        if (!parseYouTubeStatus(message, &info, &error)) {
+            qWarning("Kern: youtube_status ungültig: %s", qPrintable(error));
+            return;
+        }
+        m_youtubeStatus = info;
+        emit youtubeStatusChanged();
     } else if (type == QLatin1String(msg::kCameraService)) {
         CameraServiceInfo info;
         if (!parseCameraService(message, &info, &error)) {
@@ -788,6 +806,10 @@ void CoreClient::handleMessage(const QJsonObject &message)
             emit twitchRequestFinished(result);
             return;
         }
+        if (m_youtubeRequests.remove(result.requestId)) {
+            emit youtubeRequestFinished(result);
+            return;
+        }
         // Abweisung eigener Abfragen (z. B. actions_unavailable): nicht ans Fenster, das sie nicht
         // geschickt hat; den Zustand zeigt actions_status.
         if (result.requestId != 0 && result.requestId == m_variablesRequest) {
@@ -881,6 +903,7 @@ void CoreClient::clearData()
     m_settingsRequests.clear();
     m_obsRequests.clear();
     m_twitchRequests.clear();
+    m_youtubeRequests.clear();
     m_cameraCalls.clear();
     const bool hadImports = !m_importNames.isEmpty();
     m_importNames.clear();
@@ -910,6 +933,10 @@ void CoreClient::clearData()
     if (m_twitchStatus) {
         m_twitchStatus.reset();
         emit twitchStatusChanged();
+    }
+    if (m_youtubeStatus) {
+        m_youtubeStatus.reset();
+        emit youtubeStatusChanged();
     }
     if (m_cameraService) {
         m_cameraService.reset();

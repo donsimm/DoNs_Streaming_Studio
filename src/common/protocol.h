@@ -61,7 +61,9 @@ namespace dss {
 //   cameraprotocol.h; settings und update_settings mit camera_*)
 // 20 seit P16 G2: Overlays im Format 6 (Arten chat und background), add_chat_source und
 //   add_background_source
-// 21 seit P16 A5: Chat-Quelle (overlay_chat); seit A8 changes.chat in update_source
+// 21 seit P16 A5: Chat-Quelle (overlay_chat); seit A8 changes.chat in update_source; seit A12
+//   YouTube (youtube_status, youtube_login_start, youtube_login_cancel, youtube_logout; settings und
+//   update_settings mit youtube_*)
 // (Begründung: docs/08-kern-schnittstelle.md, «Version»).
 inline constexpr int kProtocolVersion = 21;
 // Längste erlaubte Zeile (ohne Zeilenende). Längere Zeilen beenden die Verbindung.
@@ -150,6 +152,11 @@ inline constexpr char kTwitchStatus[] = "twitch_status";
 inline constexpr char kTwitchLoginStart[] = "twitch_login_start";
 inline constexpr char kTwitchLoginCancel[] = "twitch_login_cancel";
 inline constexpr char kTwitchLogout[] = "twitch_logout";
+// P16 A12: Anbindung an YouTube
+inline constexpr char kYouTubeStatus[] = "youtube_status";
+inline constexpr char kYouTubeLoginStart[] = "youtube_login_start";
+inline constexpr char kYouTubeLoginCancel[] = "youtube_login_cancel";
+inline constexpr char kYouTubeLogout[] = "youtube_logout";
 } // namespace msg
 
 // Alle Typen von Änderungen (Fenster → Kern), in der Reihenfolge von docs/08.
@@ -367,6 +374,10 @@ struct SettingsInfo
     int audioOffsetMaxMs = kAudioOffsetMaxMs;
     // P13: nur, ob ein Client Secret von Twitch gespeichert ist, nie das Secret (Regel 12).
     bool twitchClientSecretSet = false;
+    // P16 A: nur, ob ein Client Secret von Google gespeichert ist (Regel 12); Bereich des Kontingents.
+    bool youtubeClientSecretSet = false;
+    int youtubeQuotaMin = kYouTubeQuotaMin;
+    int youtubeQuotaMax = kYouTubeQuotaMax;
 
     bool operator==(const SettingsInfo &) const = default;
 };
@@ -398,6 +409,11 @@ struct SettingsUpdate
     std::optional<bool> cameraEnabled = {};
     std::optional<QString> cameraHost = {};
     std::optional<int> cameraPort = {};
+    // P16 A: Anbindung an YouTube (Abschnitt [youtube]); youtubeClientSecret wie twitchClientSecret.
+    std::optional<bool> youtubeEnabled = {};
+    std::optional<QString> youtubeClientId = {};
+    std::optional<QString> youtubeClientSecret = {};
+    std::optional<int> youtubeQuota = {};
 
     bool operator==(const SettingsUpdate &) const = default;
 };
@@ -724,5 +740,49 @@ QJsonObject chatSourceToJson(const ChatSourceInfo &info, bool withImages);
 // overlay_chat: alle Chat-Quellen aller Overlays, nach hello und bei jeder Änderung an alle.
 QJsonObject overlayChatMessage(const QList<ChatSourceInfo> &sources);
 bool parseOverlayChat(const QJsonObject &message, QList<ChatSourceInfo> *sources, QString *error);
+
+// --- P16 A12: YouTube (Version 21), docs/08-kern-schnittstelle.md, «YouTube» ---
+
+// youtube_status: Einzelheiten der Anbindung an YouTube, nach hello und nach jeder Änderung an alle.
+// Der Zustand für den Knopf steht in connections.youtube. Ohne Token; die Adresse der Zustimmung
+// (mit state) nur während einer Anmeldung, das Fenster öffnet sie im Browser.
+struct YouTubeLoginPending
+{
+    QString authorizationUrl;
+    QDateTime expiresAt; // UTC
+
+    bool operator==(const YouTubeLoginPending &) const = default;
+};
+QStringList youtubeAccountStates(); // off, checking, ok, expired, error (wie twitchAccountStates)
+QStringList youtubeChatStates();    // off, no_login, searching, live, quota_stop, error
+struct YouTubeStatusInfo
+{
+    bool enabled = false; // false: Kern ohne YouTube gebaut (Schalter DSS_CORE_YOUTUBE)
+    // Konto
+    QString accountState = QStringLiteral("off");
+    QString accountMessage; // auf Deutsch; leer, wenn alles gut
+    QString channelId;
+    QString channelTitle;
+    std::optional<YouTubeLoginPending> loginPending;
+    // Live-Chat
+    QString chatState = QStringLiteral("off");
+    QString chatMessage;
+    QString broadcastTitle; // leer ohne aktiven Stream
+    // Kontingent des Tages von Google (Pazifikzeit)
+    int quotaUsed = 0;
+    int quotaLimit = kYouTubeQuotaDefault;
+    int quotaStopAt = 0;      // ab hier hält der Kern an (95 %)
+    bool quotaStopped = false;
+    QDateTime quotaResetAt;   // nächster Tageswechsel, UTC; ungültig ohne YouTube
+
+    bool operator==(const YouTubeStatusInfo &) const = default;
+};
+QJsonObject youtubeStatusMessage(const YouTubeStatusInfo &info);
+bool parseYouTubeStatus(const QJsonObject &message, YouTubeStatusInfo *info, QString *error);
+
+// youtube_login_start, youtube_login_cancel, youtube_logout: nur request_id (ein Konto). Antwort
+// change_result (ok false, code rejected: YouTube aus oder nicht gebaut).
+QJsonObject youtubeRequestMessage(const char *type, qint64 requestId);
+bool parseYouTubeRequest(const QJsonObject &message, qint64 *requestId, QString *error);
 
 } // namespace dss

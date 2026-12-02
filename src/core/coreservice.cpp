@@ -445,6 +445,7 @@ void CoreService::handleMessage(QLocalSocket *socket, Client &client, const QJso
         send(socket, obsStatusMessage());
         send(socket, obsSourcesMessage());
         send(socket, twitchStatusMessage());
+        send(socket, youtubeStatusMessage()); // P16 A12
         send(socket, audioOutputsMessage());
         send(socket, cameraServiceMessage()); // P15 d2
         send(socket, dss::overlayLiveMessage(m_live->all())); // P14 d
@@ -502,6 +503,9 @@ void CoreService::handleMessage(QLocalSocket *socket, Client &client, const QJso
     } else if (type == QLatin1String(dss::msg::kTwitchLoginStart) || type == QLatin1String(dss::msg::kTwitchLoginCancel)
                || type == QLatin1String(dss::msg::kTwitchLogout)) {
         handleTwitchRequest(socket, message);
+    } else if (type == QLatin1String(dss::msg::kYouTubeLoginStart) || type == QLatin1String(dss::msg::kYouTubeLoginCancel)
+               || type == QLatin1String(dss::msg::kYouTubeLogout)) {
+        handleYouTubeRequest(socket, message); // P16 A12
     } else if (type == QLatin1String(dss::msg::kGetOverlayList)) {
         send(socket, listMessage());
     } else if (type == QLatin1String(dss::msg::kGetMediaList)) {
@@ -1224,6 +1228,7 @@ QJsonObject CoreService::settingsMessage() const
 #if DSS_CORE_TWITCH
     info.twitchClientSecretSet = m_twitch && m_twitch->clientSecretSet();
 #endif
+    info.youtubeClientSecretSet = youtubeClientSecretSet(); // P16 A12
     return dss::settingsMessage(info);
 }
 
@@ -1251,9 +1256,14 @@ void CoreService::handleSettingsUpdate(QLocalSocket *socket, const QJsonObject &
     const dss::CoreSettingsChange change{update.port,          update.homeAddress,    update.obsEnabled,
                                          update.obsHost,       update.obsPort,        update.audioRoutes,
                                          update.twitchEnabled, update.twitchClientId, update.cameraEnabled,
-                                         update.cameraHost,    update.cameraPort};
+                                         update.cameraHost,    update.cameraPort,     update.youtubeEnabled,
+                                         update.youtubeClientId, update.youtubeQuota};
     if (update.twitchClientSecret && !m_twitch) {
         reject(QStringLiteral("Der Kern kann das Client Secret nicht ablegen (ohne Twitch gebaut)."));
+        return;
+    }
+    if (update.youtubeClientSecret && !m_youtube) { // P16 A12
+        reject(QStringLiteral("Der Kern kann das Client Secret von Google nicht ablegen (ohne YouTube gebaut)."));
         return;
     }
     if (!change.isEmpty()) {
@@ -1314,7 +1324,7 @@ void CoreService::writeTwitchSecret(QLocalSocket *socket, const dss::SettingsUpd
                 reject(socket, update.requestId, error);
                 return;
             }
-            finishSettingsUpdate(socket, update, passwordChanged, true);
+            writeYouTubeSecret(socket, update, passwordChanged, true); // P16 A12
             return;
         }
         // systemd-creds läuft als eigener Prozess: Die Antwort kommt später.
@@ -1327,12 +1337,12 @@ void CoreService::writeTwitchSecret(QLocalSocket *socket, const dss::SettingsUpd
                                             reject(connected, update.requestId, failure);
                                             return;
                                         }
-                                        finishSettingsUpdate(connected, update, passwordChanged, true);
+                                        writeYouTubeSecret(connected, update, passwordChanged, true); // P16 A12
                                     });
         return;
     }
 #endif
-    finishSettingsUpdate(socket, update, passwordChanged);
+    writeYouTubeSecret(socket, update, passwordChanged, false); // P16 A12
 }
 
 void CoreService::finishSettingsUpdate(QLocalSocket *socket, const dss::SettingsUpdate &update,
@@ -1345,7 +1355,8 @@ void CoreService::finishSettingsUpdate(QLocalSocket *socket, const dss::Settings
     const dss::CoreSettingsChange change{update.port,          update.homeAddress,    update.obsEnabled,
                                          update.obsHost,       update.obsPort,        update.audioRoutes,
                                          update.twitchEnabled, update.twitchClientId, update.cameraEnabled,
-                                         update.cameraHost,    update.cameraPort};
+                                         update.cameraHost,    update.cameraPort,     update.youtubeEnabled,
+                                         update.youtubeClientId, update.youtubeQuota};
     const dss::CoreSettings before = m_settings->settings();
     QString error;
     if (!change.isEmpty() && !m_settings->change(change, &error)) {
@@ -1356,11 +1367,12 @@ void CoreService::finishSettingsUpdate(QLocalSocket *socket, const dss::Settings
     if (!(m_settings->settings() == before))
         settingsApplied();
     else if (passwordChanged || secretChanged)
-        broadcast(settingsMessage()); // obs_password_set, twitch_client_secret_set
+        broadcast(settingsMessage()); // obs_password_set, twitch_client_secret_set, youtube_client_secret_set
     // Auch bei gleichen Werten: «OK» im Dialog versucht es nach 4009, 4010, 4011 wieder (Plan 1.7).
     applyObsSettings(passwordChanged);
     applyTwitchSettings();
     applyCameraSettings();
+    applyYouTubeSettings(); // P16 A12
     // P12b b3: ebenso ein durch eine fremde Verbindung gesperrter Ausgang
     if (!update.audioRoutes.isEmpty())
         applyAudioSettings();
@@ -1390,6 +1402,7 @@ void CoreService::handleSettingsReset(QLocalSocket *socket, const QJsonObject &m
     applyObsSettings();
     applyTwitchSettings();
     applyCameraSettings();
+    applyYouTubeSettings(); // P16 A12
     applyAudioSettings();
     send(socket, dss::changeResultMessage(
                      {requestId, true, QUuid(), QString(), QString(),
@@ -1410,6 +1423,8 @@ void CoreService::settingsApplied()
           after.twitchClientId.isEmpty() ? "leer" : "gesetzt");
     qInfo("Einstellungen Kamera-Dienst: %s",
           after.cameraEnabled ? qPrintable(QStringLiteral("%1:%2").arg(after.cameraHost).arg(after.cameraPort)) : "aus");
+    qInfo("Einstellungen YouTube: %s, Client-ID %s, Kontingent %d", after.youtubeEnabled ? "ein" : "aus",
+          after.youtubeClientId.isEmpty() ? "leer" : "gesetzt", after.youtubeQuota);
     broadcast(settingsMessage());
     updateBrowserSources();
     updateObsSources();

@@ -1159,6 +1159,13 @@ QJsonObject settingsMessage(const SettingsInfo &info)
     o.insert(QStringLiteral("camera_enabled"), info.settings.cameraEnabled);
     o.insert(QStringLiteral("camera_host"), info.settings.cameraHost);
     o.insert(QStringLiteral("camera_port"), info.settings.cameraPort);
+    // P16 A
+    o.insert(QStringLiteral("youtube_enabled"), info.settings.youtubeEnabled);
+    o.insert(QStringLiteral("youtube_client_id"), info.settings.youtubeClientId);
+    o.insert(QStringLiteral("youtube_client_secret_set"), info.youtubeClientSecretSet);
+    o.insert(QStringLiteral("youtube_quota"), info.settings.youtubeQuota);
+    o.insert(QStringLiteral("youtube_quota_min"), info.youtubeQuotaMin);
+    o.insert(QStringLiteral("youtube_quota_max"), info.youtubeQuotaMax);
     return o;
 }
 
@@ -1182,6 +1189,19 @@ bool parseSettings(const QJsonObject &message, SettingsInfo *info, QString *erro
         || !requireString(message, QStringLiteral("camera_host"), &i.settings.cameraHost, error)
         || !requireIntField(message, QStringLiteral("camera_port"), 0, maxPort, &i.settings.cameraPort, error))
         return false;
+    // P16 A
+    constexpr int quotaMax = std::numeric_limits<int>::max();
+    if (!requireBool(message, QStringLiteral("youtube_enabled"), &i.settings.youtubeEnabled, error)
+        || !requireString(message, QStringLiteral("youtube_client_id"), &i.settings.youtubeClientId, error)
+        || !requireBool(message, QStringLiteral("youtube_client_secret_set"), &i.youtubeClientSecretSet, error)
+        || !requireIntField(message, QStringLiteral("youtube_quota"), 0, quotaMax, &i.settings.youtubeQuota, error)
+        || !requireIntField(message, QStringLiteral("youtube_quota_min"), 0, quotaMax, &i.youtubeQuotaMin, error)
+        || !requireIntField(message, QStringLiteral("youtube_quota_max"), 0, quotaMax, &i.youtubeQuotaMax, error))
+        return false;
+    if (i.youtubeQuotaMin > i.youtubeQuotaMax) {
+        *error = QStringLiteral("youtube_quota_min grösser als youtube_quota_max");
+        return false;
+    }
     const QJsonValue e = message.value(QStringLiteral("settings_error"));
     if (e.isString()) {
         i.error = e.toString();
@@ -1254,6 +1274,15 @@ QJsonObject settingsUpdateMessage(const SettingsUpdate &update)
         o.insert(QStringLiteral("camera_host"), *update.cameraHost);
     if (update.cameraPort)
         o.insert(QStringLiteral("camera_port"), *update.cameraPort);
+    // P16 A
+    if (update.youtubeEnabled)
+        o.insert(QStringLiteral("youtube_enabled"), *update.youtubeEnabled);
+    if (update.youtubeClientId)
+        o.insert(QStringLiteral("youtube_client_id"), *update.youtubeClientId);
+    if (update.youtubeClientSecret)
+        o.insert(QStringLiteral("youtube_client_secret"), *update.youtubeClientSecret);
+    if (update.youtubeQuota)
+        o.insert(QStringLiteral("youtube_quota"), *update.youtubeQuota);
     if (!update.audioRoutes.isEmpty()) {
         QJsonObject routes;
         for (auto it = update.audioRoutes.constBegin(); it != update.audioRoutes.constEnd(); ++it) {
@@ -1361,6 +1390,30 @@ bool parseSettingsUpdate(const QJsonObject &message, SettingsUpdate *update, QSt
             return false;
         u.cameraPort = port;
     }
+    // P16 A
+    if (message.contains(QStringLiteral("youtube_enabled"))) {
+        bool enabled = false;
+        if (!requireBool(message, QStringLiteral("youtube_enabled"), &enabled, error))
+            return false;
+        u.youtubeEnabled = enabled;
+    }
+    for (const auto &[key, target] : {std::pair{QStringLiteral("youtube_client_id"), &u.youtubeClientId},
+                                      std::pair{QStringLiteral("youtube_client_secret"), &u.youtubeClientSecret}}) {
+        if (!message.contains(key))
+            continue;
+        QString value;
+        if (!requireString(message, key, &value, error))
+            return false;
+        *target = value;
+    }
+    if (message.contains(QStringLiteral("youtube_quota"))) {
+        int quota = 0;
+        // Bereich prüft der Kern (validateYouTubeQuota)
+        if (!requireIntField(message, QStringLiteral("youtube_quota"), std::numeric_limits<int>::min(),
+                             std::numeric_limits<int>::max(), &quota, error))
+            return false;
+        u.youtubeQuota = quota;
+    }
     // P12b b3: je Zweck ein Objekt mit output und/oder offset_ms (mindestens eines)
     if (message.contains(QStringLiteral("audio_routes"))) {
         const QJsonValue routes = message.value(QStringLiteral("audio_routes"));
@@ -1394,7 +1447,8 @@ bool parseSettingsUpdate(const QJsonObject &message, SettingsUpdate *update, QSt
     }
     if (!u.port && !u.homeAddress && !u.obsEnabled && !u.obsHost && !u.obsPort && !u.obsPassword
         && u.audioRoutes.isEmpty() && !u.twitchEnabled && !u.twitchClientId && !u.twitchClientSecret
-        && !u.cameraEnabled && !u.cameraHost && !u.cameraPort) {
+        && !u.cameraEnabled && !u.cameraHost && !u.cameraPort && !u.youtubeEnabled && !u.youtubeClientId
+        && !u.youtubeClientSecret && !u.youtubeQuota) {
         *error = QStringLiteral("update_settings ohne Wert");
         return false;
     }
@@ -2424,6 +2478,127 @@ bool parseOverlayChat(const QJsonObject &message, QList<ChatSourceInfo> *sources
     }
     *sources = result;
     return true;
+}
+
+// --- P16 A12: YouTube ----------------------------------------------------------------------------
+
+QStringList youtubeAccountStates()
+{
+    return twitchAccountStates();
+}
+
+QStringList youtubeChatStates()
+{
+    return {QStringLiteral("off"),  QStringLiteral("no_login"),   QStringLiteral("searching"),
+            QStringLiteral("live"), QStringLiteral("quota_stop"), QStringLiteral("error")};
+}
+
+QJsonObject youtubeStatusMessage(const YouTubeStatusInfo &info)
+{
+    QJsonObject o = typed(msg::kYouTubeStatus);
+    o.insert(QStringLiteral("enabled"), info.enabled);
+    QJsonObject account{{QStringLiteral("state"), info.accountState},
+                        {QStringLiteral("message"), optionalText(info.accountMessage)},
+                        {QStringLiteral("channel_id"), optionalText(info.channelId)},
+                        {QStringLiteral("channel_title"), optionalText(info.channelTitle)}};
+    if (info.loginPending)
+        account.insert(QStringLiteral("login_pending"),
+                       QJsonObject{{QStringLiteral("authorization_url"), info.loginPending->authorizationUrl},
+                                   {QStringLiteral("expires_at"), info.loginPending->expiresAt.toUTC().toString(Qt::ISODate)}});
+    else
+        account.insert(QStringLiteral("login_pending"), QJsonValue(QJsonValue::Null));
+    o.insert(QStringLiteral("account"), account);
+    o.insert(QStringLiteral("chat"), QJsonObject{{QStringLiteral("state"), info.chatState},
+                                                 {QStringLiteral("message"), optionalText(info.chatMessage)},
+                                                 {QStringLiteral("broadcast_title"), optionalText(info.broadcastTitle)}});
+    o.insert(QStringLiteral("quota"),
+             QJsonObject{{QStringLiteral("used"), info.quotaUsed},
+                         {QStringLiteral("limit"), info.quotaLimit},
+                         {QStringLiteral("stop_at"), info.quotaStopAt},
+                         {QStringLiteral("stopped"), info.quotaStopped},
+                         {QStringLiteral("reset_at"), info.quotaResetAt.isValid()
+                                                          ? QJsonValue(info.quotaResetAt.toUTC().toString(Qt::ISODate))
+                                                          : QJsonValue(QJsonValue::Null)}});
+    return o;
+}
+
+bool parseYouTubeStatus(const QJsonObject &message, YouTubeStatusInfo *info, QString *error)
+{
+    YouTubeStatusInfo i;
+    if (!requireBool(message, QStringLiteral("enabled"), &i.enabled, error))
+        return false;
+    const QJsonValue accountValue = message.value(QStringLiteral("account"));
+    const QJsonValue chatValue = message.value(QStringLiteral("chat"));
+    const QJsonValue quotaValue = message.value(QStringLiteral("quota"));
+    if (!accountValue.isObject() || !chatValue.isObject() || !quotaValue.isObject()) {
+        *error = QStringLiteral("Felder account, chat und quota müssen Objekte sein");
+        return false;
+    }
+    const QJsonObject account = accountValue.toObject();
+    const QJsonObject chat = chatValue.toObject();
+    const QJsonObject quota = quotaValue.toObject();
+    constexpr int intMax = std::numeric_limits<int>::max();
+    if (!requireString(account, QStringLiteral("state"), &i.accountState, error)
+        || !optionalTextField(account, QStringLiteral("message"), &i.accountMessage, error)
+        || !optionalTextField(account, QStringLiteral("channel_id"), &i.channelId, error)
+        || !optionalTextField(account, QStringLiteral("channel_title"), &i.channelTitle, error)
+        || !requireString(chat, QStringLiteral("state"), &i.chatState, error)
+        || !optionalTextField(chat, QStringLiteral("message"), &i.chatMessage, error)
+        || !optionalTextField(chat, QStringLiteral("broadcast_title"), &i.broadcastTitle, error)
+        || !requireIntField(quota, QStringLiteral("used"), 0, intMax, &i.quotaUsed, error)
+        || !requireIntField(quota, QStringLiteral("limit"), 0, intMax, &i.quotaLimit, error)
+        || !requireIntField(quota, QStringLiteral("stop_at"), 0, intMax, &i.quotaStopAt, error)
+        || !requireBool(quota, QStringLiteral("stopped"), &i.quotaStopped, error))
+        return false;
+    if (!youtubeAccountStates().contains(i.accountState)) {
+        *error = QStringLiteral("account.state «%1» unbekannt").arg(i.accountState);
+        return false;
+    }
+    if (!youtubeChatStates().contains(i.chatState)) {
+        *error = QStringLiteral("chat.state «%1» unbekannt").arg(i.chatState);
+        return false;
+    }
+    QString resetAt;
+    if (!optionalTextField(quota, QStringLiteral("reset_at"), &resetAt, error))
+        return false;
+    if (!resetAt.isEmpty()) {
+        i.quotaResetAt = QDateTime::fromString(resetAt, Qt::ISODate).toUTC();
+        if (!i.quotaResetAt.isValid()) {
+            *error = QStringLiteral("quota.reset_at ungültig");
+            return false;
+        }
+    }
+    const QJsonValue pending = account.value(QStringLiteral("login_pending"));
+    if (pending.isObject()) {
+        YouTubeLoginPending p;
+        QString expires;
+        if (!requireString(pending.toObject(), QStringLiteral("authorization_url"), &p.authorizationUrl, error)
+            || !requireString(pending.toObject(), QStringLiteral("expires_at"), &expires, error))
+            return false;
+        p.expiresAt = QDateTime::fromString(expires, Qt::ISODate).toUTC();
+        if (!p.expiresAt.isValid()) {
+            *error = QStringLiteral("account.login_pending.expires_at ungültig");
+            return false;
+        }
+        i.loginPending = p;
+    } else if (!pending.isNull()) {
+        *error = QStringLiteral("account.login_pending fehlt oder ist weder Objekt noch null");
+        return false;
+    }
+    *info = i;
+    return true;
+}
+
+QJsonObject youtubeRequestMessage(const char *type, qint64 requestId)
+{
+    QJsonObject o = typed(type);
+    o.insert(QStringLiteral("request_id"), double(requestId));
+    return o;
+}
+
+bool parseYouTubeRequest(const QJsonObject &message, qint64 *requestId, QString *error)
+{
+    return requireInt(message, QStringLiteral("request_id"), 0, qint64(1) << 53, requestId, error);
 }
 
 } // namespace dss

@@ -32,6 +32,9 @@
 #include "twitchchat.h"
 #include "twitchservice.h"
 #endif
+#if DSS_CORE_YOUTUBE
+#include "youtubecore.h"
+#endif
 #if DSS_CORE_CAMERA
 #include "cameraactions.h"
 #include "cameraserviceclient.h"
@@ -205,6 +208,16 @@ int main(int argc, char *argv[])
         QStringLiteral("ADRESSE"));
     parser.addOption(twitchTestServerOption);
 #endif
+#if DSS_CORE_YOUTUBE
+    // P16 A12 (Plan 6): Testserver statt accounts.google.com, oauth2.googleapis.com und
+    // www.googleapis.com; nur http://127.0.0.1:PORT wie bei Twitch.
+    const QCommandLineOption youtubeTestServerOption(
+        QStringLiteral("youtube-testserver"),
+        QStringLiteral("Adressen von Google (YouTube) durch einen Testserver ersetzen, nur http://127.0.0.1:PORT "
+                       "(für Tests)."),
+        QStringLiteral("ADRESSE"));
+    parser.addOption(youtubeTestServerOption);
+#endif
     // P16 A3: Testserver statt aller Emote- und GIF-Server (EmoteEndpoints::testServer)
     const QCommandLineOption emoteTestServerOption(
         QStringLiteral("emote-testserver"),
@@ -243,6 +256,18 @@ int main(int argc, char *argv[])
             return kExitError;
         }
         qWarning("Twitch: Testserver %s statt Twitch (--twitch-testserver)", qPrintable(twitchTestServer->toString()));
+    }
+#endif
+#if DSS_CORE_YOUTUBE
+    std::optional<QUrl> youtubeTestServer;
+    if (parser.isSet(youtubeTestServerOption)) {
+        youtubeTestServer = testServerUrl(parser.value(youtubeTestServerOption));
+        if (!youtubeTestServer) {
+            qCritical("Kern startet nicht: --youtube-testserver %s ungültig, erlaubt ist nur http://127.0.0.1:PORT",
+                      qPrintable(parser.value(youtubeTestServerOption)));
+            return kExitError;
+        }
+        qWarning("YouTube: Testserver %s statt Google (--youtube-testserver)", qPrintable(youtubeTestServer->toString()));
     }
 #endif
     // P16 A3: Emote- und GIF-Server des Chats (Plan P16, 4.5)
@@ -411,6 +436,18 @@ int main(int argc, char *argv[])
         const bool ok = twitch.isActive() && twitch.channel()->state() == dss::twitch::TwitchAuth::State::Ok;
         chatCore.setChannelId(ok ? std::optional<QString>(twitch.channel()->userId()) : std::nullopt);
     });
+#endif
+
+#if DSS_CORE_YOUTUBE
+    // Anbindung an YouTube (P16 A12): standardmässig aus (kern.ini, Abschnitt [youtube]). Token und
+    // Client Secret liegen verschlüsselt neben kern.ini, der Verbrauch des Kontingents im Datenordner.
+    YouTubeCore::Options youtubeOptions;
+    youtubeOptions.settingsDir = QFileInfo(settings.path()).absolutePath();
+    youtubeOptions.dataDir = dataDir;
+    if (youtubeTestServer)
+        youtubeOptions.endpoints = dss::youtube::Endpoints::testServer(*youtubeTestServer);
+    YouTubeCore youtube(service.eventBus(), youtubeOptions);
+    service.setYouTubeService(&youtube);
 #endif
 
 #if DSS_CORE_CAMERA

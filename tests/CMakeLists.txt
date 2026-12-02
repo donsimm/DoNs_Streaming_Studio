@@ -640,3 +640,12 @@ add_test(NAME tst_youtubeanmeldung COMMAND tst_youtubeanmeldung)
 qt_add_executable(tst_youtubechat tst_youtubechat.cpp youtubetestserver.h)
 target_link_libraries(tst_youtubechat PRIVATE dss_youtube dss_warnings Qt6::Test)
 add_test(NAME tst_youtubechat COMMAND tst_youtubechat)
+# A12: Anbindung an YouTube im Kern (dss-core als eigener Prozess gegen den Testserver,
+# --youtube-testserver): youtube_status, youtube_login_*, Client Secret, Ablage des Kontingents
+if(DSS_CORE_YOUTUBE)
+  qt_add_executable(tst_kernyoutube tst_kernyoutube.cpp youtubetestserver.h prozesshilfe.h)
+  target_link_libraries(tst_kernyoutube PRIVATE dss_common dss_warnings Qt6::Test Qt6::Network)
+  target_compile_definitions(tst_kernyoutube PRIVATE DSS_CORE_BIN="$<TARGET_FILE:dss-core>")
+  add_dependencies(tst_kernyoutube dss-core)
+  add_test(NAME tst_kernyoutube COMMAND tst_kernyoutube)
+endif()

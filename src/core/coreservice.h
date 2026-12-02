@@ -20,6 +20,7 @@ class QLocalSocket;
 class QTimer;
 class ActionService;
 class ChatCore;
+class YouTubeCore;
 
 namespace dss {
 class ActionSound;
@@ -107,6 +108,13 @@ public:
     // P16 A5: Chat-Quellen (chatcore.cpp): overlay_chat nach hello und bei jeder Änderung an alle;
     // Änderungen an den Overlays gehen an ChatCore. Ohne Aufruf: overlay_chat ohne Quellen.
     void setChatCore(ChatCore *chat);
+#if DSS_CORE_YOUTUBE
+    // P16 A12: Anbindung an YouTube (youtubecore.cpp, Schalter DSS_CORE_YOUTUBE): Werte aus kern.ini
+    // [youtube], youtube_status und connections.youtube an alle, Anfragen youtube_login_start,
+    // youtube_login_cancel, youtube_logout, Client Secret über update_settings. Ohne Aufruf:
+    // youtube_status mit enabled false.
+    void setYouTubeService(YouTubeCore *youtube);
+#endif
 
 #if DSS_CORE_AUDIO
     // Ton der Videos (P12b b3, Schalter DSS_CORE_AUDIO): Ausgang und Versatz aus den Einstellungen
@@ -233,6 +241,15 @@ private:
     void onTwitchChanged();
     void handleTwitchRequest(QLocalSocket *socket, const QJsonObject &message);
     void handleSettingsReset(QLocalSocket *socket, const QJsonObject &message);
+    // P16 A12: YouTube (youtubecore.cpp). writeYouTubeSecret: nach dem Secret von Twitch das von
+    // Google ablegen, dann finishSettingsUpdate.
+    void applyYouTubeSettings();
+    QJsonObject youtubeStatusMessage() const;
+    void onYouTubeChanged();
+    void handleYouTubeRequest(QLocalSocket *socket, const QJsonObject &message);
+    bool youtubeClientSecretSet() const;
+    void writeYouTubeSecret(QLocalSocket *socket, const dss::SettingsUpdate &update, bool passwordChanged,
+                            bool secretChanged);
     // P15 d2: Kamera-Dienst
     void applyCameraSettings();
     QJsonObject cameraServiceMessage() const;
@@ -281,6 +298,8 @@ private:
     dss::obs::ObsSources *m_obsSources = nullptr;
     dss::twitch::TwitchService *m_twitch = nullptr; // P13; nullptr ohne DSS_CORE_TWITCH
     QJsonObject m_lastTwitchStatus;
+    YouTubeCore *m_youtube = nullptr; // P16 A12; nullptr ohne DSS_CORE_YOUTUBE
+    QJsonObject m_lastYouTubeStatus;
     // P15 d2: nullptr ohne DSS_CORE_CAMERA; zuletzt verteilter Stand und zuletzt auf den Fluss
     // gegebene Listen (nur bei einer Änderung ein neues Ereignis)
     dss::camera::CameraServiceClient *m_camera = nullptr;

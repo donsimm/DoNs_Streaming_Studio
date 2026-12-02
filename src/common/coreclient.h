@@ -119,6 +119,11 @@ public:
     // «channel» oder «bot»; requestId wird hier vergeben. Antwort über twitchRequestFinished.
     // 0 = nicht verbunden.
     qint64 sendTwitchAccountRequest(const char *type, const QString &account);
+    // P16 A12: Anbindung an YouTube, nach hello und bei jeder Änderung; ohne Verbindung leer.
+    std::optional<YouTubeStatusInfo> youtubeStatus() const { return m_youtubeStatus; }
+    // Schickt youtube_login_start, youtube_login_cancel oder youtube_logout (type aus msg); Antwort
+    // über youtubeRequestFinished. 0 = nicht verbunden.
+    qint64 sendYouTubeRequest(const char *type);
     // P13 (Plan 1.5): Ereignisse bestellen (Filter wie in subscribe_events, leer = abbestellen).
     // Gilt auch für spätere Verbindungen: nach hello geht die Bestellung mit Verlauf erneut los.
     // Antworten über eventHistoryReceived, eventReceived und eventsDropped.
@@ -220,6 +225,9 @@ signals:
     void obsRequestFinished(const dss::ChangeResult &result);
     // twitchStatus() hat sich geändert bzw. Antwort auf sendTwitchAccountRequest (P13), nur hier.
     void twitchStatusChanged();
+    // P16 A12: youtubeStatus() hat sich geändert bzw. Antwort auf sendYouTubeRequest.
+    void youtubeStatusChanged();
+    void youtubeRequestFinished(const dss::ChangeResult &result);
     // P15 d2: cameraService() hat sich geändert; Ereignis des Kamera-Dienstes (nicht gespeichert).
     void cameraServiceChanged();
     void cameraEventReceived(const dss::CameraEventInfo &event);
@@ -299,6 +307,8 @@ private:
     QSet<qint64> m_obsRequests;
     std::optional<TwitchStatusInfo> m_twitchStatus;
     QSet<qint64> m_twitchRequests;
+    std::optional<YouTubeStatusInfo> m_youtubeStatus; // P16 A12
+    QSet<qint64> m_youtubeRequests;
     std::optional<CameraServiceInfo> m_cameraService; // P15 d2
     QHash<qint64, CameraCall> m_cameraCalls;           // P15 e2: camera_call unterwegs
     std::optional<ActionsStatus> m_actionsStatus;

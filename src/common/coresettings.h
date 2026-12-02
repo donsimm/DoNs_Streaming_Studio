@@ -43,10 +43,15 @@
 //   aktiv=nein
 //   adresse=192.0.2.30
 //   port=8093
+//   [youtube]
+//   aktiv=nein
+//   client-id=…
+//   kontingent=10000
 //
 // Das Passwort von OBS steht nie hier, sondern verschlüsselt in obs-passwort.cred (P10c, Regel 12).
 // P13: Token und Client Secret von Twitch ebenso nie (twitch-token.cred, twitch-bot-token.cred,
-// twitch-client-secret.cred).
+// twitch-client-secret.cred). P16 A12: von YouTube ebenso (youtube-token.cred,
+// youtube-client-secret.cred).
 // P12b b3: Ausgang je Zweck, ein Abschnitt je Zweck (kAudioPurposes); zuerst [ton-video] für den Ton
 // der Videos. ausgang: node.name des Ausgangs in PipeWire, leer = kein Ausgang (kein Ton);
 // versatz_ms: Weg des Tons hinter dem Ausgang (Mischpult, OBS), der Kern spielt so viel früher.
@@ -74,6 +79,12 @@ inline constexpr int kObsPortMax = 65535;
 inline constexpr int kObsDefaultPort = 4455;
 // P15 d2: Port des Kamera-Dienstes auf dem Streaming-PC (Plan P15, 4.); Grenzen wie bei OBS.
 inline constexpr int kCameraServiceDefaultPort = 8093;
+// P16 A12: Tagesgrenze des Kontingents der YouTube Data API in Einheiten. Standard 10 000 laut
+// https://developers.google.com/youtube/v3/determine_quota_cost; ein Projekt kann bei Google mehr
+// beantragen, darum bis 1 000 000. Unter 100 reicht es nicht einmal für eine Viertelstunde Chat.
+inline constexpr int kYouTubeQuotaDefault = 10000;
+inline constexpr int kYouTubeQuotaMin = 100;
+inline constexpr int kYouTubeQuotaMax = 1000000;
 
 // P12b b3: Zwecke der Tonausgänge: Kennung in der Schnittstelle und Abschnitt in kern.ini. Weitere
 // Zwecke (Chat-Bot) kommen hier dazu, ohne Umbau (Antwort 2 des Nutzers, 2026-11-09).
@@ -128,6 +139,11 @@ struct CoreSettings
     bool cameraEnabled = false;
     QString cameraHost = {};
     int cameraPort = kCameraServiceDefaultPort;
+    // P16 A12, Abschnitt [youtube]: standardmässig aus. Die Client-ID ist kein Geheimnis (wie bei
+    // Twitch); youtubeQuota: Tagesgrenze des Kontingents in Einheiten (Plan P16, 6.).
+    bool youtubeEnabled = false;
+    QString youtubeClientId = {};
+    int youtubeQuota = kYouTubeQuotaDefault;
 
     static QMap<QString, AudioRoute> defaultAudioRoutes();
     bool operator==(const CoreSettings &) const = default;
@@ -147,11 +163,15 @@ struct CoreSettingsChange
     std::optional<bool> cameraEnabled = {}; // P15 d2
     std::optional<QString> cameraHost = {};
     std::optional<int> cameraPort = {};
+    std::optional<bool> youtubeEnabled = {}; // P16 A12
+    std::optional<QString> youtubeClientId = {};
+    std::optional<int> youtubeQuota = {};
 
     bool isEmpty() const
     {
         return !port && !homeAddress && !obsEnabled && !obsHost && !obsPort && audioRoutes.isEmpty()
-               && !twitchEnabled && !twitchClientId && !cameraEnabled && !cameraHost && !cameraPort;
+               && !twitchEnabled && !twitchClientId && !cameraEnabled && !cameraHost && !cameraPort
+               && !youtubeEnabled && !youtubeClientId && !youtubeQuota;
     }
 };
 
@@ -187,10 +207,16 @@ QString validateTwitchCombination(bool enabled, const QString &clientId);
 QString validateCameraHost(const QString &host);
 QString validateCameraPort(int port);
 QString validateCameraCombination(bool enabled, const QString &host);
+// P16 A12: Client-ID von Google («…apps.googleusercontent.com»): leer erlaubt (nur solange YouTube
+// aus ist), sonst höchstens kYouTubeClientIdMaxLength Buchstaben, Ziffern, «.», «-» und «_».
+inline constexpr int kYouTubeClientIdMaxLength = 128;
+QString validateYouTubeClientId(const QString &clientId);
+QString validateYouTubeCombination(bool enabled, const QString &clientId);
+QString validateYouTubeQuota(int quota);
 
 // Text der Datei lesen bzw. schreiben. Fehlende Angaben gelten mit dem Standardwert; eine
-// unbekannte Angabe, ein Abschnitt ausser [overlay-server], [obs], [twitch], [kamera-dienst] und denen
-// aus kAudioPurposes, eine
+// unbekannte Angabe, ein Abschnitt ausser [overlay-server], [obs], [twitch], [kamera-dienst], [youtube]
+// und denen aus kAudioPurposes, eine
 // doppelte Angabe oder ein ungültiger Wert machen die Datei ungültig (false mit Meldung).
 bool parseCoreSettings(const QByteArray &text, const CoreSettings &defaults, CoreSettings *settings,
                        QString *error);

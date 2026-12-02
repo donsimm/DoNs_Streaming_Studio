@@ -110,6 +110,12 @@ struct SettingsForm
     bool cameraEnabled = false;
     QString cameraHost;
     int cameraPort = kCameraServiceDefaultPort;
+    // P16 A12: Anbindung an YouTube, Client Secret wie bei Twitch
+    bool youtubeEnabled = false;
+    QString youtubeClientId;
+    QString youtubeClientSecret;            // leer = behalten
+    bool deleteYouTubeClientSecret = false; // Knopf «Secret löschen»; ein neues Secret geht vor
+    int youtubeQuota = kYouTubeQuotaDefault;
 };
 // obsInError: Der OBS-Knopf ist rot. Dann geht auch ein unverändertes Formular an den Kern, denn
 // «OK» versucht es nach einem Abbruch durch OBS neu (P10c, Plan 1.7).
@@ -150,6 +156,21 @@ QString twitchBotLoginHint();
 QString twitchBotProblem(const std::optional<TwitchStatusInfo> &status);
 // Tooltip des Twitch-Knopfes: wie obsToolTip, dazu das Problem des Bots in einer zweiten Zeile.
 QString twitchToolTip(ConnectionState state, const std::optional<TwitchStatusInfo> &status);
+
+// P16 A12, Bereich «YouTube» im Dialog «Einstellungen». Platzhalter im Feld «Client Secret» wie bei
+// Twitch.
+QString youtubeSecretPlaceholder(const std::optional<SettingsInfo> &info, bool deleting);
+// Zeile «Konto» (dieselbe Ansicht wie bei Twitch). Anmeldung über Loopback statt Gerätecode: Während
+// der Anmeldung steht in userCode «Anmeldung im Browser läuft …» und in verificationUri die Adresse
+// der Zustimmung (nur für «Im Browser öffnen», nicht zum Anzeigen); es gibt keinen Code zum Kopieren.
+TwitchAccountView youtubeAccountView(const std::optional<YouTubeStatusInfo> &status);
+// Restzeit der Anmeldung: «Gültig noch 4:05», danach «Anmeldung abgelaufen, neu anmelden».
+QString youtubeLoginRemainingText(const QDateTime &expiresAt, const QDateTime &now);
+// Zustand unter dem Konto: Live-Chat und Kontingent des Tages, höchstens drei Zeilen; ohne Status
+// leer. Zeit des Tageswechsels in Ortszeit.
+QString youtubeStatusText(const std::optional<YouTubeStatusInfo> &status);
+// Zahl mit schmalem Leerzeichen alle drei Stellen: «10 000».
+QString groupedNumber(int value);
 
 // P13, Reiter «Chat-Bot»: Kopfzeile rechts. state für die Farbe im Theme: «ok» (Kanal verbunden,
 // Bot angemeldet), «warning» (Kanal verbunden, Bot fehlt), «error» (Kanal mit Fehler), «off».

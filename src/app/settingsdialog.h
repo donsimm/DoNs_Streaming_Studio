@@ -4,6 +4,7 @@
 #include <QDialog>
 
 class QCheckBox;
+class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -18,7 +19,7 @@ struct ChangeResult;
 }
 
 // «Werkzeuge → Einstellungen …» (P10-vor, Teil B 1): Port und Adresse im Heimnetz des Kerns, seit
-// P10c die Verbindung zu OBS, seit P13 Twitch, seit P15 der Kamera-Dienst. Liest die Werte vom Kern (get_settings), schickt Änderungen als
+// P10c die Verbindung zu OBS, seit P13 Twitch, seit P15 der Kamera-Dienst, seit P16 YouTube. Liest die Werte vom Kern (get_settings), schickt Änderungen als
 // update_settings und zeigt die Meldung des Kerns. Keine Prüfung hier (CLAUDE.md Regel 9): was sich
 // geändert hat, steht in windowdata.h (settingsUpdateFromForm), geprüft wird im Kern. Nicht
 // blockierend (open()).
@@ -40,10 +41,11 @@ private:
     void onSettingsChanged();
     void onChangeFinished(const dss::ChangeResult &result);
     void updateState();
-    // P13: Bereich «Twitch»
-    struct TwitchAccountRow
+    // P13: Bereich «Twitch»; P16 A12: dieselbe Kontozeile für «YouTube» (createAccountRow)
+    struct AccountRow
     {
-        QString account; // channel, bot
+        QString service; // twitch, youtube
+        QString account; // channel, bot (Twitch); leer bei YouTube
         QStackedWidget *stack = nullptr; // Seite 0: Zustand, Seite 1: Anmeldung unterwegs
         QLabel *state = nullptr;
         QPushButton *login = nullptr;
@@ -56,10 +58,15 @@ private:
         QPushButton *cancel = nullptr;
         QDateTime expiresAt;
     };
-    QWidget *createTwitchAccountRow(TwitchAccountRow *row, const QString &account, const QString &objectPrefix);
+    QWidget *createAccountRow(AccountRow *row, const QString &service, const QString &account,
+                              const QString &objectPrefix);
     void sendTwitchRequest(const char *type, const QString &account);
     void onTwitchStatusChanged();
     void updateTwitchRemaining();
+    // P16 A12: Bereich «YouTube» nach «Twitch»
+    void createYouTubeSection(QFormLayout *form);
+    void sendYouTubeRequest(const char *type);
+    void onYouTubeStatusChanged();
 
     dss::CoreClient *m_client;
     QSpinBox *m_port = nullptr;
@@ -76,15 +83,25 @@ private:
     QLineEdit *m_twitchClientId = nullptr;
     QLineEdit *m_twitchSecret = nullptr;
     QPushButton *m_twitchDeleteSecret = nullptr;
-    TwitchAccountRow m_twitchChannel;
-    TwitchAccountRow m_twitchBot;
+    AccountRow m_twitchChannel;
+    AccountRow m_twitchBot;
     QLabel *m_twitchStatus = nullptr;
     QTimer *m_twitchTimer = nullptr; // Restzeit des Codes, solange der Dialog offen ist
     // P15 d3: Verbindung zum Kamera-Dienst
     QCheckBox *m_cameraEnabled = nullptr;
     QLineEdit *m_cameraHost = nullptr;
     QSpinBox *m_cameraPort = nullptr;
-    qint64 m_twitchRequest = 0;      // twitch_login_* oder twitch_logout unterwegs
+    // P16 A12: Anbindung an YouTube
+    QCheckBox *m_youtubeEnabled = nullptr;
+    QLineEdit *m_youtubeClientId = nullptr;
+    QLineEdit *m_youtubeSecret = nullptr;
+    QPushButton *m_youtubeDeleteSecret = nullptr;
+    AccountRow m_youtubeAccount;
+    QSpinBox *m_youtubeQuota = nullptr;
+    QLabel *m_youtubeStatus = nullptr;
+    qint64 m_youtubeRequest = 0;        // youtube_login_* oder youtube_logout unterwegs
+    bool m_deleteYouTubeSecret = false; // «Secret löschen» gedrückt, gilt erst mit «OK»
+    qint64 m_twitchRequest = 0;     // twitch_login_* oder twitch_logout unterwegs
     bool m_deleteTwitchSecret = false; // «Secret löschen» gedrückt, gilt erst mit «OK»
     QLabel *m_problem = nullptr;
     QScrollArea *m_scroll = nullptr;

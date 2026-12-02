@@ -1,6 +1,7 @@
 #include "settingsdialog.h"
 
 #include "coreclient.h"
+#include "panels.h"
 #include "windowdata.h"
 
 #include <QCheckBox>
@@ -125,10 +126,10 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
     auto *secretLabel = new QLabel(QStringLiteral("Client Secret"), this);
     secretLabel->setBuddy(m_twitchSecret);
     form->addRow(secretLabel, secretRow);
-    form->addRow(QStringLiteral("Kanal"),
-                 createTwitchAccountRow(&m_twitchChannel, QStringLiteral("channel"), QStringLiteral("settingsTwitchChannel")));
-    form->addRow(QStringLiteral("Bot"),
-                 createTwitchAccountRow(&m_twitchBot, QStringLiteral("bot"), QStringLiteral("settingsTwitchBot")));
+    form->addRow(QStringLiteral("Kanal"), createAccountRow(&m_twitchChannel, QStringLiteral("twitch"),
+                                                           QStringLiteral("channel"), QStringLiteral("settingsTwitchChannel")));
+    form->addRow(QStringLiteral("Bot"), createAccountRow(&m_twitchBot, QStringLiteral("twitch"), QStringLiteral("bot"),
+                                                         QStringLiteral("settingsTwitchBot")));
     // Zustand von EventSub, Abos und Abzeichen: Platz für drei Zeilen von Anfang an (Regel 9).
     m_twitchStatus = new QLabel(this);
     m_twitchStatus->setObjectName(QStringLiteral("settingsTwitchStatus"));
@@ -136,6 +137,8 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
     m_twitchStatus->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     m_twitchStatus->setFixedHeight(fontMetrics().lineSpacing() * 3);
     form->addRow(QStringLiteral("Zustand"), m_twitchStatus);
+
+    createYouTubeSection(form); // P16 A12
 
     // P15 d3, Bereich «Kamera-Dienst»: wie der Bereich «OBS», ohne Passwort (Plan P15, 7.). Den
     // Zustand der Verbindung zeigt der Bereich «OBS» im Dialog nicht, deshalb auch hier nicht.
@@ -174,6 +177,7 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
     // ebenso das Secret.
     connect(this, &QDialog::finished, m_obsPassword, &QLineEdit::clear);
     connect(this, &QDialog::finished, m_twitchSecret, &QLineEdit::clear);
+    connect(this, &QDialog::finished, m_youtubeSecret, &QLineEdit::clear);
     m_twitchTimer = new QTimer(this);
     m_twitchTimer->setInterval(1000);
     connect(m_twitchTimer, &QTimer::timeout, this, &SettingsDialog::updateTwitchRemaining);
@@ -213,6 +217,7 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
             m_pendingRequest = 0;
             m_pendingReset = false;
             m_twitchRequest = 0;
+            m_youtubeRequest = 0;
         }
         updateState();
     });
@@ -226,12 +231,101 @@ SettingsDialog::SettingsDialog(dss::CoreClient *client, QWidget *parent)
         updateState();
     });
     connect(m_client, &dss::CoreClient::cameraServiceChanged, this, &SettingsDialog::updateState);
+    // P16 A12
+    connect(m_client, &dss::CoreClient::youtubeStatusChanged, this, &SettingsDialog::onYouTubeStatusChanged);
+    connect(m_client, &dss::CoreClient::youtubeRequestFinished, this, [this](const dss::ChangeResult &result) {
+        if (m_youtubeRequest == 0 || result.requestId != m_youtubeRequest)
+            return;
+        m_youtubeRequest = 0;
+        if (!result.ok)
+            m_problem->setText(result.message);
+        updateState();
+    });
     onTwitchStatusChanged();
+    onYouTubeStatusChanged();
 }
 
-QWidget *SettingsDialog::createTwitchAccountRow(TwitchAccountRow *row, const QString &account,
-                                                const QString &objectPrefix)
+// P16 A12, Bereich «YouTube»: wie der Bereich «Twitch» (Checkliste P16 Einstellungen). Client Secret
+// verdeckt, gilt mit «OK»; ein Konto mit derselben Kontozeile, Anmeldung im Browser über Loopback.
+void SettingsDialog::createYouTubeSection(QFormLayout *form)
 {
+    auto *title = new QLabel(QStringLiteral("YouTube"), this);
+    title->setObjectName(QStringLiteral("propertySectionTitle"));
+    form->addRow(title);
+    auto *line = new QFrame(this);
+    line->setObjectName(QStringLiteral("propertySectionLine"));
+    line->setFixedHeight(1);
+    form->addRow(line);
+    m_youtubeEnabled = new QCheckBox(QStringLiteral("Mit YouTube verbinden"), this);
+    m_youtubeEnabled->setObjectName(QStringLiteral("settingsYouTubeEnabled"));
+    m_youtubeClientId = new QLineEdit(this);
+    m_youtubeClientId->setObjectName(QStringLiteral("settingsYouTubeClientId"));
+    m_youtubeClientId->setPlaceholderText(QStringLiteral("aus der Google Cloud Console, kein Passwort"));
+    m_youtubeSecret = new QLineEdit(this);
+    m_youtubeSecret->setObjectName(QStringLiteral("settingsYouTubeClientSecret"));
+    m_youtubeSecret->setEchoMode(QLineEdit::Password);
+    m_youtubeDeleteSecret = new QPushButton(QStringLiteral("Secret löschen"), this);
+    m_youtubeDeleteSecret->setObjectName(QStringLiteral("settingsYouTubeDeleteSecret"));
+    m_youtubeDeleteSecret->setAutoDefault(false);
+    m_youtubeDeleteSecret->setToolTip(QStringLiteral("Löscht das gespeicherte Secret mit «OK»"));
+    auto *secretRow = new QHBoxLayout;
+    secretRow->addWidget(m_youtubeSecret, 1);
+    secretRow->addWidget(m_youtubeDeleteSecret);
+    form->addRow(QString(), m_youtubeEnabled);
+    form->addRow(QStringLiteral("Client-ID"), m_youtubeClientId);
+    auto *secretLabel = new QLabel(QStringLiteral("Client Secret"), this);
+    secretLabel->setBuddy(m_youtubeSecret);
+    form->addRow(secretLabel, secretRow);
+    form->addRow(QStringLiteral("Konto"), createAccountRow(&m_youtubeAccount, QStringLiteral("youtube"), QString(),
+                                                           QStringLiteral("settingsYouTubeAccount")));
+    m_youtubeQuota = new QSpinBox(this);
+    m_youtubeQuota->setObjectName(QStringLiteral("settingsYouTubeQuota"));
+    m_youtubeQuota->setSuffix(QStringLiteral(" Einheiten"));
+    // Bereich aus der Nachricht des Kerns (youtube_quota_min, youtube_quota_max); bis dahin dieser.
+    m_youtubeQuota->setRange(dss::kYouTubeQuotaMin, dss::kYouTubeQuotaMax);
+    m_youtubeQuota->setValue(dss::kYouTubeQuotaDefault);
+    keepValueVisible(m_youtubeQuota);
+    form->addRow(QStringLiteral("Tageskontingent"), m_youtubeQuota);
+    // Live-Chat und Kontingent: Platz für drei Zeilen von Anfang an (Regel 9).
+    m_youtubeStatus = new QLabel(this);
+    m_youtubeStatus->setObjectName(QStringLiteral("settingsYouTubeStatus"));
+    m_youtubeStatus->setWordWrap(true);
+    m_youtubeStatus->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    m_youtubeStatus->setFixedHeight(fontMetrics().lineSpacing() * 3);
+    form->addRow(QStringLiteral("Zustand"), m_youtubeStatus);
+    connect(m_youtubeDeleteSecret, &QPushButton::clicked, this, [this] {
+        m_deleteYouTubeSecret = true;
+        m_youtubeSecret->clear();
+        updateState();
+    });
+}
+
+void SettingsDialog::sendYouTubeRequest(const char *type)
+{
+    m_problem->clear();
+    m_youtubeRequest = m_client->sendYouTubeRequest(type);
+    updateState();
+}
+
+void SettingsDialog::onYouTubeStatusChanged()
+{
+    const std::optional<dss::YouTubeStatusInfo> status = m_client->youtubeStatus();
+    const dss::TwitchAccountView view = dss::youtubeAccountView(status);
+    m_youtubeAccount.state->setText(view.text);
+    m_youtubeAccount.code->setText(view.userCode);
+    m_youtubeAccount.uri->setText(view.verificationUri);
+    m_youtubeAccount.expiresAt = view.expiresAt;
+    m_youtubeAccount.stack->setCurrentIndex(view.loginPending ? 1 : 0);
+    m_youtubeStatus->setText(dss::youtubeStatusText(status));
+    updateTwitchRemaining();
+    updateState();
+}
+
+QWidget *SettingsDialog::createAccountRow(AccountRow *row, const QString &service, const QString &account,
+                                          const QString &objectPrefix)
+{
+    const bool youtube = service == QLatin1String("youtube");
+    row->service = service;
     row->account = account;
     row->stack = new QStackedWidget(this);
     row->stack->setObjectName(objectPrefix + QStringLiteral("Stack"));
@@ -260,7 +354,8 @@ QWidget *SettingsDialog::createTwitchAccountRow(TwitchAccountRow *row, const QSt
     idleColumn->addLayout(idleButtons);
     row->stack->addWidget(idle);
 
-    // Seite 1: Anmeldung unterwegs, Code gross, Adresse von Twitch, Restzeit und «Abbrechen».
+    // Seite 1: Anmeldung unterwegs, Code gross, Adresse von Twitch, Restzeit und «Abbrechen»; bei
+    // YouTube statt des Codes «Anmeldung im Browser läuft …».
     auto *pending = new QWidget(row->stack);
     auto *pendingColumn = new QVBoxLayout(pending);
     pendingColumn->setContentsMargins(0, 0, 0, 0);
@@ -298,12 +393,22 @@ QWidget *SettingsDialog::createTwitchAccountRow(TwitchAccountRow *row, const QSt
     pendingColumn->addLayout(pendingButtons);
     row->stack->addWidget(pending);
 
-    connect(row->login, &QPushButton::clicked, this,
-            [this, account] { sendTwitchRequest(dss::msg::kTwitchLoginStart, account); });
-    connect(row->logout, &QPushButton::clicked, this,
-            [this, account] { sendTwitchRequest(dss::msg::kTwitchLogout, account); });
-    connect(row->cancel, &QPushButton::clicked, this,
-            [this, account] { sendTwitchRequest(dss::msg::kTwitchLoginCancel, account); });
+    if (youtube) {
+        // Loopback statt Gerätecode (A10): kein Code zum Kopieren; die Adresse der Zustimmung ist lang
+        // und enthält state, sie bleibt verborgen und dient nur «Im Browser öffnen».
+        row->uri->hide();
+        row->copy->hide();
+        connect(row->login, &QPushButton::clicked, this, [this] { sendYouTubeRequest(dss::msg::kYouTubeLoginStart); });
+        connect(row->logout, &QPushButton::clicked, this, [this] { sendYouTubeRequest(dss::msg::kYouTubeLogout); });
+        connect(row->cancel, &QPushButton::clicked, this, [this] { sendYouTubeRequest(dss::msg::kYouTubeLoginCancel); });
+    } else {
+        connect(row->login, &QPushButton::clicked, this,
+                [this, account] { sendTwitchRequest(dss::msg::kTwitchLoginStart, account); });
+        connect(row->logout, &QPushButton::clicked, this,
+                [this, account] { sendTwitchRequest(dss::msg::kTwitchLogout, account); });
+        connect(row->cancel, &QPushButton::clicked, this,
+                [this, account] { sendTwitchRequest(dss::msg::kTwitchLoginCancel, account); });
+    }
     connect(row->open, &QPushButton::clicked, this, [row] { QDesktopServices::openUrl(QUrl(row->uri->text())); });
     connect(row->copy, &QPushButton::clicked, this, [row] { QGuiApplication::clipboard()->setText(row->code->text()); });
     return row->stack;
@@ -319,7 +424,7 @@ void SettingsDialog::sendTwitchRequest(const char *type, const QString &account)
 void SettingsDialog::onTwitchStatusChanged()
 {
     const std::optional<dss::TwitchStatusInfo> status = m_client->twitchStatus();
-    for (TwitchAccountRow *row : {&m_twitchChannel, &m_twitchBot}) {
+    for (AccountRow *row : {&m_twitchChannel, &m_twitchBot}) {
         const dss::TwitchAccountView view = dss::twitchAccountView(status, row->account);
         row->state->setText(view.text);
         row->code->setText(view.userCode);
@@ -335,10 +440,12 @@ void SettingsDialog::onTwitchStatusChanged()
 void SettingsDialog::updateTwitchRemaining()
 {
     const QDateTime now = QDateTime::currentDateTimeUtc();
-    for (TwitchAccountRow *row : {&m_twitchChannel, &m_twitchBot}) {
+    for (AccountRow *row : {&m_twitchChannel, &m_twitchBot}) {
         if (row->stack->currentIndex() == 1)
             row->remaining->setText(dss::twitchCodeRemainingText(row->expiresAt, now));
     }
+    if (m_youtubeAccount.stack->currentIndex() == 1) // P16 A12
+        m_youtubeAccount.remaining->setText(dss::youtubeLoginRemainingText(m_youtubeAccount.expiresAt, now));
 }
 
 void SettingsDialog::showFromCore()
@@ -349,10 +456,13 @@ void SettingsDialog::showFromCore()
     m_deleteObsPassword = false;
     m_deleteTwitchSecret = false;
     m_twitchRequest = 0;
+    m_deleteYouTubeSecret = false;
+    m_youtubeRequest = 0;
     m_problem->clear();
     m_client->requestSettings();
     onSettingsChanged();
     onTwitchStatusChanged();
+    onYouTubeStatusChanged();
     m_twitchTimer->start();
     fitToScreen();
     open();
@@ -401,6 +511,11 @@ void SettingsDialog::accept()
     values.cameraEnabled = m_cameraEnabled->isChecked();
     values.cameraHost = m_cameraHost->text();
     values.cameraPort = m_cameraPort->value();
+    values.youtubeEnabled = m_youtubeEnabled->isChecked(); // P16 A12
+    values.youtubeClientId = m_youtubeClientId->text();
+    values.youtubeClientSecret = m_youtubeSecret->text();
+    values.deleteYouTubeClientSecret = m_deleteYouTubeSecret;
+    values.youtubeQuota = m_youtubeQuota->value();
     const bool obsInError = m_client->connectionStates().value(dss::Connection::Obs) == dss::ConnectionState::Error;
     const std::optional<dss::SettingsUpdate> update =
         dss::settingsUpdateFromForm(info->settings, values, obsInError);
@@ -426,6 +541,7 @@ void SettingsDialog::onSettingsChanged()
     const std::optional<dss::SettingsInfo> info = m_client->settings();
     if (info) {
         m_port->setRange(info->portMin, info->portMax);
+        m_youtubeQuota->setRange(info->youtubeQuotaMin, info->youtubeQuotaMax);
         m_file->setText(info->file);
         // Eigene Eingaben nicht überschreiben, wenn ein anderes Fenster etwas ändert.
         if (!m_filled) {
@@ -439,6 +555,9 @@ void SettingsDialog::onSettingsChanged()
             m_cameraEnabled->setChecked(info->settings.cameraEnabled);
             m_cameraHost->setText(info->settings.cameraHost);
             m_cameraPort->setValue(info->settings.cameraPort);
+            m_youtubeEnabled->setChecked(info->settings.youtubeEnabled);
+            m_youtubeClientId->setText(info->settings.youtubeClientId);
+            m_youtubeQuota->setValue(info->settings.youtubeQuota);
             m_filled = true;
         }
     }
@@ -493,12 +612,24 @@ void SettingsDialog::updateState()
     for (QWidget *w : std::initializer_list<QWidget *>{m_cameraEnabled, m_cameraHost, m_cameraPort})
         w->setEnabled(cameraUsable);
     const bool accountUsable =m_client->isConnected() && m_twitchRequest == 0;
-    for (TwitchAccountRow *row : {&m_twitchChannel, &m_twitchBot}) {
+    for (AccountRow *row : {&m_twitchChannel, &m_twitchBot}) {
         const dss::TwitchAccountView view = dss::twitchAccountView(twitch, row->account);
         row->login->setEnabled(accountUsable && view.loginEnabled);
         row->logout->setEnabled(accountUsable && view.logoutEnabled);
         row->cancel->setEnabled(accountUsable);
     }
+    // P16 A12: Ohne YouTube im Kern (Schalter DSS_CORE_YOUTUBE) bleibt der Bereich grau, wie Twitch.
+    const std::optional<dss::YouTubeStatusInfo> youtube = m_client->youtubeStatus();
+    const bool youtubeUsable = usable && m_pendingRequest == 0 && youtube && youtube->enabled;
+    for (QWidget *w : std::initializer_list<QWidget *>{m_youtubeEnabled, m_youtubeClientId, m_youtubeSecret, m_youtubeQuota})
+        w->setEnabled(youtubeUsable);
+    m_youtubeDeleteSecret->setEnabled(youtubeUsable && info->youtubeClientSecretSet && !m_deleteYouTubeSecret);
+    m_youtubeSecret->setPlaceholderText(dss::youtubeSecretPlaceholder(info, m_deleteYouTubeSecret));
+    const bool youtubeAccountUsable = m_client->isConnected() && m_youtubeRequest == 0;
+    const dss::TwitchAccountView youtubeView = dss::youtubeAccountView(youtube);
+    m_youtubeAccount.login->setEnabled(youtubeAccountUsable && youtubeView.loginEnabled);
+    m_youtubeAccount.logout->setEnabled(youtubeAccountUsable && youtubeView.logoutEnabled);
+    m_youtubeAccount.cancel->setEnabled(youtubeAccountUsable);
     m_ok->setEnabled(usable && m_pendingRequest == 0);
     m_reset->setEnabled(m_client->isConnected() && info && !info->error.isEmpty() && m_pendingRequest == 0);
     // Meldung des Zustands (ohne Verbindung, Datei ungültig) setzen bzw. wieder entfernen; eine

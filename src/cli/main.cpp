@@ -147,6 +147,7 @@ const char *const kUsageTemplate =
     "  licht-preset ID\n"
     "  kamera-aufruf METHODE PFAD [JSON]\n"
     "  probelauf-chat [--plattform twitch|youtube|beide] [--anzahl N] [--abstand MS]\n"
+    "  youtube-status\n"
     "\n"
     "--wiederholen: Video am Ende wieder von vorne (ohne: nicht wiederholen).\n"
     "--am-ende-anhalten: letztes Bild am Ende stehen lassen (ohne beides: Quelle wird leer).\n"
@@ -212,10 +213,12 @@ const char *const kUsageTemplate =
     "Twitch-Emotes, Emotes von BTTV, 7TV und FFZ (Namen nennt der Kern), ein GIF, lange Texte, am\n"
     "Ende eine gelöschte Nachricht und ein Timeout. --plattform: Standard twitch; --anzahl: 1 bis 500\n"
     "(Standard 12); --abstand: ms zwischen zwei Nachrichten, 0 bis 60000 (Standard 1500).\n"
+    "youtube-status (P16): Konto, Live-Chat und Kontingent des Tages der Anbindung an YouTube, über\n"
+    "den laufenden Kern.\n"
     "Ohne --verbindung: Verbindung des Kerns dieser Version ($XDG_RUNTIME_DIR/%1/kern.sock).\n"
     "Exit-Code: 0 = erfolgreich, 1 = Fehler, 2 = falscher Aufruf, 3 = Kern läuft (Datenordner\n"
     "gesperrt), 4 = Kern läuft nicht (einstellung-port, einstellung-adresse, Medien ändern, live,\n"
-    "ereignisse, Aktionssystem, Kamera-Dienst, probelauf-chat).\n";
+    "ereignisse, Aktionssystem, Kamera-Dienst, probelauf-chat, youtube-status).\n";
 
 // Hilfe mit Datenordner und Einheit dieser Version (P10a, Teil B)
 QString usageText()
@@ -1975,6 +1978,59 @@ int runDemoChat(const Arguments &args)
     return kExitOk;
 }
 
+// --- YouTube (P16 A12) ---
+
+// youtube-status: Konto, Live-Chat und Kontingent aus youtube_status (nach hello). Die Adresse der
+// Zustimmung (mit state) gibt dss-cli nicht aus.
+int runYouTubeStatus(const Arguments &args)
+{
+    if (args.positional.size() != 1) {
+        err() << "Fehler: youtube-status erwartet keine Argumente.\n\n" << usageText();
+        return kExitUsage;
+    }
+    const QString socketPath = args.connection.isEmpty() ? dss::defaultConnectionPath() : args.connection;
+    dss::CoreSession session;
+    QString error;
+    bool notRunning = false;
+    if (!session.open(socketPath, QStringLiteral("dss-cli"), &error, &notRunning)) {
+        err() << "Fehler: " << error << ".\n";
+        if (!notRunning)
+            return kExitError;
+        err() << "Kern starten:  systemctl --user start " << dss::coreUnitName() << '\n';
+        return kExitCoreNotRunning;
+    }
+    const std::optional<QJsonObject> message = session.waitForMessage(QString::fromLatin1(dss::msg::kYouTubeStatus), &error);
+    dss::YouTubeStatusInfo info;
+    if (!message || !dss::parseYouTubeStatus(*message, &info, &error)) {
+        err() << "Fehler: " << error << '\n';
+        return kExitError;
+    }
+    if (!info.enabled) {
+        out() << "YouTube: " << info.accountMessage << '\n';
+        return kExitOk;
+    }
+    out() << "Konto: " << info.accountState;
+    if (!info.channelTitle.isEmpty())
+        out() << " (" << info.channelTitle << ", " << info.channelId << ')';
+    out() << '\n';
+    if (!info.accountMessage.isEmpty())
+        out() << "Meldung: " << info.accountMessage << '\n';
+    if (info.loginPending)
+        out() << "Anmeldung im Browser läuft bis " << info.loginPending->expiresAt.toLocalTime().toString(Qt::ISODate)
+              << '\n';
+    out() << "Live-Chat: " << info.chatState;
+    if (!info.broadcastTitle.isEmpty())
+        out() << " («" << info.broadcastTitle << "»)";
+    out() << '\n';
+    if (!info.chatMessage.isEmpty())
+        out() << "Meldung: " << info.chatMessage << '\n';
+    out() << "Kontingent heute: " << info.quotaUsed << " von " << info.quotaLimit << " Einheiten (Halt bei "
+          << info.quotaStopAt << (info.quotaStopped ? ", angehalten" : "") << ")\n";
+    if (info.quotaResetAt.isValid())
+        out() << "Tageswechsel bei Google: " << info.quotaResetAt.toLocalTime().toString(Qt::ISODate) << '\n';
+    return kExitOk;
+}
+
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
@@ -2030,6 +2086,18 @@ int main(int argc, char *argv[])
             return kExitUsage;
         }
         const int rc = runDemoChat(args);
+        out().flush();
+        err().flush();
+        return rc;
+    }
+    // P16 A12: youtube-status
+    if (args.positional.first() == QLatin1String("youtube-status")) {
+        if (!args.dataDir.isEmpty() || args.follow || !args.eventTypes.isEmpty()) {
+            err() << "Fehler: youtube-status fragt den laufenden Kern (--verbindung wählt ihn), ohne "
+                     "--datenordner, --folgen und --typ.\n\n" << usageText();
+            return kExitUsage;
+        }
+        const int rc = runYouTubeStatus(args);
         out().flush();
         err().flush();
         return rc;

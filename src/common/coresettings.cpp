@@ -34,6 +34,11 @@ constexpr char kCameraSection[] = "kamera-dienst";
 constexpr char kCameraEnabledKey[] = "aktiv";
 constexpr char kCameraHostKey[] = "adresse";
 constexpr char kCameraPortKey[] = "port";
+// P16 A12: Anbindung an YouTube
+constexpr char kYouTubeSection[] = "youtube";
+constexpr char kYouTubeEnabledKey[] = "aktiv";
+constexpr char kYouTubeClientIdKey[] = "client-id";
+constexpr char kYouTubeQuotaKey[] = "kontingent";
 constexpr char kYes[] = "ja";
 constexpr char kNo[] = "nein";
 // P12b b3: Abschnitt je Zweck des Tons (kAudioPurposes)
@@ -182,6 +187,31 @@ QString validateTwitchCombination(bool enabled, const QString &clientId)
     return {};
 }
 
+QString validateYouTubeClientId(const QString &clientId)
+{
+    static const QRegularExpression form(QStringLiteral("\\A[A-Za-z0-9._-]*\\z"));
+    if (clientId.size() > kYouTubeClientIdMaxLength || !form.match(clientId).hasMatch())
+        return QStringLiteral("Client-ID von Google ungültig: nur Buchstaben, Ziffern, «.», «-» und «_», höchstens %1 "
+                              "Zeichen.")
+            .arg(kYouTubeClientIdMaxLength);
+    return {};
+}
+
+QString validateYouTubeCombination(bool enabled, const QString &clientId)
+{
+    if (enabled && clientId.isEmpty())
+        return QStringLiteral("«Mit YouTube verbinden» braucht die Client-ID.");
+    return {};
+}
+
+QString validateYouTubeQuota(int quota)
+{
+    if (quota < kYouTubeQuotaMin || quota > kYouTubeQuotaMax)
+        return QStringLiteral("Tageskontingent %1 ungültig, erlaubt sind %2 bis %3 Einheiten.")
+            .arg(quota).arg(kYouTubeQuotaMin).arg(kYouTubeQuotaMax);
+    return {};
+}
+
 QString validateAudioOutput(const QString &output)
 {
     if (output.size() > kAudioOutputMaxLength)
@@ -221,7 +251,7 @@ bool parseCoreSettings(const QByteArray &text, const CoreSettings &defaults, Cor
             section = line.mid(1, line.size() - 2).trimmed();
             if (section != QLatin1String(kSection) && section != QLatin1String(kObsSection)
                 && section != QLatin1String(kTwitchSection) && section != QLatin1String(kCameraSection)
-                && audioPurposeOfSection(section).isEmpty())
+                && section != QLatin1String(kYouTubeSection) && audioPurposeOfSection(section).isEmpty())
                 return fail(QStringLiteral("unbekannter Abschnitt [%1]").arg(section));
             continue;
         }
@@ -304,6 +334,26 @@ bool parseCoreSettings(const QByteArray &text, const CoreSettings &defaults, Cor
             } else {
                 return fail(QStringLiteral("unbekannte Angabe «%1»").arg(key));
             }
+        } else if (section == QLatin1String(kYouTubeSection)) {
+            if (key == QLatin1String(kYouTubeEnabledKey)) {
+                if (value != QLatin1String(kYes) && value != QLatin1String(kNo))
+                    return fail(QStringLiteral("«%1» muss ja oder nein sein, nicht «%2»").arg(key, value));
+                s.youtubeEnabled = value == QLatin1String(kYes);
+            } else if (key == QLatin1String(kYouTubeClientIdKey)) {
+                if (const QString e = validateYouTubeClientId(value); !e.isEmpty())
+                    return fail(e);
+                s.youtubeClientId = value;
+            } else if (key == QLatin1String(kYouTubeQuotaKey)) {
+                bool number = false;
+                const int quota = value.toInt(&number);
+                if (!number)
+                    return fail(QStringLiteral("Kontingent «%1» ist keine ganze Zahl").arg(value));
+                if (const QString e = validateYouTubeQuota(quota); !e.isEmpty())
+                    return fail(e);
+                s.youtubeQuota = quota;
+            } else {
+                return fail(QStringLiteral("unbekannte Angabe «%1»").arg(key));
+            }
         } else if (key == QLatin1String(kPortKey)) {
             bool number = false;
             const int port = value.toInt(&number);
@@ -332,6 +382,10 @@ bool parseCoreSettings(const QByteArray &text, const CoreSettings &defaults, Cor
         *error = e;
         return false;
     }
+    if (const QString e = validateYouTubeCombination(s.youtubeEnabled, s.youtubeClientId); !e.isEmpty()) {
+        *error = e;
+        return false;
+    }
     *settings = s;
     return true;
 }
@@ -355,7 +409,11 @@ QByteArray serializeCoreSettings(const CoreSettings &settings)
             "# nicht hier, sondern verschlüsselt in twitch-token.cred, twitch-bot-token.cred und\n"
             "# twitch-client-secret.cred.\n"
             "# [kamera-dienst]: aktiv ja oder nein, Adresse und Port des Kamera-Dienstes auf dem\n"
-            "# Streaming-PC (docs/09-kamera-dienst.md).\n";
+            "# Streaming-PC (docs/09-kamera-dienst.md).\n"
+            "# [youtube]: aktiv ja oder nein, Client-ID der App bei Google, kontingent: Tagesgrenze in\n"
+            "# Einheiten (" + QByteArray::number(kYouTubeQuotaMin) + " bis " + QByteArray::number(kYouTubeQuotaMax)
+            + "). Token und Client Secret stehen nicht hier, sondern verschlüsselt in\n"
+            "# youtube-token.cred und youtube-client-secret.cred.\n";
     text += '[' + QByteArray(kSection) + "]\n";
     text += QByteArray(kPortKey) + '=' + QByteArray::number(settings.port) + '\n';
     text += QByteArray(kAddressKey) + '=' + settings.homeAddress.toUtf8() + '\n';
@@ -376,6 +434,10 @@ QByteArray serializeCoreSettings(const CoreSettings &settings)
     text += QByteArray(kCameraEnabledKey) + '=' + (settings.cameraEnabled ? kYes : kNo) + '\n';
     text += QByteArray(kCameraHostKey) + '=' + settings.cameraHost.toUtf8() + '\n';
     text += QByteArray(kCameraPortKey) + '=' + QByteArray::number(settings.cameraPort) + '\n';
+    text += '[' + QByteArray(kYouTubeSection) + "]\n";
+    text += QByteArray(kYouTubeEnabledKey) + '=' + (settings.youtubeEnabled ? kYes : kNo) + '\n';
+    text += QByteArray(kYouTubeClientIdKey) + '=' + settings.youtubeClientId.toUtf8() + '\n';
+    text += QByteArray(kYouTubeQuotaKey) + '=' + QByteArray::number(settings.youtubeQuota) + '\n';
     return text;
 }
 
@@ -577,6 +639,21 @@ std::optional<CoreSettings> CoreSettingsStore::applied(const CoreSettingsChange 
     if (change.cameraEnabled)
         next.cameraEnabled = *change.cameraEnabled;
     if (const QString e = validateCameraCombination(next.cameraEnabled, next.cameraHost); !e.isEmpty())
+        return fail(e);
+    // P16 A12
+    if (change.youtubeClientId) {
+        if (const QString e = validateYouTubeClientId(*change.youtubeClientId); !e.isEmpty())
+            return fail(e);
+        next.youtubeClientId = *change.youtubeClientId;
+    }
+    if (change.youtubeQuota) {
+        if (const QString e = validateYouTubeQuota(*change.youtubeQuota); !e.isEmpty())
+            return fail(e);
+        next.youtubeQuota = *change.youtubeQuota;
+    }
+    if (change.youtubeEnabled)
+        next.youtubeEnabled = *change.youtubeEnabled;
+    if (const QString e = validateYouTubeCombination(next.youtubeEnabled, next.youtubeClientId); !e.isEmpty())
         return fail(e);
     for (auto it = change.audioRoutes.constBegin(); it != change.audioRoutes.constEnd(); ++it) {
         if (!next.audioRoutes.contains(it.key()))

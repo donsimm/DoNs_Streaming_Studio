@@ -2172,7 +2172,7 @@ private slots:
         QVERIFY(enabled && clientId && secret && deleteSecret && channelState && botState && channelLogin
                 && channelLogout && channelStack && botStack && status && ok && problem);
         QVERIFY(dialog->findChild<QLabel *>(QStringLiteral("settingsTwitchBotHint")));
-        QCOMPARE(dialog->findChildren<QLabel *>(QStringLiteral("propertySectionTitle")).size(), 3); // P15: Kamera-Dienst
+        QCOMPARE(dialog->findChildren<QLabel *>(QStringLiteral("propertySectionTitle")).size(), 4); // P15: Kamera-Dienst, P16: YouTube
         QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled() && enabled->isEnabled(), 3000);
         QVERIFY(!enabled->isChecked());
         QCOMPARE(clientId->text(), QString());
@@ -2211,6 +2211,83 @@ private slots:
         QTest::mouseClick(ok, Qt::LeftButton);
         QTRY_VERIFY_WITH_TIMEOUT(!dialog->isVisible(), 3000);
         QTRY_VERIFY_WITH_TIMEOUT(m_check->settings()->settings.twitchClientId.isEmpty(), 3000);
+    }
+
+    // P16 A12: Bereich «YouTube» wie «Twitch» (Checkliste P16 Einstellungen). YouTube bleibt aus
+    // (Kern ohne YouTube-Testserver): «Anmelden …» meldet den Grund, Werte stehen danach im Kern.
+    void settingsDialogYouTube()
+    {
+        m_window->findChild<QAction *>(QStringLiteral("settingsAction"))->trigger();
+        QDialog *dialog = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((dialog = m_window->findChild<QDialog *>(QStringLiteral("settingsDialog")))
+                                     && dialog->isVisible(), 3000);
+        auto *enabled = dialog->findChild<QCheckBox *>(QStringLiteral("settingsYouTubeEnabled"));
+        auto *clientId = dialog->findChild<QLineEdit *>(QStringLiteral("settingsYouTubeClientId"));
+        auto *secret = dialog->findChild<QLineEdit *>(QStringLiteral("settingsYouTubeClientSecret"));
+        auto *deleteSecret = dialog->findChild<QPushButton *>(QStringLiteral("settingsYouTubeDeleteSecret"));
+        auto *accountState = dialog->findChild<QLabel *>(QStringLiteral("settingsYouTubeAccountState"));
+        auto *login = dialog->findChild<QPushButton *>(QStringLiteral("settingsYouTubeAccountLogin"));
+        auto *logout = dialog->findChild<QPushButton *>(QStringLiteral("settingsYouTubeAccountLogout"));
+        auto *stack = dialog->findChild<QStackedWidget *>(QStringLiteral("settingsYouTubeAccountStack"));
+        auto *copy = dialog->findChild<QPushButton *>(QStringLiteral("settingsYouTubeAccountCopy"));
+        auto *uri = dialog->findChild<QLabel *>(QStringLiteral("settingsYouTubeAccountUri"));
+        auto *quota = dialog->findChild<QSpinBox *>(QStringLiteral("settingsYouTubeQuota"));
+        auto *status = dialog->findChild<QLabel *>(QStringLiteral("settingsYouTubeStatus"));
+        auto *ok = dialog->findChild<QPushButton *>(QStringLiteral("settingsOk"));
+        auto *problem = dialog->findChild<QLabel *>(QStringLiteral("settingsProblem"));
+        QVERIFY(enabled && clientId && secret && deleteSecret && accountState && login && logout && stack && copy
+                && uri && quota && status && ok && problem);
+        QCOMPARE(enabled->text(), QStringLiteral("Mit YouTube verbinden"));
+        QCOMPARE(clientId->placeholderText(), QStringLiteral("aus der Google Cloud Console, kein Passwort"));
+        QCOMPARE(quota->suffix(), QStringLiteral(" Einheiten"));
+        // Kein Code zum Kopieren und keine sichtbare Adresse (Loopback statt Gerätecode)
+        QVERIFY(copy->isHidden() && uri->isHidden());
+        QCOMPARE(status->height(), status->fontMetrics().lineSpacing() * 3);
+        QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled() && enabled->isEnabled() && quota->isEnabled(), 3000);
+        QVERIFY(!enabled->isChecked());
+        QCOMPARE(quota->value(), 10000);
+        QCOMPARE(quota->minimum(), 100);
+        QCOMPARE(quota->maximum(), 1000000);
+        QCOMPARE(secret->echoMode(), QLineEdit::Password);
+        QCOMPARE(secret->placeholderText(), QStringLiteral("kein Secret gespeichert"));
+        QVERIFY(!deleteSecret->isEnabled());
+        QCOMPARE(accountState->text(), QStringLiteral("nicht angemeldet"));
+        QCOMPARE(stack->currentIndex(), 0);
+        QVERIFY(login->isEnabled());
+        QVERIFY(!logout->isEnabled());
+        QVERIFY2(status->text().startsWith(QStringLiteral("Live-Chat: aus\nKontingent heute: ")), qPrintable(status->text()));
+
+        // «Anmelden …» bei ausgeschaltetem YouTube: Meldung des Kerns, Höhe unverändert
+        const int problemHeight = problem->height();
+        const int stackHeight = stack->height();
+        QTest::mouseClick(login, Qt::LeftButton);
+        QTRY_VERIFY_WITH_TIMEOUT(problem->text().contains(QStringLiteral("YouTube ist aus")), 3000);
+        QVERIFY(login->isEnabled());
+        QCOMPARE(problem->height(), problemHeight);
+        QCOMPARE(stack->height(), stackHeight);
+
+        // Client-ID ohne Leerzeichen am Rand und Kontingent gespeichert, YouTube bleibt aus
+        clientId->setText(QStringLiteral(" test.apps.googleusercontent.com "));
+        quota->setValue(20000);
+        QTest::mouseClick(ok, Qt::LeftButton);
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog->isVisible(), 3000);
+        QVERIFY(secret->text().isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(m_check->settings()->settings.youtubeClientId, QStringLiteral("test.apps.googleusercontent.com"),
+                                  3000);
+        QCOMPARE(m_check->settings()->settings.youtubeQuota, 20000);
+        QVERIFY(!m_check->settings()->settings.youtubeEnabled);
+
+        // Zurück auf den Ausgangsstand
+        m_window->findChild<QAction *>(QStringLiteral("settingsAction"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->isVisible() && ok->isEnabled(), 3000);
+        QCOMPARE(clientId->text(), QStringLiteral("test.apps.googleusercontent.com"));
+        QCOMPARE(quota->value(), 20000);
+        clientId->clear();
+        quota->setValue(10000);
+        QTest::mouseClick(ok, Qt::LeftButton);
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog->isVisible(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(m_check->settings()->settings.youtubeClientId.isEmpty()
+                                     && m_check->settings()->settings.youtubeQuota == 10000, 3000);
     }
 
     // P13: Reiter «Chat-Bot» mit Kopfzeile, Unterreiter «Live» und Bereich «Ereignisse»; die Docks
@@ -2312,7 +2389,8 @@ private slots:
         QStringList titles;
         for (QLabel *l : dialog->findChildren<QLabel *>(QStringLiteral("propertySectionTitle")))
             titles << l->text();
-        QCOMPARE(titles, (QStringList{QStringLiteral("OBS"), QStringLiteral("Twitch"), QStringLiteral("Kamera-Dienst")}));
+        QCOMPARE(titles, (QStringList{QStringLiteral("OBS"), QStringLiteral("Twitch"), QStringLiteral("YouTube"),
+                                      QStringLiteral("Kamera-Dienst")}));
         QCOMPARE(enabled->text(), QStringLiteral("Mit dem Kamera-Dienst verbinden"));
         QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled() && enabled->isEnabled(), 3000);
         QVERIFY(host->isEnabled() && port->isEnabled());

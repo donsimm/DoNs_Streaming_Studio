@@ -6,7 +6,7 @@ Seit P08 kann das Fenster über die Schnittstelle **ändern** (Abschnitt «Ände
 
 ### Version 21 (P16 A5)
 
-Neu ist `overlay_chat` (Kern → Fenster, Abschnitt «Chat-Quelle»): der fertige Stand jeder Chat-Quelle, nach `hello` und bei jeder Änderung an alle. Ein Fenster der Version 20 übergeht die Nachricht und zeigt keinen Chat; die Seite bekommt denselben Stand als `event: chat`. Darum stieg die Version. Seit P16 A8 kennt `update_source` das Objekt `changes.chat` (ein Kern der Version 20 weist es als unbekannt ab). Seit P16 A9 gibt es mit `dss-core --vorfuehrung` die Anfragen `demo_event` und `get_demo_emotes` (Antwort `demo_emotes`) und die Marke `demo` an Ereignissen (Abschnitt «Chat-Quelle», «Probelauf»).
+Neu ist `overlay_chat` (Kern → Fenster, Abschnitt «Chat-Quelle»): der fertige Stand jeder Chat-Quelle, nach `hello` und bei jeder Änderung an alle. Ein Fenster der Version 20 übergeht die Nachricht und zeigt keinen Chat; die Seite bekommt denselben Stand als `event: chat`. Darum stieg die Version. Seit P16 A8 kennt `update_source` das Objekt `changes.chat` (ein Kern der Version 20 weist es als unbekannt ab). Seit P16 A9 gibt es mit `dss-core --vorfuehrung` die Anfragen `demo_event` und `get_demo_emotes` (Antwort `demo_emotes`) und die Marke `demo` an Ereignissen (Abschnitt «Chat-Quelle», «Probelauf»). Seit P16 A12 gibt es `youtube_status` (nach `hello` und bei jeder Änderung an alle), `youtube_login_start`, `youtube_login_cancel`, `youtube_logout`, die Felder `youtube_*` in `settings` und `update_settings` und den echten Zustand in `connections.youtube` (Abschnitt «Anbindung an YouTube»).
 
 ### Version 20 (P16 G2)
 
@@ -822,6 +822,10 @@ client-id=
 aktiv=nein
 adresse=
 port=8093
+[youtube]
+aktiv=nein
+client-id=
+kontingent=10000
 ```
 
 | Wert | Festlegung |
@@ -841,6 +845,9 @@ port=8093
 | `[kamera-dienst] aktiv` | seit P15 d2: `ja` oder `nein`, Standard `nein`. Braucht eine Adresse |
 | `[kamera-dienst] adresse` | seit P15 d2: Adresse des Kamera-Dienstes auf dem Streaming-PC, Regeln wie `[obs] adresse` (Tests nutzen `127.0.0.1`) |
 | `[kamera-dienst] port` | seit P15 d2: 1 bis 65535 wie `[obs] port`, Standard 8093. Neue Werte wirken sofort (neuer Versuch der Verbindung) |
+| `[youtube] aktiv` | seit P16 A12: `ja` oder `nein`, Standard `nein`. «Mit YouTube verbinden» im Dialog; braucht die Client-ID |
+| `[youtube] client-id` | seit P16 A12: Client-ID der App bei Google (Typ «Desktop-App»). Buchstaben, Ziffern, `.`, `_`, `-`, höchstens 128 Zeichen (`kYouTubeClientIdMaxLength`), leer erlaubt. Schreibweise mit Bindestrich wie `[twitch] client-id`. Eine neue Client-ID lädt die Anbindung neu (eine laufende Anmeldung endet). Das Client Secret steht nicht hier, sondern in `youtube-client-secret.cred` |
+| `[youtube] kontingent` | seit P16 A12: Tagesgrenze in Einheiten, 100 bis 1 000 000, Standard 10 000 (`kYouTubeQuotaDefault`). Ab 95 % hält der Kern die Abfragen bis zum nächsten Tag nach Pazifikzeit an (`YouTubeQuota`) |
 
 Ein Abschnitt je Zweck: `[ton-video]` (Kennung des Zwecks in der Schnittstelle: `video`) und seit P14 t `[ton-aktionen]` (`aktionen`, Töne des Chat-Bots, Plan P14 Abschnitt 4.3). Weitere Zwecke (Musikplayer) kommen als eigene Abschnitte dazu (Antwort 2 des Nutzers vom 2026-11-09). Ein Kern vor P14 t liest eine `kern.ini` mit `[ton-aktionen]` nicht («unbekannter Abschnitt»). Programme vor P12b lesen eine `kern.ini` mit `[ton-video]` nicht («unbekannter Abschnitt»); das betrifft nur das Zurückgehen auf eine ältere Version.
 
@@ -866,14 +873,17 @@ Antwort auf `get_settings` und nach jeder Änderung an **alle** begrüssten Verb
 | `twitch_enabled`, `twitch_client_id` | wahr/falsch, Text | Abschnitt `[twitch]`, seit Version 14 |
 | `twitch_client_secret_set` | wahr/falsch | Ein Client Secret von Twitch ist gespeichert; der Wert geht nie an ein Fenster, seit Version 14 |
 | `camera_enabled`, `camera_host`, `camera_port` | wahr/falsch, Text, ganze Zahl | Abschnitt `[kamera-dienst]`, seit Version 19 |
+| `youtube_enabled`, `youtube_client_id`, `youtube_quota` | wahr/falsch, Text, ganze Zahl | Abschnitt `[youtube]`, seit Version 21 (P16 A12) |
+| `youtube_client_secret_set` | wahr/falsch | Ein Client Secret von Google ist gespeichert; der Wert geht nie an ein Fenster, seit Version 21 |
+| `youtube_quota_min`, `youtube_quota_max` | ganze Zahlen | gültiger Bereich des Kontingents (100, 1 000 000), seit Version 21 |
 
 ```json
-{"audio_offset_max_ms":500,"audio_offset_min_ms":-500,"audio_routes":{"aktionen":{"offset_ms":0,"output":""},"video":{"offset_ms":0,"output":""}},"camera_enabled":false,"camera_host":"","camera_port":8093,"file":"/home/benutzer/.config/dons-streaming-studio-entwicklung/kern.ini","home_address":"<Adresse im Heimnetz>","obs_enabled":false,"obs_host":"","obs_password_set":false,"obs_port":4455,"port":8081,"port_max":32767,"port_min":1024,"settings_error":null,"twitch_client_id":"","twitch_client_secret_set":false,"twitch_enabled":false,"type":"settings"}
+{"audio_offset_max_ms":500,"audio_offset_min_ms":-500,"audio_routes":{"aktionen":{"offset_ms":0,"output":""},"video":{"offset_ms":0,"output":""}},"camera_enabled":false,"camera_host":"","camera_port":8093,"file":"/home/benutzer/.config/dons-streaming-studio-entwicklung/kern.ini","home_address":"<Adresse im Heimnetz>","obs_enabled":false,"obs_host":"","obs_password_set":false,"obs_port":4455,"port":8081,"port_max":32767,"port_min":1024,"settings_error":null,"twitch_client_id":"","twitch_client_secret_set":false,"twitch_enabled":false,"type":"settings","youtube_client_id":"","youtube_client_secret_set":false,"youtube_enabled":false,"youtube_quota":10000,"youtube_quota_max":1000000,"youtube_quota_min":100}
 ```
 
 ### `update_settings` (Fenster → Kern)
 
-Felder: `request_id` (wie bei Änderungen), dazu mindestens eines von `port` (ganze Zahl), `home_address` (Text, leer erlaubt) und seit Version 11 `obs_enabled`, `obs_host`, `obs_port` und `obs_password` (Text: fehlt = behalten, leer = löschen), seit Version 12 `audio_routes` (je Zweck ein Objekt mit `output` und/oder `offset_ms`, mindestens eines; unbekannter Zweck: `rejected` «Unbekannter Zweck des Tons «x».»), seit Version 14 `twitch_enabled`, `twitch_client_id` (Buchstaben und Ziffern, höchstens 64; eingeschaltet nicht leer) und `twitch_client_secret` (wie `obs_password`; verschlüsselt nach dem Passwort, vor `kern.ini`), seit Version 19 `camera_enabled`, `camera_host`, `camera_port` (eingeschaltet braucht es eine Adresse; gleiche Werte lassen die Verbindung unberührt, ein neuer Versuch kommt ohnehin alle 2 s). Nur angegebene Werte ändern sich. Ein neuer Ausgang oder Versatz wirkt sofort, ohne Neustart. Steht `obs_enabled` darin, versucht der Kern die Verbindung zu OBS auch bei gleichen Werten neu: Damit wirkt «OK» nach einem Abbruch durch OBS. Das Passwort wird zuerst verschlüsselt, danach erst `kern.ini` geschrieben; `change_result` kann also später kommen. Der Kern prüft alle Werte; ist einer ungültig, ändert sich nichts und `change_result` hat `ok: false`, `code: rejected` und die Meldung, zum Beispiel «Port 80 ungültig, erlaubt sind 1024 bis 32767.». Sonst schreibt er die Datei, schickt `settings` an alle (auch an den Absender) und dann `change_result` `ok: true`. Ohne Wert oder mit falschem Typ: `change_result` `invalid_message` (bzw. `error`, wenn `request_id` fehlt).
+Felder: `request_id` (wie bei Änderungen), dazu mindestens eines von `port` (ganze Zahl), `home_address` (Text, leer erlaubt) und seit Version 11 `obs_enabled`, `obs_host`, `obs_port` und `obs_password` (Text: fehlt = behalten, leer = löschen), seit Version 12 `audio_routes` (je Zweck ein Objekt mit `output` und/oder `offset_ms`, mindestens eines; unbekannter Zweck: `rejected` «Unbekannter Zweck des Tons «x».»), seit Version 14 `twitch_enabled`, `twitch_client_id` (Buchstaben und Ziffern, höchstens 64; eingeschaltet nicht leer) und `twitch_client_secret` (wie `obs_password`; verschlüsselt nach dem Passwort, vor `kern.ini`), seit Version 19 `camera_enabled`, `camera_host`, `camera_port` (eingeschaltet braucht es eine Adresse; gleiche Werte lassen die Verbindung unberührt, ein neuer Versuch kommt ohnehin alle 2 s), seit Version 21 (P16 A12) `youtube_enabled`, `youtube_client_id`, `youtube_quota` und `youtube_client_secret` (wie `twitch_client_secret`; verschlüsselt nach dem Secret von Twitch, vor `kern.ini`; ein Kern ohne YouTube weist es ab). Nur angegebene Werte ändern sich. Ein neuer Ausgang oder Versatz wirkt sofort, ohne Neustart. Steht `obs_enabled` darin, versucht der Kern die Verbindung zu OBS auch bei gleichen Werten neu: Damit wirkt «OK» nach einem Abbruch durch OBS. Das Passwort wird zuerst verschlüsselt, danach erst `kern.ini` geschrieben; `change_result` kann also später kommen. Der Kern prüft alle Werte; ist einer ungültig, ändert sich nichts und `change_result` hat `ok: false`, `code: rejected` und die Meldung, zum Beispiel «Port 80 ungültig, erlaubt sind 1024 bis 32767.». Sonst schreibt er die Datei, schickt `settings` an alle (auch an den Absender) und dann `change_result` `ok: true`. Ohne Wert oder mit falschem Typ: `change_result` `invalid_message` (bzw. `error`, wenn `request_id` fehlt).
 
 ```json
 {"type":"update_settings","request_id":9,"port":8090}
@@ -910,6 +920,45 @@ Ergänzt mit dem Bericht P13 (`docs/archiv/berichte/P13-bericht.md`); Einzelheit
 - **EventSub (`EventSubConnection`, nur solange der Kanal angemeldet ist):** nach `session_welcome` die 10 Abos von P13 (`channel.chat.message`, `channel.follow`, `channel.subscribe`, `channel.subscription.message`, `channel.subscription.gift`, `channel.cheer`, `channel.raid`, `channel.channel_points_custom_reward_redemption.add`, `stream.online`, `stream.offline`) und die 3 von P16 A1 (`channel.chat.message_delete`, `channel.chat.clear_user_messages`, `channel.chat.clear`, Bedingung wie `channel.chat.message`: `broadcaster_user_id` und `user_id` des Kanals, Recht `user:read:chat`) parallel; dazu einmal `GET /helix/streams` für den Stream-Zustand beim Start (`twitch.stream_online` mit `at_start: true`, nur einmal je Start des Kerns). Keepalive von Twitch plus 5 s, sonst neu verbinden; bei `session_reconnect` schliesst der Kern die alte Verbindung erst nach dem Welcome der neuen. `revocation` mit `authorization_revoked` setzt die Anmeldung des Kanals auf «abgelaufen». Doppelte `message_id` (die letzten 500) werden übergangen. Verlorene Ereignisse liefert Twitch nicht nach.
 - **Abzeichen «Chat Bot»:** aktiv nur mit App-Token (Client Credentials aus Client-ID und Secret, nur im Speicher, erneuert 10 min vor Ablauf und nach 401), `user:bot` beim Bot und `channel:bot` beim Kanal; sonst nennt `badge_problem` den Grund. Gesendet wird erst mit P14.
 - **Protokoll:** nie Token, Secret, `device_code` oder `user_code`, keine Chat-Texte; Meldungen nennen nur Typ, Feld oder Grund.
+
+## Anbindung an YouTube (P16 A12, seit Version 21)
+
+Der Kern hält die Anbindung in `YouTubeCore` (`src/core/youtubecore.h/.cpp`, nur mit dem Schalter `DSS_CORE_YOUTUBE`): Anmeldung (`YouTubeAuth`, P16 A10), Live-Chat (`YouTubeLiveChat`, P16 A11) und Kontingent (`YouTubeQuota`) zusammen. Standardmässig aus (`kern.ini [youtube] aktiv=nein`). Aus oder ohne Client-ID ist alles angehalten; die Dateien bleiben. Token und Client Secret liegen verschlüsselt neben `kern.ini` (`youtube-token.cred`, `youtube-client-secret.cred`, `systemd-creds --user`, Namen `dss-youtube-token` und `dss-youtube-client-secret`). Für Tests ersetzt `dss-core --youtube-testserver http://127.0.0.1:PORT` alle Adressen von Google; jede andere Adresse bricht den Start mit Exit-Code 1 ab.
+
+- **Kontingent (Entscheid A12):** Der Verbrauch des Tages liegt in `youtube-kontingent.json` im Datenordner (`{"day":"JJJJ-MM-TT","used":N,"quota_exceeded":wahr/falsch}`, Tag nach Pazifikzeit), damit ein Neustart am selben Tag nicht bei 0 beginnt; ein fremder Tag zählt nicht. Geschrieben bei jeder Änderung des Zustands, sonst höchstens alle 60 s und beim Beenden. Die Abfragen buchen ohne Änderung des Zustands; der Kern prüft darum alle 5 s, ob sich der Verbrauch geändert hat, und schickt dann `youtube_status`. `channels.list` der Anmeldung zählt mit.
+- **`connections.youtube`:** `off` (aus, ohne Client-ID, nicht angemeldet), `connecting` (Prüfung der Anmeldung läuft oder der Live-Chat wartet noch auf sie), `connected` (angemeldet, Suche nach dem Stream oder Live-Chat verbunden), `error` (Anmeldung abgelaufen oder ungültig, Abfragen wegen Kontingent angehalten, Fehler des Live-Chats). Kein aktiver Stream gilt als verbunden.
+- **Protokoll:** nie Token, Secret, Adresse der Zustimmung oder `state`, keine Chat-Texte; die Zeile «Einstellungen YouTube: …» nennt nur ein/aus, ob die Client-ID gesetzt ist, und das Kontingent.
+
+### `youtube_status` (Kern → Fenster)
+
+Geht nach `hello` an die neue Verbindung und bei jeder Änderung an alle. Ein Kern ohne YouTube schickt `enabled: false` und die Meldung «Kern ohne Anbindung an YouTube gebaut».
+
+| Feld | Typ | Inhalt |
+|---|---|---|
+| `enabled` | wahr/falsch | Kern mit Anbindung an YouTube gebaut (ob sie eingeschaltet ist, steht in `settings` und in den Zuständen) |
+| `account.state` | Text | `off`, `checking`, `ok`, `expired`, `error` (wie Twitch) |
+| `account.message` | Text oder `null` | Meldung zum Zustand |
+| `account.channel_id`, `account.channel_title` | Text oder `null` | Kanal aus `channels.list`, nur angemeldet |
+| `account.login_pending` | Objekt oder `null` | laufende Anmeldung: `authorization_url` (Adresse der Zustimmung mit PKCE und `state`, nur für das Fenster) und `expires_at` (UTC, ISO 8601) |
+| `chat.state` | Text | `off`, `no_login`, `searching`, `live`, `quota_stop`, `error` |
+| `chat.message`, `chat.broadcast_title` | Text oder `null` | Meldung; Titel der Sendung, nur `live` |
+| `quota.used`, `quota.limit`, `quota.stop_at` | ganze Zahlen | Verbrauch heute, Tagesgrenze, Grenze für den Halt (95 %) |
+| `quota.stopped` | wahr/falsch | Abfragen angehalten |
+| `quota.reset_at` | Text oder `null` | Beginn des nächsten Tages nach Pazifikzeit (UTC, ISO 8601), `null` nur ohne YouTube im Kern |
+
+```json
+{"account":{"channel_id":"UC123","channel_title":"Kanal","login_pending":null,"message":null,"state":"ok"},"chat":{"broadcast_title":null,"message":null,"state":"searching"},"enabled":true,"quota":{"limit":10000,"reset_at":"2026-12-03T08:00:00Z","stop_at":9500,"stopped":false,"used":12},"type":"youtube_status"}
+```
+
+### `youtube_login_start`, `youtube_login_cancel`, `youtube_logout` (Fenster → Kern)
+
+Feld: `request_id`. Antwort `change_result`: `ok: true`, wenn angenommen (die Adresse der Zustimmung kommt danach in `youtube_status`, das Fenster öffnet sie im Browser); `rejected` «YouTube ist aus oder die Client-ID fehlt.» bzw. «Kern ohne Anbindung an YouTube gebaut.». Abmelden geht auch bei ausgeschaltetem YouTube, widerruft das Token bei Google und löscht `youtube-token.cred`.
+
+```json
+{"type":"youtube_login_start","request_id":7}
+```
+
+`dss-cli youtube-status` zeigt Anmeldung, Live-Chat und Kontingent (ohne die Adresse der Zustimmung).
 
 ## Kamera-Dienst (P15 d2, seit Version 19)
 
