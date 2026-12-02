@@ -205,10 +205,10 @@ const QHash<QString, Limit> kKnown = {
     {QStringLiteral("Chat oben|ganzes Overlay"), {1.8, 14, 22}},             // 1.394, 11, 17.47 %
     {QStringLiteral("Chat oben|oben, im Nachrücken"), {1.9, 14, 23}},        // 1.488, 11, 17.68 %
     {QStringLiteral("Farbfläche|ganzes Overlay"), {0.2, 15, 2}},             // 0.068, 12, 0.33 % (P17 F3, 3 Läufe)
-    // P17 B4: noch nicht gemessen (die Spur baute ohne Fenstertests); vorläufig die Grenze der Art
-    // «Hintergrund», denn Schichten, Leiste und Regler zeichnen beide Seiten wie in P16 B4, nur die
-    // Seite auf zwei Canvas übereinander. Lotse misst und trägt die Werte hier nach.
-    {QStringLiteral("Hintergrund Durchlauf|ganzes Overlay"), {0.6, 9, 1}},
+    // P17 B4: gemessen von Lotse am 2026-12-02 (240° und 359,75°, feste Zeit): ganzes Overlay höchstens
+    // 0.335, 7, 0.00 %; Bereiche höchstens 0.437, 7, 0.00 %. Mit Reserve ×1.25 passt die Grenze der Art
+    // «Hintergrund» {0.6, 9, 1}, sie bleibt.
+    {QStringLiteral("Hintergrund Durchlauf|ganzes Overlay"), {0.6, 9, 1}},             // 0.335, 7, 0.00 %
 };
 
 // Nur notieren (Entscheid des Nutzers 2026-11-08): HEVC spielt kein Browser ab, ohne Grenze.
