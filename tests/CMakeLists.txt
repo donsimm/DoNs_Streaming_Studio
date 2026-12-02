@@ -668,6 +668,17 @@ if(DSS_CORE_TWITCH)
   add_dependencies(tst_kernfarbwahl dss-core dss-cli)
   add_test(NAME tst_kernfarbwahl COMMAND tst_kernfarbwahl)
 endif()
+# N2 (Mangel M2): Hintergrund im Editor folgt Bildern und Farbwahl des Kerns (dss-core als Prozess,
+# dss-cli probelauf-farbe), ohne Fenster
+if(DSS_BUILD_APP AND DSS_APP_RENDERER AND DSS_CORE_TWITCH)
+  qt_add_executable(tst_editorhintergrund tst_editorhintergrund.cpp prozesshilfe.h)
+  target_link_libraries(tst_editorhintergrund PRIVATE dss_render dss_warnings Qt6::Test)
+  target_compile_definitions(tst_editorhintergrund PRIVATE DSS_CORE_BIN="$<TARGET_FILE:dss-core>"
+    DSS_CLI_BIN="$<TARGET_FILE:dss-cli>")
+  add_dependencies(tst_editorhintergrund dss-core dss-cli)
+  add_test(NAME tst_editorhintergrund COMMAND tst_editorhintergrund)
+  set_tests_properties(tst_editorhintergrund PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 # B8: Bereich «Farbwahl» im Dialog «Einstellungen» gegen den Testserver von Twitch
 if(TARGET tst_fensterbearbeiten)
   target_sources(tst_fensterbearbeiten PRIVATE twitchtestserver.h)

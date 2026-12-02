@@ -16,6 +16,10 @@
 
 class QPainter;
 
+namespace dss {
+class CoreClient;
+}
+
 // Zeichner der Art «background» im Editor (P16 B3, Plan Abschnitt 5.2; gleiches Bild wie
 // web/hintergrund.js, K-07). Ebenen von unten nach oben:
 //   1. Grundfarbe #0d0b0a, darüber bild.jpg mit «cover» in den Kasten
@@ -46,6 +50,12 @@ public:
     // Stand der Abstimmung (color_vote, Plan 3.3): hue leer = keine Stimme, dann gilt der Farbton
     // der Quelle. Der Übergang läuft von fromHue nach hue und ist beim Aufruf elapsedMs alt.
     void setVote(std::optional<double> hue, double fromHue, qint64 elapsedMs);
+
+    // P16 N2 (Mangel M2): Bilder (background_files, aus dir = userBackgroundDir()) und Farbwahl
+    // (color_vote) folgen dem Stand des Kerns, jetzt und bei jeder Änderung. Ohne Stand (keine
+    // Verbindung) bleibt der letzte; nach dem Verbinden schickt der Kern beides neu. client muss
+    // länger leben als der Zeichner oder vorher die Verbindungen lösen (Qt löst sie beim Zerstören).
+    void followCore(const dss::CoreClient *client, const QString &dir);
 
     // Farbton am Regler jetzt: bei «vote» mit Stimme aus dem Übergang, sonst der Farbton der Quelle.
     double currentHue(const dss::BackgroundProperties &background) const;

@@ -9,10 +9,13 @@
 #include <QImageReader>
 #include <QPainter>
 #include <QRawFont>
+#include <QSet>
 
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <vector>
 
 // Quellen:
@@ -28,6 +31,16 @@ namespace {
 
 // Skalierte Bilder höchstens so viele Bytes (Emotes und GIFs in der Grösse der Zeile)
 constexpr qint64 kScaledCacheBytes = 32 * 1024 * 1024;
+// In Ruhe je Quelle und Bild der Leinwand höchstens so viele Nachrichten genau neu zeichnen
+constexpr int kRefinePerPaint = 2;
+// Schatten animierter Bilder (je Bild der Animation und Lage) höchstens so viele Bytes
+constexpr qint64 kImageShadowCacheBytes = 16 * 1024 * 1024;
+
+// Schatten wie im Canvas: Standardabweichung = halbe Unschärfe
+constexpr double kShadowSigma = dss::chatlayout::kShadowBlur / 2;
+// Rand der Bilder je Nachricht: Reichweite der Unschärfe (3 σ, wie chatShadow) und 4 px für Kanten
+// von Schrift und Bildern, die über den Kasten der Nachricht ragen
+const int kPad = std::max(1, int(std::ceil(3 * kShadowSigma))) + 4;
 
 QFont makeFont(const QString &family, int weight, bool italic, int pixelSize)
 {
@@ -47,6 +60,7 @@ ChatRenderer::ChatRenderer(QObject *parent) : QObject(parent)
     m_started.start();
     m_clock = [this] { return m_started.elapsed(); };
     m_scaled.setMaxCost(kScaledCacheBytes);
+    m_imageShadows.setMaxCost(kImageShadowCacheBytes);
     m_timer.setSingleShot(true);
     m_timer.setTimerType(Qt::PreciseTimer);
     connect(&m_timer, &QTimer::timeout, this, &ChatRenderer::onTick);
@@ -58,6 +72,7 @@ void ChatRenderer::setDataDir(const QString &dir)
         return;
     m_dataDir = dir;
     m_fonts.clear();
+    m_cache.clear();
     emit changed();
 }
 
@@ -85,9 +100,25 @@ void ChatRenderer::setSources(const QList<dss::ChatSourceInfo> &sources)
     m_sources.clear();
     for (const dss::ChatSourceInfo &s : sources)
         m_sources.insert(s.source, s);
+    // Bilder von Nachrichten und Quellen, die nicht mehr im Stand sind, weg
+    for (auto c = m_cache.begin(); c != m_cache.end();) {
+        const auto s = m_sources.constFind(c.key());
+        if (s == m_sources.cend()) {
+            c = m_cache.erase(c);
+            continue;
+        }
+        QSet<QString> ids;
+        for (const dss::ChatMessageInfo &m : s->messages)
+            ids.insert(m.id);
+        c->messages.removeIf([&ids](QHash<QString, MessageImage>::iterator e) { return !ids.contains(e.key()); });
+        ++c;
+    }
     m_received = m_clock();
     schedule();
-    emit changed();
+    // Läuft der Takt, zeigt ihn der nächste (höchstens kTickMs später; eine neue Nachricht beginnt
+    // unsichtbar). Sonst zeichnete die Leinwand bei 20 Nachrichten/s je Quelle 20 Mal mehr (P16 N2).
+    if (m_nextTick < 0)
+        emit changed();
 }
 
 QMap<QString, bool> ChatRenderer::imageUrls() const
@@ -113,6 +144,10 @@ QMap<QString, bool> ChatRenderer::imageUrls() const
 void ChatRenderer::imagesChanged()
 {
     m_scaled.clear(); // die Zeiger der Bilder gelten nicht mehr
+    m_imageShadows.clear();
+    // Die Bilder je Nachricht bleiben: jede prüft beim Zeichnen ihre Bilder (imageState). Das
+    // Fenster meldet jedes geladene und jedes verworfene GIF (P16 N2: vorher alles neu, bei 20
+    // Nachrichten/s mehrmals je Sekunde)
     schedule();
     emit changed();
 }
@@ -150,9 +185,18 @@ void ChatRenderer::schedule()
             }
         }
     }
-    if (moving)
-        m_timer.start(kTickMs);
-    else if (next >= 0)
+    if (moving) {
+        // Feste Zeitpunkte im Abstand kTickMs (P16 N2): ein neuer Stand (bei 20 Nachrichten/s alle
+        // 50 ms) schiebt den nächsten Takt nicht mehr hinaus; liegt er weiter als einen Takt
+        // zurück, beginnt der Takt neu
+        const qint64 now = m_started.elapsed();
+        if (m_nextTick < 0 || m_nextTick < now - kTickMs)
+            m_nextTick = now + kTickMs;
+        m_timer.start(int(std::max<qint64>(m_nextTick - now, 0)));
+        return;
+    }
+    m_nextTick = -1;
+    if (next >= 0)
         m_timer.start(int(std::clamp<qint64>(next, 1, INT_MAX)));
     else
         m_timer.stop();
@@ -160,6 +204,9 @@ void ChatRenderer::schedule()
 
 void ChatRenderer::onTick()
 {
+    if (m_nextTick >= 0)
+        m_nextTick += kTickMs;
+    m_refinePending = false; // setzt paint wieder, solange Bilder ungenau sind
     emit changed();
     schedule();
 }
@@ -240,6 +287,158 @@ void ChatRenderer::drawImage(QPainter *painter, const QString &url, const QRectF
     painter->drawImage(rect, *scaled(frame, rect.size()));
 }
 
+QList<const QImage *> ChatRenderer::imageState(const dss::ChatSourceInfo &info, const dss::ChatMessageInfo &message) const
+{
+    // Ein Eintrag je Bild der Nachricht (Emotes, dann GIFs): das stehende Bild, das gezeichnet würde
+    // (nullptr = fehlt), animiert die Marke. Gleicher Zeiger zur gleichen Adresse = gleiches Bild,
+    // auch wenn es verworfen und neu geladen wurde.
+    static const QImage animatedMark;
+    QList<const QImage *> state;
+    const auto add = [&](const QString &key) {
+        const QString url = info.images.value(key);
+        if (!m_images || url.isEmpty())
+            state.append(nullptr);
+        else if (m_images->chatAnimated(url))
+            state.append(&animatedMark);
+        else
+            state.append(m_images->chatFrame(url, 0));
+    };
+    for (const dss::ChatLineInfo &line : message.lines) {
+        for (const dss::ChatRunInfo &run : line.runs) {
+            if (!run.emote.isEmpty())
+                add(run.emote);
+        }
+    }
+    for (const dss::ChatGifInfo &gif : message.gifs)
+        add(gif.gif);
+    return state;
+}
+
+const ChatRenderer::MessageImage &ChatRenderer::messageImage(SourceCache &cache, const dss::ChatSourceInfo &info,
+                                                             const dss::ChatMessageInfo &message, int rise,
+                                                             const Fonts &fonts, int *refineBudget) const
+{
+    // Lage im Kasten: ganze Pixel (Oberkante abgerundet plus Nachrücken) und der Bruchteil, der im
+    // Bild bleibt; so liegt jedes Pixel wie beim Zeichnen direkt auf die Ebene
+    dss::ChatMessageInfo key = message;
+    key.top = 0;
+    key.ageMs = 0;
+    key.fadeAtMs.reset();
+    const int floorTop = int(std::floor(message.top)) + rise;
+    const double frac = message.top - std::floor(message.top);
+    const double top = message.top + rise;
+    const QSize size(cache.size.width() + 2 * kPad, int(std::ceil(frac + message.height)) + 2 * kPad);
+    // Kasten der Quelle im Bild: der Inhalt ausserhalb wirft keinen Schatten (wie die eine Ebene
+    // bisher und der Filter der Seite). Für Nachrichten ganz im Kasten unabhängig von der Lage.
+    const QRect clip = QRect(kPad, kPad - floorTop, cache.size.width(), cache.size.height()).intersected(QRect(QPoint(), size));
+    const QList<const QImage *> images = imageState(info, message);
+    const auto found = cache.messages.constFind(message.id);
+    if (found != cache.messages.cend() && found->info == key && found->images == images) {
+        if (found->frac == frac && found->clip == clip)
+            return *found;
+        // Während des Nachrückens bleibt das Bild, auch wenn der Bruchteil anders ist: Mit jeder neuen
+        // Nachricht rücken die Oberkanten um Höhe plus Abstand (meist gebrochen), bei 20 Nachrichten/s
+        // wäre sonst jedes Bild jeder Nachricht neu. paint setzt es auf den nächsten ganzen Pixel
+        // (höchstens 0,5 px daneben); in Ruhe wird es genau gezeichnet. Nur, wenn es alles enthält,
+        // was jetzt im Kasten liegt (Kasten relativ zur Nachricht, ±1 px wegen der Rundung).
+        const double visibleTop = std::max(-top, double(-kPad));
+        const double visibleBottom = std::min(cache.size.height() - top, message.height + kPad);
+        const bool covers = std::max(found->boxTop, double(-kPad)) <= visibleTop + 1
+                            && std::min(found->boxBottom, message.height + kPad) >= visibleBottom - 1;
+        if (covers && rise != 0)
+            return *found;
+        // In Ruhe je Bild der Leinwand höchstens *refineBudget genau: Nach jeder neuen Nachricht sind
+        // alle Bilder ungenau, alle auf einmal gäben eine Lücke (bei 1,9 Nachrichten/s bis 235 ms);
+        // die anderen folgen in den nächsten Bildern (paint stellt den Takt)
+        if (covers && *refineBudget <= 0) {
+            m_refinePending = true;
+            return *found;
+        }
+        if (covers)
+            --*refineBudget;
+    }
+
+    // Während des Nachrückens ohne Anschnitt: so enthält das Bild jede spätere Lage (die neueste
+    // Nachricht kommt von unten in den Kasten); in Ruhe mit dem genauen Anschnitt
+    const bool whole = rise != 0;
+    MessageImage &image = cache.messages[message.id];
+    image.info = key;
+    image.images = images;
+    image.frac = frac;
+    image.clip = whole ? QRect(kPad, 0, cache.size.width(), size.height()) : clip; // waagrecht wie in Ruhe
+    image.boxTop = whole ? -std::numeric_limits<double>::infinity() : -top;
+    image.boxBottom = whole ? std::numeric_limits<double>::infinity() : cache.size.height() - top;
+    image.moving.clear();
+    image.content = QImage(size, QImage::Format_ARGB32_Premultiplied);
+    image.content.fill(Qt::transparent);
+    {
+        QPainter lp(&image.content);
+        lp.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
+        lp.setClipRect(image.clip);
+        lp.translate(kPad, kPad + frac);
+        lp.setFont(fonts.name);
+        lp.setPen(QColor::fromString(message.nameColor));
+        lp.drawText(QPointF(message.nameX, message.nameBaseline), message.name);
+        lp.setFont(fonts.text);
+        lp.setPen(fonts.textColor);
+        // Animierte Bilder zeichnet paint je Bild; ein Zero-Width über einem animierten Emote auch,
+        // damit es darüber bleibt
+        const auto animated = [this](const QString &url) { return m_images && !url.isEmpty() && m_images->chatAnimated(url); };
+        for (const dss::ChatLineInfo &line : message.lines) {
+            bool previousMoving = false;
+            for (const dss::ChatRunInfo &run : line.runs) {
+                if (run.emote.isEmpty()) {
+                    lp.drawText(QPointF(run.x, line.y + message.textBaseline), run.text);
+                    continue;
+                }
+                // Emote senkrecht mittig in der Zeile; Zero-Width hat schon die Lage des vorigen
+                // Emotes und kommt danach, also darüber
+                const QRectF rect(run.x, line.y + (message.lineHeight - run.height) / 2, run.width, run.height);
+                const QString url = info.images.value(run.emote);
+                previousMoving = animated(url) || (run.overlay && previousMoving);
+                if (previousMoving)
+                    image.moving.append({url, rect});
+                else
+                    drawImage(&lp, url, rect, 0);
+            }
+        }
+        for (const dss::ChatGifInfo &gif : message.gifs) {
+            const QRectF rect(gif.x, gif.y, gif.width, gif.height);
+            const QString url = info.images.value(gif.gif);
+            if (animated(url))
+                image.moving.append({url, rect});
+            else
+                drawImage(&lp, url, rect, 0);
+        }
+    }
+    image.shadow = cache.chat.shadow ? dss::chatShadow(image.content, kShadowSigma, dss::chatlayout::kShadowAlpha) : QImage();
+    ++m_messageImagesDrawn;
+    return image;
+}
+
+QImage ChatRenderer::imageShadow(const QImage *frame, const QRectF &rect) const
+{
+    // Schatten eines animierten Bildes an seiner Lage (Bruchteil im Bild), Ursprung (−kPad, −kPad)
+    // ab den abgerundeten Ecken; je Bild der Animation einmal
+    const QPointF frac(rect.x() - std::floor(rect.x()), rect.y() - std::floor(rect.y()));
+    const QString key = QString::number(quintptr(frame), 16) + QLatin1Char('/') + QString::number(rect.width())
+                        + QLatin1Char('x') + QString::number(rect.height()) + QLatin1Char('+')
+                        + QString::number(frac.x()) + QLatin1Char('+') + QString::number(frac.y());
+    if (const QImage *cached = m_imageShadows.object(key))
+        return *cached; // geteilt, ohne Kopie der Pixel
+    QImage content(int(std::ceil(frac.x() + rect.width())) + 2 * kPad, int(std::ceil(frac.y() + rect.height())) + 2 * kPad,
+                   QImage::Format_ARGB32_Premultiplied);
+    content.fill(Qt::transparent);
+    {
+        QPainter p(&content);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        p.drawImage(QRectF(QPointF(kPad, kPad) + frac, rect.size()), *scaled(frame, rect.size()));
+    }
+    const QImage shadow = dss::chatShadow(content, kShadowSigma, dss::chatlayout::kShadowAlpha);
+    m_imageShadows.insert(key, new QImage(shadow), shadow.sizeInBytes()); // grösser als der Speicher: nicht behalten
+    return shadow;
+}
+
 void ChatRenderer::paint(QPainter *painter, const dss::Source &source) const
 {
     const auto it = m_sources.constFind(source.id);
@@ -250,17 +449,31 @@ void ChatRenderer::paint(QPainter *painter, const dss::Source &source) const
     const FontEntry *nameEntry = font(p.nameFontFile);
     if (!textEntry || !nameEntry)
         return;
-    const QFont textFont = makeFont(textEntry->family, textEntry->weight, textEntry->italic, p.fontSize);
-    const QFont nameFont = makeFont(nameEntry->family, nameEntry->weight, nameEntry->italic, p.fontSize);
     int r = 255, g = 255, b = 255, a = 255;
     dss::colorParts(p.textColor, &r, &g, &b, &a);
-    const QColor textColor(r, g, b, a);
+    const Fonts fonts{makeFont(textEntry->family, textEntry->weight, textEntry->italic, p.fontSize),
+                      makeFont(nameEntry->family, nameEntry->weight, nameEntry->italic, p.fontSize),
+                      QColor(r, g, b, a)};
     const qint64 clock = m_clock();
 
-    // Text, Namen, Emotes und GIFs auf eine Ebene in Pixeln des Overlays; aus ihr entsteht der
-    // Schatten (getrennte Unschärfe der Alpha-Maske, Plan 4.1). Symbole ohne Schatten darüber.
-    QImage layer(source.width, source.height, QImage::Format_ARGB32_Premultiplied);
+    // Andere Eigenschaften oder Grösse: alle Bilder der Quelle neu
+    SourceCache &cache = m_cache[source.id];
+    const QSize size(source.width, source.height);
+    if (cache.chat != p || cache.size != size) {
+        cache.chat = p;
+        cache.size = size;
+        cache.messages.clear();
+    }
+
+    // Text, Namen, Emotes und GIFs auf eine Ebene in Pixeln des Overlays, ihre Schatten (getrennte
+    // Unschärfe der Alpha-Maske, Plan 4.1) auf eine zweite; Symbole ohne Schatten darüber.
+    QImage layer(size, QImage::Format_ARGB32_Premultiplied);
     layer.fill(Qt::transparent);
+    QImage shadowLayer;
+    if (p.shadow) {
+        shadowLayer = QImage(size, QImage::Format_ARGB32_Premultiplied);
+        shadowLayer.fill(Qt::transparent);
+    }
     struct Icon
     {
         QImage image;
@@ -270,9 +483,14 @@ void ChatRenderer::paint(QPainter *painter, const dss::Source &source) const
     QList<Icon> icons;
     {
         QPainter lp(&layer);
-        lp.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform);
+        lp.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        int refineBudget = kRefinePerPaint;
+        std::optional<QPainter> sp;
+        if (p.shadow)
+            sp.emplace(&shadowLayer);
         const dss::ChatMessageInfo &newest = it->messages.constLast();
-        const double rise = dss::chatRiseOffset(age(newest), newest.height, p.fontSize);
+        // Nachrücken auf ganzen Pixeln: so bleibt das Bild jeder Nachricht gültig (P16 N2)
+        const int rise = int(std::lround(dss::chatRiseOffset(age(newest), newest.height, p.fontSize)));
         for (const dss::ChatMessageInfo &m : it->messages) {
             const qint64 messageAge = age(m);
             const int fadeAfterS = m.fadeAtMs ? int(*m.fadeAtMs / 1000) : 0;
@@ -280,43 +498,39 @@ void ChatRenderer::paint(QPainter *painter, const dss::Source &source) const
             const double top = m.top + rise;
             if (opacity <= 0 || top >= source.height || top + m.height <= 0)
                 continue;
+            // Oberkante, an der das Bild liegt: genau top, solange sein Bruchteil stimmt (immer in Ruhe)
+            const MessageImage &image = messageImage(cache, *it, m, rise, fonts, &refineBudget);
+            const int imageTop = int(std::lround(top - image.frac));
+            const QPoint origin(-kPad, imageTop - kPad);
             if (m.icon) {
                 const SymbolEntry &s = symbol(m.platform, m.iconSize);
                 if (!s.image.isNull())
-                    icons.append({s.image, s.rect.translated(0, top), opacity});
+                    icons.append({s.image, s.rect.translated(0, imageTop + image.frac), opacity});
             }
-            lp.save();
             lp.setOpacity(opacity);
-            lp.translate(0, top);
-            lp.setFont(nameFont);
-            lp.setPen(QColor::fromString(m.nameColor));
-            lp.drawText(QPointF(m.nameX, m.nameBaseline), m.name);
-            lp.setFont(textFont);
-            lp.setPen(textColor);
-            for (const dss::ChatLineInfo &line : m.lines) {
-                for (const dss::ChatRunInfo &run : line.runs) {
-                    if (run.emote.isEmpty()) {
-                        lp.drawText(QPointF(run.x, line.y + m.textBaseline), run.text);
-                    } else {
-                        // Emote senkrecht mittig in der Zeile; Zero-Width hat schon die Lage des
-                        // vorigen Emotes und kommt danach, also darüber
-                        const QRectF rect(run.x, line.y + (m.lineHeight - run.height) / 2, run.width, run.height);
-                        drawImage(&lp, it->images.value(run.emote), rect, clock);
-                    }
-                }
+            lp.drawImage(origin, image.content);
+            if (sp) {
+                sp->setOpacity(opacity);
+                sp->drawImage(origin, image.shadow);
             }
-            for (const dss::ChatGifInfo &gif : m.gifs)
-                drawImage(&lp, it->images.value(gif.gif), QRectF(gif.x, gif.y, gif.width, gif.height), clock);
-            lp.restore();
+            for (const MovingImage &moving : image.moving) {
+                const QImage *frame = m_images ? m_images->chatFrame(moving.url, clock) : nullptr;
+                if (!frame || frame->isNull())
+                    continue;
+                const QRectF rect = moving.rect.translated(0, imageTop + image.frac);
+                if (sp) {
+                    const QPoint at(int(std::floor(rect.x())) - kPad, int(std::floor(rect.y())) - kPad);
+                    sp->drawImage(at, imageShadow(frame, rect));
+                }
+                lp.drawImage(rect, *scaled(frame, rect.size()));
+            }
         }
     }
 
     painter->save();
     painter->setClipRect(QRectF(0, 0, source.width, source.height), Qt::IntersectClip);
-    if (p.shadow) {
-        const QImage shadow = dss::chatShadow(layer, dss::chatlayout::kShadowBlur / 2, dss::chatlayout::kShadowAlpha);
-        painter->drawImage(QPointF(0, dss::chatlayout::kShadowOffsetY), shadow);
-    }
+    if (p.shadow)
+        painter->drawImage(QPointF(0, dss::chatlayout::kShadowOffsetY), shadowLayer);
     painter->drawImage(QPointF(0, 0), layer);
     const double opacity = painter->opacity();
     for (const Icon &icon : std::as_const(icons)) {
@@ -324,6 +538,9 @@ void ChatRenderer::paint(QPainter *painter, const dss::Source &source) const
         painter->drawImage(icon.rect, icon.image);
     }
     painter->restore();
+    // Noch ungenaue Bilder in Ruhe: nächstes Bild spätestens nach einem Takt
+    if (m_refinePending && (!m_timer.isActive() || m_timer.remainingTime() > kTickMs))
+        m_timer.start(kTickMs);
 }
 
 namespace dss {
@@ -338,12 +555,32 @@ QImage chatShadow(const QImage &content, double sigma, double alpha)
     if (w <= 0 || h <= 0)
         return out;
 
+    // Alpha und Bereich mit Inhalt, je Zeile und gesamt (P16 N2): Ausserhalb ist die Maske 0, dort
+    // wird nicht gerechnet. Nullen tragen zu keiner Summe bei, das Ergebnis bleibt gleich.
     std::vector<float> mask(size_t(w) * h);
+    std::vector<int> rowFirst(size_t(h), w); // erste Spalte mit Inhalt, w = keine
+    std::vector<int> rowLast(size_t(h), -1);
+    int x0 = w, x1 = -1, y0 = h, y1 = -1;
     for (int y = 0; y < h; ++y) {
         const auto *line = reinterpret_cast<const QRgb *>(src.constScanLine(y));
-        for (int x = 0; x < w; ++x)
-            mask[size_t(y) * w + x] = float(qAlpha(line[x]));
+        float *m = mask.data() + size_t(y) * w;
+        for (int x = 0; x < w; ++x) {
+            const int a = qAlpha(line[x]);
+            m[x] = float(a);
+            if (a) {
+                rowFirst[size_t(y)] = std::min(rowFirst[size_t(y)], x);
+                rowLast[size_t(y)] = x;
+            }
+        }
+        if (rowLast[size_t(y)] >= 0) {
+            x0 = std::min(x0, rowFirst[size_t(y)]);
+            x1 = std::max(x1, rowLast[size_t(y)]);
+            y0 = std::min(y0, y);
+            y1 = y;
+        }
     }
+    if (y1 < 0)
+        return out; // nichts mit Deckkraft
     if (sigma > 0) {
         // Gauss-Kern, Radius 3 σ, Summe 1; ausserhalb des Bildes ist es durchsichtig
         const int radius = std::max(1, int(std::ceil(3 * sigma)));
@@ -355,27 +592,46 @@ QImage chatShadow(const QImage &content, double sigma, double alpha)
         }
         for (float &k : kernel)
             k /= sum;
-        std::vector<float> tmp(mask.size());
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
+        // Über Zeiger statt operator[]: im Debug-Bau sonst ein Aufruf je Schritt (P16 N2); Reihenfolge
+        // der Summen unverändert, gleiches Ergebnis
+        std::vector<float> tmp(mask.size()); // 0 ausserhalb der gerechneten Stellen
+        const float *k = kernel.data() + radius; // k[i] für i = −radius … radius
+        // Waagrecht: nur Zeilen mit Inhalt, je Zeile nur in Reichweite ihres Inhalts
+        for (int y = y0; y <= y1; ++y) {
+            if (rowLast[size_t(y)] < 0)
+                continue;
+            const float *in = mask.data() + size_t(y) * w;
+            float *out = tmp.data() + size_t(y) * w;
+            const int last = std::min(w - 1, rowLast[size_t(y)] + radius);
+            for (int x = std::max(0, rowFirst[size_t(y)] - radius); x <= last; ++x) {
                 float v = 0;
-                for (int i = std::max(-radius, -x); i <= std::min(radius, w - 1 - x); ++i)
-                    v += kernel[size_t(i + radius)] * mask[size_t(y) * w + x + i];
-                tmp[size_t(y) * w + x] = v;
+                const int hi = std::min(radius, w - 1 - x);
+                for (int i = std::max(-radius, -x); i <= hi; ++i)
+                    v += k[i] * in[x + i];
+                out[x] = v;
             }
         }
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
+        // Senkrecht: im Bereich mit Inhalt plus Radius; ausserhalb bleibt die Maske 0
+        x0 = std::max(0, x0 - radius);
+        x1 = std::min(w - 1, x1 + radius);
+        y0 = std::max(0, y0 - radius);
+        y1 = std::min(h - 1, y1 + radius);
+        for (int y = y0; y <= y1; ++y) {
+            const int lo = std::max(-radius, -y);
+            const int hi = std::min(radius, h - 1 - y);
+            float *out = mask.data() + size_t(y) * w;
+            for (int x = x0; x <= x1; ++x) {
+                const float *in = tmp.data() + x;
                 float v = 0;
-                for (int i = std::max(-radius, -y); i <= std::min(radius, h - 1 - y); ++i)
-                    v += kernel[size_t(i + radius)] * tmp[size_t(y + i) * w + x];
-                mask[size_t(y) * w + x] = v;
+                for (int i = lo; i <= hi; ++i)
+                    v += k[i] * in[size_t(y + i) * w];
+                out[x] = v;
             }
         }
     }
-    for (int y = 0; y < h; ++y) {
+    for (int y = y0; y <= y1; ++y) {
         auto *line = reinterpret_cast<QRgb *>(out.scanLine(y));
-        for (int x = 0; x < w; ++x) {
+        for (int x = x0; x <= x1; ++x) {
             const int value = std::clamp(int(std::lround(mask[size_t(y) * w + x] * alpha)), 0, 255);
             line[x] = qRgba(0, 0, 0, value); // Schwarz, vormultipliziert
         }

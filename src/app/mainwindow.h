@@ -128,7 +128,7 @@ private:
     void loadEmotes();
     void requestEmoteImages(const QList<dss::ChatRow> &rows);
 #if DSS_APP_RENDERER
-    // P16 A6: Quelle «Chat» auf der Leinwand (mainwindowemotes.cpp)
+    // P16 A6: Quelle «Chat» auf der Leinwand (mainwindowemotes.cpp); seit N2 auch der Hintergrund
     void connectOverlayChat();
     void requestOverlayChatImages();
 #endif

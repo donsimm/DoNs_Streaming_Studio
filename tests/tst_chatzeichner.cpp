@@ -12,12 +12,17 @@
 #include <QBuffer>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QPainter>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
 
 namespace {
 
@@ -92,6 +97,64 @@ dss::ChatSourceInfo sourceInfo(const QUuid &id, qint64 ageMs, std::optional<qint
     return info;
 }
 
+// P16 N2 (M1): volle Quelle wie in der Lastprobe (520 × 1000), count Nachrichten untereinander,
+// die neueste mit Alter newestAgeMs (rückt nach), die anderen stehen
+constexpr int kFullWidth = 520;
+constexpr int kFullHeight = 1000;
+dss::ChatSourceInfo fullSourceInfo(const QUuid &id, int count, qint64 newestAgeMs)
+{
+    dss::ChatSourceInfo info = sourceInfo(id, 10'000);
+    const dss::ChatMessageInfo first = info.messages.takeFirst();
+    for (int i = 0; i < count; ++i) {
+        dss::ChatMessageInfo m = first;
+        m.id = QStringLiteral("twitch:%1").arg(i);
+        m.name = QStringLiteral("Zuschauer%1").arg(i);
+        m.top = kFullHeight - (count - i) * (kMessageHeight + kGap) + kGap;
+        m.ageMs = i == count - 1 ? newestAgeMs : 10'000 + 1000 * (count - i);
+        info.messages.append(m);
+    }
+    return info;
+}
+
+// Schatten wie dss::chatShadow vor P16 N2: über alle Pixel, gleiche Reihenfolge der Summen
+// (Vergleich für die Beschränkung auf den Bereich mit Inhalt)
+QImage denseShadow(const QImage &content, double sigma, double alpha)
+{
+    const QImage src = content.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const int w = src.width();
+    const int h = src.height();
+    std::vector<float> mask(size_t(w) * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            mask[size_t(y) * w + x] = float(qAlpha(src.pixel(x, y)));
+    const int radius = std::max(1, int(std::ceil(3 * sigma)));
+    std::vector<float> kernel(size_t(2 * radius + 1));
+    float sum = 0;
+    for (int i = -radius; i <= radius; ++i) {
+        kernel[size_t(i + radius)] = float(std::exp(-(i * i) / (2 * sigma * sigma)));
+        sum += kernel[size_t(i + radius)];
+    }
+    for (float &k : kernel)
+        k /= sum;
+    std::vector<float> tmp(mask.size());
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float v = 0;
+            for (int i = std::max(-radius, -x); i <= std::min(radius, w - 1 - x); ++i)
+                v += kernel[size_t(i + radius)] * mask[size_t(y) * w + x + i];
+            tmp[size_t(y) * w + x] = v;
+        }
+    QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float v = 0;
+            for (int i = std::max(-radius, -y); i <= std::min(radius, h - 1 - y); ++i)
+                v += kernel[size_t(i + radius)] * tmp[size_t(y + i) * w + x];
+            out.setPixel(x, y, qRgba(0, 0, 0, std::clamp(int(std::lround(v * alpha)), 0, 255)));
+        }
+    return out;
+}
+
 // Mitte des Emotes k1 ohne Nachrücken
 const QPoint kEmoteCenter(125, int(kTop + kLineHeight + kLineHeight / 2));
 
@@ -128,6 +191,7 @@ private slots:
     void ticksOnlyWhileMoving();
     void throughSourceRenderer();
     void overlayImages();
+    void frameCost();
 
 private:
     QImage render(qint64 ageMs, qint64 clockMs = 0, bool shadow = true, std::optional<qint64> fadeAtMs = std::nullopt,
@@ -237,6 +301,17 @@ void TestChatRenderer::shadowBlur()
     QCOMPARE(qAlpha(shadow.pixel(0, 0)), 0);
     // Ohne Unschärfe: nur die Deckkraft
     QCOMPARE(qAlpha(dss::chatShadow(dot, 0, 0.55).pixel(10, 10)), 140);
+    // P16 N2: nur im Bereich mit Inhalt gerechnet, gleich wie über alle Pixel (auch Inhalt am Rand)
+    QCOMPARE(shadow, denseShadow(dot, 1.5, 0.55));
+    QImage edges(40, 30, QImage::Format_ARGB32_Premultiplied);
+    edges.fill(Qt::transparent);
+    edges.setPixel(0, 0, qRgba(200, 200, 200, 200));
+    edges.setPixel(39, 12, qRgba(255, 255, 255, 255));
+    edges.setPixel(17, 29, qRgba(30, 30, 30, 30));
+    QCOMPARE(dss::chatShadow(edges, 1.5, 0.55), denseShadow(edges, 1.5, 0.55));
+    QImage empty(10, 10, QImage::Format_ARGB32_Premultiplied);
+    empty.fill(Qt::transparent);
+    QCOMPARE(dss::chatShadow(empty, 1.5, 0.55), empty);
 }
 
 void TestChatRenderer::paintsMessage()
@@ -403,6 +478,152 @@ void TestChatRenderer::overlayImages()
     QVERIFY(images.chatFrame(kEmoteUrl, 0));
     // Wieder gezeigt: wird neu bestellt
     QCOMPARE(images.takeMissing(wanted), (QMap<QString, bool>{{kGifUrl, true}}));
+}
+
+void TestChatRenderer::frameCost()
+{
+    // P16 N2 (M1): Lastprobe als Test. 8 Nachrichten mit animiertem Emote (eigener Takt), die
+    // neueste rückt nach (250 ms), die älteste ragt oben aus dem Kasten. 30 Bilder im Takt von 33 ms.
+    // Vorher entstand bei jedem Bild der Schatten der ganzen Quelle neu (Debug-Bau 2026-12-02:
+    // 104 ms je Bild, davon der Schatten allein siehe qInfo); jetzt nur das Bild einer neuen oder
+    // geänderten Nachricht.
+    dss::Source s = chatSource(true, QStringLiteral("media/semibold.ttf"));
+    s.width = kFullWidth;
+    s.height = kFullHeight;
+    const auto paintAt = [&s](const ChatRenderer &renderer) {
+        QImage image(kFullWidth, kFullHeight, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter p(&image);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        renderer.paint(&p, s);
+        p.end();
+        return image;
+    };
+    // Frischer Zeichner zur Uhr clockMs: zeichnet jede Nachricht neu (Vergleich mit dem Zwischenspeicher)
+    const auto fresh = [&](qint64 clockMs) {
+        qint64 freshClock = 0;
+        ChatRenderer renderer;
+        setUp(renderer, 0);
+        renderer.setClock([&freshClock] { return freshClock; });
+        renderer.setSources({fullSourceInfo(m_id, 8, 0)});
+        freshClock = clockMs;
+        return paintAt(renderer);
+    };
+
+    qint64 clock = 0;
+    ChatRenderer renderer;
+    setUp(renderer, 0);
+    renderer.setClock([&clock] { return clock; });
+    renderer.setSources({fullSourceInfo(m_id, 8, 0)});
+    constexpr int kFrames = 30;
+    // Erstes Bild in Ruhe: Nachrücken auf ganze Pixel gerundet 0 (vor dem Ende der 250 ms)
+    int riseFrames = 0;
+    while (std::lround(dss::chatRiseOffset(riseFrames * 33, kMessageHeight, kFontSize)) != 0)
+        ++riseFrames;
+    QVERIFY(riseFrames >= 4 && riseFrames + 2 < kFrames);
+    QList<int> drawn;
+    QElapsedTimer timer;
+    qint64 restNs = 0;
+    qint64 firstNs = 0;
+    QImage last;
+    for (int i = 0; i < kFrames; ++i) {
+        clock = i * 33;
+        timer.start();
+        const QImage image = paintAt(renderer);
+        last = image;
+        if (i == 0)
+            firstNs = timer.nsecsElapsed();
+        if (i > riseFrames)
+            restNs += timer.nsecsElapsed();
+        drawn.append(renderer.messageImagesDrawn());
+        // In Ruhe gleich wie frisch gezeichnet (erstes Bild in Ruhe und das letzte)
+        if (i == riseFrames || i == kFrames - 1)
+            QCOMPARE(image, fresh(clock));
+    }
+    const double restMs = double(restNs) / 1e6 / (kFrames - riseFrames - 1);
+    // Schatten über das ganze Bild der Quelle, wie vorher bei jedem Bild; gleich wie ohne Beschränkung
+    // auf den Bereich mit Inhalt
+    timer.start();
+    const QImage wholeShadow = dss::chatShadow(last, dss::chatlayout::kShadowBlur / 2, dss::chatlayout::kShadowAlpha);
+    const double shadowMs = double(timer.nsecsElapsed()) / 1e6;
+    QCOMPARE(wholeShadow, denseShadow(last, dss::chatlayout::kShadowBlur / 2, dss::chatlayout::kShadowAlpha));
+    qInfo("Chat 520 x 1000: erstes Bild mit %d Bildern je Nachricht %.2f ms", drawn.first(), double(firstNs) / 1e6);
+    qInfo("Chat 520 x 1000, 8 Nachrichten: %.2f ms je Bild ohne Nachrücken, Bilder je Nachricht neu gezeichnet: "
+          "%d beim ersten Bild, %d bis Bild %d, %d beim ersten Bild in Ruhe, danach %d; "
+          "Schatten der ganzen Quelle (wie vorher je Bild): %.2f ms",
+          restMs, drawn.first(), drawn.at(riseFrames - 1) - drawn.first(), riseFrames - 1,
+          drawn.at(riseFrames) - drawn.at(riseFrames - 1), drawn.last() - drawn.at(riseFrames), shadowMs);
+    QVERIFY(!wholeShadow.isNull());
+    // Erstes Bild: jede sichtbare Nachricht einmal (die neueste ist mit Alter 0 noch unsichtbar)
+    QCOMPARE(drawn.first(), 7);
+    // Während des Nachrückens nur die neueste, sobald sie sichtbar wird (nicht je Bild, obwohl sie
+    // von unten in den Kasten kommt und die oberste ihn oben verlässt)
+    QCOMPARE(drawn.at(riseFrames - 1), drawn.first() + 1);
+    // In Ruhe höchstens die angeschnittenen neu (genauer Anschnitt für den Schatten): oben die
+    // älteste, unten die neueste (ihr Rand für den Schatten ragt über den Kasten)
+    QVERIFY2(drawn.at(riseFrames) - drawn.at(riseFrames - 1) <= 2, qPrintable(QString::number(drawn.at(riseFrames))));
+    // Danach kein neues Bild einer Nachricht, obwohl das Emote animiert ist und jedes Bild anders aussieht
+    QCOMPARE(drawn.last(), drawn.at(riseFrames));
+
+    // Ein Bild kommt oder geht, das keine Nachricht betrifft (im Fenster jedes geladene und jedes
+    // verworfene GIF): keine Nachricht neu
+    const int settled = renderer.messageImagesDrawn();
+    renderer.imagesChanged();
+    paintAt(renderer);
+    QCOMPARE(renderer.messageImagesDrawn(), settled);
+    // Das Emote steht jetzt (anderes Bild für alle Nachrichten): jede sichtbare neu, wie frisch
+    m_images.animated = false;
+    renderer.imagesChanged();
+    const QImage still = paintAt(renderer);
+    const int changedImages = renderer.messageImagesDrawn() - settled;
+    QVERIFY2(changedImages >= 7 && changedImages <= 8, qPrintable(QString::number(changedImages)));
+    QCOMPARE(still, fresh(clock));
+    m_images.animated = true;
+    renderer.imagesChanged();
+    QCOMPARE(paintAt(renderer), fresh(clock));
+    // Neue Nachricht im Stand (twitch:8, die älteste fällt weg): Die anderen rücken um Höhe plus
+    // Abstand (134,9 px, gebrochen) hoch. Während des Nachrückens nur das Bild der neuen Nachricht
+    // neu, in Ruhe jede einmal genau (anderer Bruchteil), danach keine mehr.
+    dss::ChatSourceInfo next = fullSourceInfo(m_id, 9, 0);
+    next.messages.removeFirst();
+    const int before = renderer.messageImagesDrawn();
+    clock = 2000;
+    renderer.setSources({next});
+    for (int i = 1; i < riseFrames; ++i) {
+        clock = 2000 + i * 33;
+        paintAt(renderer);
+    }
+    const int rising = renderer.messageImagesDrawn() - before;
+    // In Ruhe je Bild höchstens 2 wieder genau (keine Lücke); der Takt läuft, bis alle genau sind
+    QSignalSpy ticks(&renderer, &ChatRenderer::changed);
+    QList<int> perPaint;
+    QImage rest;
+    for (int i = 0; i < 8; ++i) {
+        clock = 2400 + i * 33;
+        const int count = renderer.messageImagesDrawn();
+        rest = paintAt(renderer);
+        perPaint.append(renderer.messageImagesDrawn() - count);
+    }
+    const int atRest = renderer.messageImagesDrawn() - before - rising;
+    QStringList counts;
+    for (int n : std::as_const(perPaint))
+        counts.append(QString::number(n));
+    qInfo("Neue Nachricht: %d Bilder je Nachricht neu während des Nachrückens, in Ruhe je Bild %s",
+          rising, qPrintable(counts.join(QStringLiteral(", "))));
+    QVERIFY2(rising <= 2, qPrintable(QString::number(rising)));
+    QVERIFY2(atRest >= 7 && atRest <= 8, qPrintable(QString::number(atRest)));
+    for (int n : std::as_const(perPaint))
+        QVERIFY2(n <= 2, qPrintable(QString::number(n)));
+    QCOMPARE(perPaint.last(), 0);
+    QTRY_VERIFY(ticks.count() >= 1); // paint hat den Takt gestellt, solange Bilder ungenau waren
+    // In Ruhe gleich wie frisch gezeichnet
+    qint64 freshClock = 2000;
+    ChatRenderer other;
+    setUp(other, 0);
+    other.setClock([&freshClock] { return freshClock; });
+    other.setSources({next});
+    freshClock = clock;
+    QCOMPARE(rest, paintAt(other));
 }
 
 int main(int argc, char **argv)

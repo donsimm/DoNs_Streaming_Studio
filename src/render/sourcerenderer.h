@@ -74,6 +74,7 @@ public:
     bool imagesLoaded() const; // alle Bilder des Overlays geladen (oder mit Fehler)
 
     // P16: Zeichner der Arten chat und background; die Spuren geben ihnen hier ihre Laufdaten.
+    // Ihr changed() geht als changed() weiter (P16 N2).
     ChatRenderer &chatRenderer() { return m_chat; }
     BackgroundRenderer &backgroundRenderer() { return m_background; }
 

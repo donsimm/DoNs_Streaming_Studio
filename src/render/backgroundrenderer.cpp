@@ -1,6 +1,7 @@
 #include "backgroundrenderer.h"
 
 #include "backgroundcolors.h"
+#include "coreclient.h"
 
 #include <QColor>
 #include <QDir>
@@ -264,6 +265,23 @@ void BackgroundRenderer::setVote(std::optional<double> hue, double fromHue, qint
     emit changed();
 }
 
+void BackgroundRenderer::followCore(const dss::CoreClient *client, const QString &dir)
+{
+    const auto files = [this, client, dir] {
+        if (const std::optional<dss::BackgroundFilesInfo> info = client->backgroundFiles())
+            setFiles(dir, *info);
+    };
+    // elapsed_ms gilt beim Senden; die Zeit bis hier (Socket im selben Rechner) zählt nicht
+    const auto vote = [this, client] {
+        if (const std::optional<dss::ColorVoteInfo> info = client->colorVote())
+            setVote(info->hue, info->fromHue, info->elapsedMs);
+    };
+    connect(client, &dss::CoreClient::backgroundFilesChanged, this, files);
+    connect(client, &dss::CoreClient::colorVoteChanged, this, vote);
+    files();
+    vote();
+}
+
 double BackgroundRenderer::currentHue(const dss::BackgroundProperties &background) const
 {
     if (background.hueMode != dss::HueMode::Vote || !m_voteHue)
@@ -273,7 +291,8 @@ double BackgroundRenderer::currentHue(const dss::BackgroundProperties &backgroun
 
 bool BackgroundRenderer::transitionRunning() const
 {
-    return m_voteHue && m_clock() - m_voteStart < dss::kHueTransitionMs;
+    // Gleicher Start und gleiches Ziel (erstes Ziel im Kern, colorcore.cpp): nichts zu zeichnen (P16 N2)
+    return m_voteHue && dss::hueDelta(m_voteFrom, *m_voteHue) != 0 && m_clock() - m_voteStart < dss::kHueTransitionMs;
 }
 
 void BackgroundRenderer::setClock(Clock clock)

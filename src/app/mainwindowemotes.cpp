@@ -8,6 +8,7 @@
 #include "mainwindow.h"
 
 #include "chatbotpage.h"
+#include "configpaths.h"
 #include "coreclient.h"
 #include "emoteloader.h"
 #include "symbols.h"
@@ -82,11 +83,13 @@ void MainWindow::enableEmotes(const dss::EmoteEndpoints &endpoints, const QStrin
 void MainWindow::connectOverlayChat()
 {
     // P16 A6: Der Kern schickt den fertigen Stand jeder Chat-Quelle (overlay_chat); der Zeichner
-    // (dss_render) zeichnet ihn, das Fenster gibt ihm Schriften, Symbole und Bilder.
+    // (dss_render) zeichnet ihn, das Fenster gibt ihm Schriften, Symbole und Bilder. Neu zeichnen
+    // meldet SourceRenderer selbst (P16 N2).
     ChatRenderer &chat = m_renderer->chatRenderer();
     chat.setImages(&m_overlayChatImages);
     chat.setSymbolFiles(symbolPath(QStringLiteral("twitch-farbig.svg")), symbolPath(QStringLiteral("youtube-farbig.svg")));
-    connect(&chat, &ChatRenderer::changed, m_renderer, &SourceRenderer::changed);
+    // P16 N2 (M2): Hintergrund mit den Bildern des Nutzers und der Farbwahl des Kerns (Plan 5.1, 5.2)
+    m_renderer->backgroundRenderer().followCore(m_client, dss::userBackgroundDir());
     connect(m_client, &dss::CoreClient::connectedChanged, this, [this](bool connected) {
         if (connected)
             m_renderer->chatRenderer().setDataDir(m_client->coreHello().dataDir);
