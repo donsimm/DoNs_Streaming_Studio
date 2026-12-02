@@ -172,6 +172,9 @@ private slots:
     void voteTransition();
     void transitionFrames();
     void sharedRegler();
+    void autoStepsCached();
+    void autoWrapsAtEdge();
+    void frameTimerOnlyWhileRunning();
     void paintUsesCachedImage();
     void setFilesLoadsOnlyValid();
     void renderTimeFullHd();
@@ -436,6 +439,119 @@ void TestBackgroundRenderer::sharedRegler()
     QCOMPARE(renderer.currentHue(vote), 195.0);
 }
 
+namespace {
+
+QImage paintToCanvas(const BackgroundRenderer &renderer, const dss::Source &source)
+{
+    QImage canvas(source.width, source.height, QImage::Format_ARGB32_Premultiplied);
+    canvas.fill(Qt::transparent);
+    QPainter p(&canvas);
+    renderer.paint(&p, source);
+    p.end();
+    return canvas;
+}
+
+} // namespace
+
+// P17 B3 (Plan 6): Im Durchlauf zeichnet paint die Schichten nur bei neuer Farbstufe (0,5°) neu, den
+// Regler stufenlos in jedem Bild. Eine Runde in 72 s: 5° je Sekunde, eine Stufe je 100 ms.
+void TestBackgroundRenderer::autoStepsCached()
+{
+    dss::ReglerState regler;
+    qint64 now = 0;
+    regler.setClock([&now] { return now; });
+    regler.setMode(dss::ReglerMode::Auto, 100, 0, 72000);
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    renderer.setRegler(&regler);
+    dss::Source source = backgroundSource(150, 40, 195, true);
+    source.background.hueMode = dss::HueMode::Vote;
+
+    now = 10; // 100,05°: Stufe 100
+    QCOMPARE(renderer.layerHue(source.background), 100.0);
+    QVERIFY(std::abs(renderer.currentHue(source.background) - 100.05) < 1e-9);
+    quint64 layers = renderer.layerRenders();
+    const QImage first = paintToCanvas(renderer, source);
+    QCOMPARE(renderer.layerRenders(), layers + 1);
+    QCOMPARE(first, renderer.render(source, 100, renderer.currentHue(source.background)));
+
+    now = 90; // 100,45°: gleiche Stufe, die Schichten kommen aus dem Zwischenspeicher
+    QCOMPARE(renderer.layerHue(source.background), 100.0);
+    layers = renderer.layerRenders();
+    const QImage second = paintToCanvas(renderer, source);
+    QCOMPARE(renderer.layerRenders(), layers);
+    QVERIFY2(second != first, "Regler stufenlos weiter");
+    QCOMPARE(second, renderer.render(source, 100, renderer.currentHue(source.background)));
+    // Nur Leiste und Regler unterscheiden sich: über der Leiste gleiche Pixel
+    QCOMPARE(second.copy(0, 0, kBoxW, 20), first.copy(0, 0, kBoxW, 20));
+
+    now = 100; // 100,5°: neue Stufe
+    QCOMPARE(renderer.layerHue(source.background), 100.5);
+    layers = renderer.layerRenders();
+    paintToCanvas(renderer, source);
+    QCOMPARE(renderer.layerRenders(), layers + 1);
+
+    // Fest bleibt fest, auch im Durchlauf (Plan 6)
+    dss::Source fixed = source;
+    fixed.background.hueMode = dss::HueMode::Fixed;
+    QCOMPARE(renderer.layerHue(fixed.background), 195.0);
+    QCOMPARE(renderer.currentHue(fixed.background), 195.0);
+}
+
+// P17 B3: Über 0/360 springt der Regler vom rechten Ende der Bahn zum linken (gleiche Farbe), die
+// Schichten gehen von der Stufe 359,5 auf 0.
+void TestBackgroundRenderer::autoWrapsAtEdge()
+{
+    dss::ReglerState regler;
+    qint64 now = 0;
+    regler.setClock([&now] { return now; });
+    regler.setMode(dss::ReglerMode::Auto, 359.5, 0, 72000); // 5° je Sekunde
+    BackgroundRenderer renderer; // ohne Bilder: Grundfarbe und Leiste
+    renderer.setRegler(&regler);
+    dss::Source source = backgroundSource(100, 20, 195, true);
+    source.background.hueMode = dss::HueMode::Vote;
+
+    now = 80; // 359,9°: Mitte bei 15 + 359,9/360 × 98 = 113,0
+    QCOMPARE(renderer.layerHue(source.background), 359.5);
+    const QImage before = paintToCanvas(renderer, source);
+    comparePixel(pixel(before, 113, 56), fromSrgb(dss::barColor(359.9)), 3, "Regler am rechten Ende");
+    comparePixel(pixel(before, 126, 56), kWhite, 3, "Ring am rechten Rand");
+    comparePixel(pixel(before, 1, 68), stopsAt(dss::barStops(), 0), 3, "links kein Regler");
+
+    now = 140; // 360,2° = 0,2°: Mitte bei 15,05
+    QVERIFY(std::abs(renderer.currentHue(source.background) - 0.2) < 1e-9);
+    QCOMPARE(renderer.layerHue(source.background), 0.0);
+    const QImage after = paintToCanvas(renderer, source);
+    comparePixel(pixel(after, 15, 56), fromSrgb(dss::barColor(0.2)), 3, "Regler am linken Ende");
+    comparePixel(pixel(after, 1, 56), kWhite, 3, "Ring am linken Rand");
+    comparePixel(pixel(after, 126, 68), stopsAt(dss::barStops(), 1), 3, "rechts kein Regler");
+}
+
+// P17 B3: Takt nur, solange ein Übergang oder der Durchlauf läuft; «Kanalpunkte» in Ruhe ohne Takt
+void TestBackgroundRenderer::frameTimerOnlyWhileRunning()
+{
+    dss::ReglerState regler;
+    regler.setVote(120.0, 120, 0); // Stimme ohne Übergang (gleicher Start und Ziel)
+    BackgroundRenderer renderer;
+    QSignalSpy spy(&renderer, &BackgroundRenderer::changed);
+    renderer.setRegler(&regler);
+    QCOMPARE(spy.count(), 1);
+    QTest::qWait(150);
+    QCOMPARE(spy.count(), 1);
+
+    // Durchlauf: ein Bild je 33 ms, solange er läuft
+    regler.setMode(dss::ReglerMode::Auto, 120, 0, 5 * 60000);
+    renderer.setRegler(&regler);
+    QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 5, 1000);
+
+    // zurück auf «Kanalpunkte» ohne Übergang: noch ein Bild, dann Ruhe
+    regler.setMode(dss::ReglerMode::Points);
+    QTest::qWait(100);
+    const qsizetype stopped = spy.count();
+    QTest::qWait(150);
+    QCOMPARE(spy.count(), stopped);
+}
+
 void TestBackgroundRenderer::paintUsesCachedImage()
 {
     BackgroundRenderer renderer;
@@ -518,6 +634,36 @@ void TestBackgroundRenderer::renderTimeFullHd()
             renderer.render(source, i * 30);
         qInfo("Bild 1920 x 1080, Sättigung %d, Glow %d: %.1f ms je Bild", saturation, glow,
               double(timer.nsecsElapsed()) / kFrames / 1e6);
+    }
+
+    // P17 B3: Durchlauf mit 5 min je Runde, 3 s lang je 33 ms ein Bild mit paint wie im Editor.
+    // Schichten nur je Stufe (alle 417 ms), Leiste und Regler je Bild. Der zweite Lauf mit 60 px
+    // zeigt den Dauerbetrieb: die Schatten der 16 Lagen des Reglers sind dann schon gerechnet.
+    dss::ReglerState regler;
+    qint64 now = 0;
+    regler.setClock([&now] { return now; });
+    regler.setMode(dss::ReglerMode::Auto, 195, 0, 5 * 60000);
+    renderer.setRegler(&regler);
+    for (const int barHeight : {12, 60, 60}) {
+        dss::Source source = backgroundSource(150, 40, 195, true);
+        source.background.hueMode = dss::HueMode::Vote;
+        source.background.barHeight = barHeight;
+        source.width = 1920;
+        source.height = 1080;
+        QImage canvas(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+        now = 0;
+        const quint64 layersBefore = renderer.layerRenders();
+        QElapsedTimer timer;
+        timer.start();
+        constexpr int kFrames = 3000 / BackgroundRenderer::kTransitionFrameMs;
+        for (int i = 0; i < kFrames; ++i) {
+            now = qint64(i) * BackgroundRenderer::kTransitionFrameMs;
+            QPainter p(&canvas);
+            renderer.paint(&p, source);
+        }
+        qInfo("Durchlauf 1920 x 1080, Leiste %d px: %.1f ms je Bild, %llu Schichtbilder in %d Bildern",
+              barHeight, double(timer.nsecsElapsed()) / kFrames / 1e6,
+              static_cast<unsigned long long>(renderer.layerRenders() - layersBefore), kFrames);
     }
 }
 

@@ -135,57 +135,6 @@ void blurAlpha(QImage *image, double sigma)
     }
 }
 
-// Farbleiste und Regler (Plan 5.2, Punkt 5; Entscheid Lotse 12, P16 N1). Der Kreis liegt immer
-// ganz im Bild: 1 px über dem unteren Rand (kKnobBottomGap), seine Mitte auf der Bahn knobTrack
-// (Farbton 0 → 360). Der Verlauf der Leiste liegt auf derselben Bahn und geht davor und danach mit
-// der Farbe des Endes weiter (0 und 360 sind dieselbe Farbe); die Leiste bleibt so über die ganze
-// Breite, und unter dem Kreis steht seine Farbe. Über 0/360 springt der Kreis von einem Ende der
-// Bahn zum anderen (gleiche Farbe).
-void drawBar(QImage *target, int barHeight, double hue)
-{
-    const int w = target->width();
-    const int h = target->height();
-    const double bh = barHeight;
-    QPainter p(target);
-    p.setRenderHint(QPainter::Antialiasing);
-
-    const double radius = dss::kKnobRadiusFactor * bh; // Durchmesser 2,5 × Leistenhöhe
-    const dss::KnobTrack track = dss::knobTrack(w, bh);
-    QLinearGradient bar(track.start, 0, track.end, 0); // PadSpread: Enden gehen weiter
-    for (const dss::ColorStop &stop : dss::barStops())
-        bar.setColorAt(stop.position, toQColor(stop.color));
-    p.fillRect(QRectF(0, h - bh, w, bh), bar);
-
-    const double ring = 0.25 * bh;     // weisser Ring innerhalb des Durchmessers
-    const double sigma = 0.5 * bh / 2; // Unschärfe 0,5 × Leistenhöhe, Gauss mit halber Unschärfe
-    const int margin = int(std::ceil(3 * sigma)) + 1;
-    const int side = int(std::ceil(2 * radius)) + 2 * margin + 1;
-    const double cy = h - radius - dss::kKnobBottomGap;
-    const double cx = track.x(hue);
-    // Schatten auf ganzen Pixeln ablegen, den Kreis darin um den Rest verschieben: drawImage an
-    // einer gebrochenen Lage würde gerundet, der Schatten sässe bis 0,5 px neben dem Kreis
-    const QPoint origin(int(std::floor(cx - side / 2.0)), int(std::floor(cy - side / 2.0)));
-    QImage shadow(side, side, QImage::Format_ARGB32_Premultiplied);
-    shadow.fill(Qt::transparent);
-    {
-        QPainter s(&shadow);
-        s.setRenderHint(QPainter::Antialiasing);
-        s.setPen(Qt::NoPen);
-        s.setBrush(Qt::black);
-        s.drawEllipse(QPointF(cx - origin.x(), cy - origin.y()), radius, radius);
-    }
-    blurAlpha(&shadow, sigma);
-
-    p.setOpacity(0.4); // Schatten Schwarz 40 %
-    p.drawImage(origin, shadow);
-    p.setOpacity(1);
-    p.setPen(Qt::NoPen);
-    p.setBrush(Qt::white);
-    p.drawEllipse(QPointF(cx, cy), radius, radius);
-    p.setBrush(toQColor(dss::barColor(hue)));
-    p.drawEllipse(QPointF(cx, cy), radius - ring, radius - ring);
-}
-
 QImage loadImage(const QString &path)
 {
     QImageReader reader(path);
@@ -246,21 +195,23 @@ bool BackgroundRenderer::hasImages() const
 void BackgroundRenderer::setRegler(dss::ReglerState *regler)
 {
     m_regler = regler ? regler : &m_ownRegler;
-    if (transitionRunning())
-        m_frameTimer.start();
-    else
-        m_frameTimer.stop();
+    updateTimer();
     emit changed();
 }
 
 void BackgroundRenderer::setVote(std::optional<double> hue, double fromHue, qint64 elapsedMs)
 {
     m_regler->setVote(hue, fromHue, elapsedMs);
+    updateTimer();
+    emit changed();
+}
+
+void BackgroundRenderer::updateTimer()
+{
     if (transitionRunning())
         m_frameTimer.start();
     else
         m_frameTimer.stop();
-    emit changed();
 }
 
 void BackgroundRenderer::followCore(const dss::CoreClient *client, const QString &dir)
@@ -269,10 +220,14 @@ void BackgroundRenderer::followCore(const dss::CoreClient *client, const QString
         if (const std::optional<dss::BackgroundFilesInfo> info = client->backgroundFiles())
             setFiles(dir, *info);
     };
-    // elapsed_ms gilt beim Senden; die Zeit bis hier (Socket im selben Rechner) zählt nicht
+    // elapsed_ms und anchor_elapsed_ms gelten beim Senden; die Zeit bis hier (Socket im selben
+    // Rechner) zählt nicht. P17 B3: der ganze Stand mit Modus und Anker (Schnittstelle 24)
     const auto vote = [this, client] {
-        if (const std::optional<dss::ColorVoteInfo> info = client->colorVote())
-            setVote(info->hue, info->fromHue, info->elapsedMs);
+        if (const std::optional<dss::ColorVoteInfo> info = client->colorVote()) {
+            m_regler->setFromCore(*info);
+            updateTimer();
+            emit changed();
+        }
     };
     connect(client, &dss::CoreClient::backgroundFilesChanged, this, files);
     connect(client, &dss::CoreClient::colorVoteChanged, this, vote);
@@ -287,6 +242,13 @@ double BackgroundRenderer::currentHue(const dss::BackgroundProperties &backgroun
     return m_regler->hue(m_regler->now()).value_or(background.hue);
 }
 
+double BackgroundRenderer::layerHue(const dss::BackgroundProperties &background) const
+{
+    if (background.hueMode != dss::HueMode::Vote)
+        return background.hue;
+    return m_regler->stepHue(m_regler->now()).value_or(background.hue);
+}
+
 bool BackgroundRenderer::transitionRunning() const
 {
     return m_regler->running(m_regler->now());
@@ -299,7 +261,8 @@ void BackgroundRenderer::setClock(Clock clock)
 
 void BackgroundRenderer::onFrame()
 {
-    // Das letzte Bild nach dem Ende des Übergangs zeigt den Zielfarbton genau.
+    // Das letzte Bild nach dem Ende des Übergangs zeigt den Zielfarbton genau. Im Durchlauf läuft
+    // der Takt, bis der Modus wechselt; die Schichten zeichnet paint dabei nur bei neuer Stufe neu.
     if (!transitionRunning())
         m_frameTimer.stop();
     emit changed();
@@ -336,7 +299,8 @@ const BackgroundRenderer::Prepared &BackgroundRenderer::prepared(const dss::Sour
     return p;
 }
 
-QImage BackgroundRenderer::render(const dss::Source &source, double hue) const
+// Ebenen 1 und 2: Grundfarbe, bild.jpg und die drei Farbschichten beim Farbton hue
+QImage BackgroundRenderer::renderLayers(const dss::Source &source, double hue) const
 {
     const Prepared &p = prepared(source);
     const dss::BackgroundProperties &bg = source.background;
@@ -345,23 +309,114 @@ QImage BackgroundRenderer::render(const dss::Source &source, double hue) const
     drawLayer(&image, p.waves, dss::BackgroundLayer::Strong, hue, bg,
               QPainter::CompositionMode_HardLight);
     drawLayer(&image, p.glow, dss::BackgroundLayer::Glow, hue, bg, QPainter::CompositionMode_Screen);
-    if (bg.bar)
-        drawBar(&image, bg.barHeight, hue);
+    ++m_layerRenders;
+    return image;
+}
+
+// Schatten des Reglers: schwarzer Kreis mit Mitte center im Quadrat side, weichgezeichnet. Je
+// Leistenhöhe und Lage auf 1/kShadowSubpixel px nur einmal gerechnet; im Durchlauf wandert der
+// Regler stufenlos, die Unschärfe je Bild wäre bei hoher Leiste teuer.
+const QImage &BackgroundRenderer::knobShadow(int barHeight, int side, double radius, double sigma,
+                                             const QPointF &center) const
+{
+    const quint64 key = (quint64(quint32(barHeight)) << 32)
+                        | (quint64(quint16(std::lround(center.x() * kShadowSubpixel))) << 16)
+                        | quint64(quint16(std::lround(center.y() * kShadowSubpixel)));
+    const auto found = m_shadows.constFind(key);
+    if (found != m_shadows.constEnd())
+        return *found;
+    constexpr int kMaxShadows = 4 * kShadowSubpixel; // Lagen von wenigen Leistenhöhen
+    if (m_shadows.size() >= kMaxShadows)
+        m_shadows.clear();
+    QImage shadow(side, side, QImage::Format_ARGB32_Premultiplied);
+    shadow.fill(Qt::transparent);
+    {
+        QPainter s(&shadow);
+        s.setRenderHint(QPainter::Antialiasing);
+        s.setPen(Qt::NoPen);
+        s.setBrush(Qt::black);
+        s.drawEllipse(center, radius, radius);
+    }
+    blurAlpha(&shadow, sigma);
+    return *m_shadows.insert(key, shadow);
+}
+
+// Farbleiste und Regler (Plan 5.2, Punkt 5; Entscheid Lotse 12, P16 N1). Der Kreis liegt immer
+// ganz im Bild: 1 px über dem unteren Rand (kKnobBottomGap), seine Mitte auf der Bahn knobTrack
+// (Farbton 0 → 360). Der Verlauf der Leiste liegt auf derselben Bahn und geht davor und danach mit
+// der Farbe des Endes weiter (0 und 360 sind dieselbe Farbe); die Leiste bleibt so über die ganze
+// Breite, und unter dem Kreis steht seine Farbe. Über 0/360 springt der Kreis von einem Ende der
+// Bahn zum anderen (gleiche Farbe). P17 B3: direkt auf den Maler, in jedem Bild über den Schichten.
+void BackgroundRenderer::paintBar(QPainter *painter, const QSize &box, int barHeight, double hue) const
+{
+    const int w = box.width();
+    const int h = box.height();
+    const double bh = barHeight;
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+
+    const double radius = dss::kKnobRadiusFactor * bh; // Durchmesser 2,5 × Leistenhöhe
+    const dss::KnobTrack track = dss::knobTrack(w, bh);
+    QLinearGradient bar(track.start, 0, track.end, 0); // PadSpread: Enden gehen weiter
+    for (const dss::ColorStop &stop : dss::barStops())
+        bar.setColorAt(stop.position, toQColor(stop.color));
+    painter->fillRect(QRectF(0, h - bh, w, bh), bar);
+
+    const double ring = 0.25 * bh;     // weisser Ring innerhalb des Durchmessers
+    const double sigma = 0.5 * bh / 2; // Unschärfe 0,5 × Leistenhöhe, Gauss mit halber Unschärfe
+    const int margin = int(std::ceil(3 * sigma)) + 1;
+    const int side = int(std::ceil(2 * radius)) + 2 * margin + 1;
+    const double cy = h - radius - dss::kKnobBottomGap;
+    const double cx = track.x(hue);
+    // Schatten auf ganzen Pixeln ablegen, den Kreis darin um den Rest verschieben: drawImage an
+    // einer gebrochenen Lage würde gerundet, der Schatten sässe bis 0,5 px neben dem Kreis
+    const double sx = std::round(cx * kShadowSubpixel) / kShadowSubpixel;
+    const QPoint origin(int(std::floor(sx - side / 2.0)), int(std::floor(cy - side / 2.0)));
+    const QImage &shadow = knobShadow(barHeight, side, radius, sigma,
+                                      QPointF(sx - origin.x(), cy - origin.y()));
+
+    painter->setOpacity(painter->opacity() * 0.4); // Schatten Schwarz 40 %
+    painter->drawImage(origin, shadow);
+    painter->restore();
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(Qt::white);
+    painter->drawEllipse(QPointF(cx, cy), radius, radius);
+    painter->setBrush(toQColor(dss::barColor(hue)));
+    painter->drawEllipse(QPointF(cx, cy), radius - ring, radius - ring);
+    painter->restore();
+}
+
+QImage BackgroundRenderer::render(const dss::Source &source, double hue) const
+{
+    return render(source, hue, hue);
+}
+
+QImage BackgroundRenderer::render(const dss::Source &source, double layerHue, double knobHue) const
+{
+    QImage image = renderLayers(source, layerHue);
+    if (source.background.bar) {
+        QPainter p(&image);
+        paintBar(&p, image.size(), source.background.barHeight, knobHue);
+    }
     return image;
 }
 
 void BackgroundRenderer::paint(QPainter *painter, const dss::Source &source) const
 {
-    const double hue = currentHue(source.background);
+    const double hue = layerHue(source.background);
     const QSize size(std::max(source.width, 1), std::max(source.height, 1));
     Drawn &d = entry(source).drawn;
     if (d.image.isNull() || d.size != size || d.serial != m_serial
         || d.background != source.background || d.hue != hue) {
-        d.image = render(source, hue);
+        d.image = renderLayers(source, hue);
         d.size = size;
         d.serial = m_serial;
         d.background = source.background;
         d.hue = hue;
     }
     painter->drawImage(QRectF(0, 0, source.width, source.height), d.image);
+    if (source.background.bar)
+        paintBar(painter, size, source.background.barHeight, currentHue(source.background));
 }

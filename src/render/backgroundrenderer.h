@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QImage>
 #include <QObject>
+#include <QPointF>
 #include <QSize>
 #include <QTimer>
 #include <QUuid>
@@ -28,8 +29,10 @@ class CoreClient;
 //      beschnitten (DestinationIn) und gemischt mit Overlay, HardLight bzw. Screen
 //   3. Farbleiste über die ganze Breite ganz unten, Regler mit Schatten, weissem Ring und Füllung
 // Fehlt eines der drei Bilder (oder ist ungültig), bleiben Grundfarbe und Leiste (Plan 5.1).
-// Gezeichnet wird in ein QImage in Grösse des Kastens (Pixel des Overlays); neu nur bei Änderung
-// und während eines Übergangs, sonst wird das fertige Bild wieder verwendet.
+// P17 B3 (Plan 6): Ebenen 1 und 2 liegen als QImage in Grösse des Kastens (Pixel des Overlays) im
+// Zwischenspeicher, je Farbstufe (ReglerState::stepHue, im Durchlauf 0,5°); neu nur bei neuer Stufe
+// oder Änderung. Leiste und Regler (Ebene 3) zeichnet paint in jedem Bild direkt darüber, der
+// Regler stufenlos (ReglerState::hue). Takt nur, solange ein Übergang oder der Durchlauf läuft.
 // SourceRenderer ruft paint mit dem Maler in der Ecke des ungedrehten Kastens der Quelle.
 class BackgroundRenderer : public QObject
 {
@@ -64,8 +67,12 @@ public:
     // länger leben als der Zeichner oder vorher die Verbindungen lösen (Qt löst sie beim Zerstören).
     void followCore(const dss::CoreClient *client, const QString &dir);
 
-    // Farbton am Regler jetzt: bei «vote» mit Stimme aus dem Übergang, sonst der Farbton der Quelle.
+    // Farbton am Regler jetzt (stufenlos): bei «vote» mit Stimme aus dem Übergang, im Durchlauf aus
+    // dem Durchlauf, sonst der Farbton der Quelle.
     double currentHue(const dss::BackgroundProperties &background) const;
+    // P17 B3: Farbton der Schichten (Wellen, Glow) jetzt: wie currentHue, im Durchlauf in Stufen.
+    double layerHue(const dss::BackgroundProperties &background) const;
+    // Ein Übergang oder der Durchlauf läuft (dann der Takt kTransitionFrameMs)
     bool transitionRunning() const;
 
     // Monotone Uhr des ReglerState in Millisekunden; Tests ersetzen sie.
@@ -74,11 +81,20 @@ public:
 
     // Bild einer Quelle in Grösse ihres Kastens beim Farbton hue (ARGB32 vormultipliziert).
     QImage render(const dss::Source &source, double hue) const;
+    // P17 B3: wie render, Schichten bei layerHue, Leiste und Regler bei knobHue (so zeichnet paint).
+    QImage render(const dss::Source &source, double layerHue, double knobHue) const;
 
-    static constexpr int kTransitionFrameMs = 33; // 30 Bilder/s während eines Übergangs
+    // Anzahl der gezeichneten Schichtbilder seit dem Start (Tests: Zwischenspeicher je Farbstufe)
+    quint64 layerRenders() const { return m_layerRenders; }
+
+    static constexpr int kTransitionFrameMs = 33; // 30 Bilder/s während eines Übergangs und im Durchlauf
+    // Lage des Reglerschattens auf 1/kShadowSubpixel px gerundet, damit er je Lage zwischengespeichert
+    // werden kann (Abweichung höchstens 1/32 px)
+    static constexpr int kShadowSubpixel = 16;
 
 signals:
-    // Das Bild hat sich geändert: neue Bilder, neue Stimme, während eines Übergangs je Bild.
+    // Das Bild hat sich geändert: neue Bilder, neue Stimme oder neuer Modus, während eines
+    // Übergangs und im Durchlauf je Bild.
     void changed();
 
 private:
@@ -93,6 +109,7 @@ private:
         QImage waves;
         QImage glow;
     };
+    // Schichten ohne Leiste und Regler, je Farbstufe
     struct Drawn
     {
         QSize size;
@@ -109,6 +126,11 @@ private:
 
     Entry &entry(const dss::Source &source) const;
     const Prepared &prepared(const dss::Source &source) const;
+    QImage renderLayers(const dss::Source &source, double hue) const;
+    void paintBar(QPainter *painter, const QSize &box, int barHeight, double hue) const;
+    const QImage &knobShadow(int barHeight, int side, double radius, double sigma,
+                             const QPointF &center) const;
+    void updateTimer();
     void onFrame();
 
     std::array<QImage, kImageCount> m_images;
@@ -120,4 +142,6 @@ private:
 
     QTimer m_frameTimer;
     mutable QHash<QUuid, Entry> m_entries;
+    mutable QHash<quint64, QImage> m_shadows; // Schatten des Reglers je Leistenhöhe und Lage
+    mutable quint64 m_layerRenders = 0;
 };
