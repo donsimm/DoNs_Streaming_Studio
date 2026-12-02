@@ -1,6 +1,6 @@
 # 03 – Funktionen je Modul (Entwurf)
 
-Stand: 2026-11-17 (Abschnitt «Kameras und Licht» nach P15; E-22 ergänzt nach Entscheid vor P08, E-28 nach P10a, E-20 und E-21 nach P12b). Dieser Entwurf fasst zusammen, was der Nutzer genannt hat (du), was auf dem Bild der Oberfläche zu sehen ist (Bild) und was im alten Repo `donstv_Studio` stand (altes Repo, Funktionsliste `docs/01-funktionen.md`). Die Prioritäten des Editors sind entschieden (2026-11-02). Alles andere ist zu bestätigen und noch nicht priorisiert.
+Stand: 2026-12-02 (E-17 teilweise und Abschnitt «Chat-Quelle und Hintergrund» nach P16; 2026-11-17: Abschnitt «Kameras und Licht» nach P15; E-22 ergänzt nach Entscheid vor P08, E-28 nach P10a, E-20 und E-21 nach P12b). Dieser Entwurf fasst zusammen, was der Nutzer genannt hat (du), was auf dem Bild der Oberfläche zu sehen ist (Bild) und was im alten Repo `donstv_Studio` stand (altes Repo, Funktionsliste `docs/01-funktionen.md`). Die Prioritäten des Editors sind entschieden (2026-11-02). Alles andere ist zu bestätigen und noch nicht priorisiert.
 
 ## Editor (Hauptfokus)
 
@@ -24,7 +24,7 @@ Prioritäten entschieden (2026-11-02, vom Nutzer bestätigt). MUSS: gehört in d
 | E-14 | Animationen pro Quelle (Schweben, Atmen, Schreibmaschine) | SOLL | Grösstes Risiko für Abweichungen zwischen den Zeichnern, erst nach dem Konzept der zwei Zeichner |
 | E-15 | Konfiguration exportieren und importieren | SOLL | Speichern (E-02) reicht für den Anfang |
 | E-16 | ~~Helles Design~~ | gestrichen | Entscheid des Nutzers 2026-11-02: kein helles Design |
-| E-17 | Spezialquellen: Chat-Box, Alert-Box, Ereignisliste, Zielbalken | KANN | Brauchen die Twitch-Anbindung, kommen mit dem Chat-Bot |
+| E-17 | Spezialquellen: Chat-Box, Alert-Box, Ereignisliste, Zielbalken | KANN | Brauchen die Twitch-Anbindung, kommen mit dem Chat-Bot. **Chat-Box gebaut mit P16** (Quelle «Chat», Twitch und YouTube, Abschnitt «Chat-Quelle und Hintergrund»); Alert-Box, Ereignisliste und Zielbalken offen |
 | E-18 | Quellen an die aktive OBS-Szene koppeln | KANN | Braucht obs-websocket, wartet auf T-05 |
 | E-19 | NDI, höchstens 2 Ausgänge | KANN | Bereits als «später» entschieden, wartet auf T-03 und das NDI-SDK |
 | E-20 | Ton von Videos über eine Audiokarte des Studio-PCs (über das Mischpult zum Streaming-PC) | MUSS | Entscheid des Nutzers 2026-11-02, gehört zu E-05. Gebaut mit P12b (2026-11-14, Handtest steht aus): Der Kern spielt den Ton über PipeWire nach den Meldungen der Seite in OBS, von vorne beim Aktivieren der Szene; Lautstärke 0–100 % und «Stumm» je Videoquelle im Dock «Eigenschaften», Bereich «Video»; Editor und Browserquelle bleiben stumm |
@@ -97,6 +97,17 @@ Gebaut mit P15 (2026-11-15 bis 2026-11-17; Prüfstufe «Baustein» und Gerätete
 - **Fehler im Verlauf:** Dienst aus («Kamera-Dienst ist aus.»), keine Antwort (Meldung des Kamera-Clients, Zeitgrenze 15 s je Anfrage), Fehler des Dienstes mit seiner Meldung (zum Beispiel gelöschtes Preset). Antwortet beim Licht-Preset eine Lampe nicht, sind die anderen gesetzt, und der Schritt meldet einen Fehler mit allen Meldungen. Der Lauf geht immer weiter und endet wie bei anderen Schritten als «Fehler» mit der ersten Meldung. Ein Kern ohne Kamera-Dienst (Schalter `DSS_CORE_CAMERA` aus) meldet «nicht verfügbar».
 - **Zwei Licht-Presets direkt nacheinander** gehen in dieser Reihenfolge an den Dienst: Der zweite Abruf geht erst los, wenn der erste beantwortet ist; am Ende gilt das zweite Preset. Dasselbe gilt für zwei Positionen nacheinander (die zweite fährt los, wenn die erste ihr Ziel gesetzt hat, nicht erst, wenn die Kamera steht).
 - **Später:** Kamera-Fernbedienung per Chat (baut auf diesen Schritten auf), Stream-Deck-Tasten direkt am Dienst (eigener Auftrag).
+
+## Chat-Quelle und Hintergrund (P16)
+
+Gebaut mit P16 (2026-12-01 bis 2026-12-02; Prüfstufe «Baustein», Vorführung und Handtest stehen aus). Entscheide: `docs/01-festlegungen.md`, «Chat und Hintergrund (P16)»; Schnittstelle: `docs/08-kern-schnittstelle.md` (Version 22, «Chat-Quelle», «Anbindung an YouTube», «Hintergrund und Farbwahl»); Format 6: `docs/06-overlay-format.md`; Bericht `docs/archiv/berichte/P16-bericht.md`.
+
+- **Quelle «Chat»** (E-17, Chat-Box; Menü «+» im Dock «Quellen», Bereich «Chat» im Dock «Eigenschaften»): Chat von Twitch und YouTube (Plattform: Twitch, YouTube oder beide), Plattform-Symbol vor dem Namen (eigene Symbole des Nutzers), Name in der Farbe des Zuschauers (aufgehellt, OKLab L mindestens 0,62), Text darunter mit Einzug in Be Vietnam Pro, alle Emotes (Twitch, BTTV, FFZ, 7TV, animiert) und GIFs, feiner Schatten, weiches Einblenden mit Nachrücken und Ausblenden nach einstellbarer Zeit (auch «nie»). Einstellbar: Plattform, Schriftgrösse, Höchstzahl, Ausblenden nach, Textfarbe, Schatten, Symbol. Gelöschte Nachrichten, Timeout, Bann und «Chat leeren» entfernen Nachrichten sofort. Nachrichten sind nur im Speicher; der Kern bricht um (K-04) und schickt den fertigen Stand.
+- **YouTube:** Anmeldung bei Google (Bereich «YouTube» im Dialog «Einstellungen»), Live-Chat des aktiven Streams lesen (nur lesen), Kontingent beachten. YouTube-Nachrichten haben keine Fragmente, GIFs und Namensfarbe; Wörter aus BTTV, 7TV und FFZ werden auch dort zu Emotes.
+- **Quelle «Hintergrund»** (Bereich «Hintergrund» im Dock «Eigenschaften», Vorlage aus dem Lotse-Tool): Bild des Nutzers mit drei Farbschichten (Verlauf in OKLCH, Masken für Wellen und Glow, Mischmodi), unten über die ganze Breite eine Farbleiste mit Regler; die Farbe am Regler färbt die Wellen, Übergänge weich. Einstellbar: Farbe (Farbwahl über Kanalpunkte oder fester Farbton), Sättigung, Glow, Farbleiste und ihre Höhe, «Jetzt».
+- **Farbwahl mit Kanalpunkten:** Sechs Belohnungen «Farbe: Rot, Orange, Grün, Türkis, Blau, Violett» (Kosten und Halbwertszeit im Dialog «Einstellungen», Bereich «Farbwahl mit Kanalpunkten»). Jede Einlösung legt ihre Kosten auf ihre Farbe; das Gewicht verblasst; der Regler geht dahin, wo am meisten Punkte liegen («Spitze mit Nachbarn»). Der Stand überlebt einen Neustart (`farbwahl.json`). Die Belohnungen legt nur ein Knopf des Nutzers an; Einlösungen werden vom Kern erledigt.
+- **Vorführung ohne Konten:** `scripts/vorfuehrung.sh [--fenster] --chat|--farbe|--alles [--ohne-netz]`, beenden mit `--aufraeumen`; `dss-cli probelauf-chat` und `probelauf-farbe` mit der Marke `demo` (Aktionssystem übergeht sie).
+- **Nicht gebaut:** Punkte 139 bis 143 in `docs/04-offene-punkte.md`.
 
 ## Spätere Module (nur Ideen)
 

@@ -1,6 +1,6 @@
 # 05 – Quellen
 
-Stand: 2026-11-17 (Abschnitt «Kameras und Licht», P15; sonst 2026-11-02 mit Nachträgen).
+Stand: 2026-12-02 (Abschnitt «Chat und Hintergrund», P16; 2026-11-17: Abschnitt «Kameras und Licht», P15; sonst 2026-11-02 mit Nachträgen).
 
 ## Angaben des Nutzers
 
@@ -94,6 +94,21 @@ Grundlage: Recherche von Lotse «Kamera- und Lichtsteuerung unter Linux» vom 20
 - Python: https://docs.python.org/3/library/http.server.html, https://docs.python.org/3/library/threading.html#lock-objects (Reihenfolge der Wartenden nicht festgelegt, Punkt 129) (nicht abgerufen)
 - Server-Sent Events: https://html.spec.whatwg.org/multipage/server-sent-events.html (nicht abgerufen)
 - Qt im Reiter «Kameras» und im Kamera-Client: https://doc.qt.io/qt-6/qabstractspinbox.html#specialValueText-prop, https://doc.qt.io/qt-6/qabstractslider.html#sliderDown-prop, https://doc.qt.io/qt-6/qwidget.html#customContextMenuRequested, https://doc.qt.io/qt-6/qsizepolicy.html#setRetainSizeWhenHidden, https://doc.qt.io/qt-6.8/qfontmetrics.html#elidedText, https://doc.qt.io/qt-6.8/qstyle.html#drawItemText, https://doc.qt.io/qt-6.8/qwidget.html#minimumSizeHint-prop, https://doc.qt.io/qt-6.8/qnetworkrequest.html#setTransferTimeout (genannt in den Berichten e2, e3 und f2a; ob dort abgerufen, vermerkt nur e3: nicht neu abgerufen)
+
+## Chat und Hintergrund (P16)
+
+Grundlage: Recherche von Lotse ohne Netz `build/vorlage-p16/recherche-apis.md` (nicht im Repo; Werte dort mit [belegt], [Wissen], [unsicher] gekennzeichnet) und die Kommentare im Code. **Beim Bau mit keinem Netz nicht abgerufen**; wo der Code Werte als `[Wissen]` führt, sind sie vor der ersten echten Anmeldung an der Quelle zu prüfen (Punkte 144 und 145).
+
+- Twitch, Kanalpunkte (Helix, `src/twitch/helixrewards.h`): https://dev.twitch.tv/docs/api/reference/#create-custom-rewards, https://dev.twitch.tv/docs/api/reference/#get-custom-reward, https://dev.twitch.tv/docs/api/reference/#update-custom-reward, https://dev.twitch.tv/docs/api/reference/#get-custom-reward-redemption, https://dev.twitch.tv/docs/api/reference/#update-redemption-status
+- Twitch, Chat-Abos von A1 (gelöschte Nachrichten, Bann/Timeout, «Chat leeren»): https://dev.twitch.tv/docs/eventsub/eventsub-subscription-types/ (Seite umgezogen, siehe «Twitch und Chat-Bot» oben); Quellen im Kommentar von `src/twitch/eventsub*`
+- Google, Anmeldung (Loopback mit PKCE, Tausch, Erneuern, Widerrufen): https://developers.google.com/identity/protocols/oauth2/native-app, https://developers.google.com/youtube/v3/guides/auth/installed-apps, https://developers.google.com/identity/protocols/oauth2 (Refresh-Token im Status «Testing» 7 Tage), Gerätecode (nicht genommen): https://developers.google.com/identity/protocols/oauth2/limited-input-device#allowedscopes; RFC 7636 (PKCE) https://datatracker.ietf.org/doc/html/rfc7636, RFC 8252, Abschnitt 7.3 (Loopback) https://datatracker.ietf.org/doc/html/rfc8252#section-7.3
+- YouTube Data API: https://developers.google.com/youtube/v3/docs/channels/list, https://developers.google.com/youtube/v3/live/docs/liveBroadcasts/list, https://developers.google.com/youtube/v3/live/docs/liveChatMessages/list, https://developers.google.com/youtube/v3/live/docs/liveChatMessages, https://developers.google.com/youtube/v3/live/docs/liveChatMessages/streamList (nicht gebaut), https://developers.google.com/youtube/data/live/streaming-live-chat, https://developers.google.com/youtube/v3/docs/errors
+- YouTube Kontingent: https://developers.google.com/youtube/v3/determine_quota_cost (`liveChatMessages.list` 5 Einheiten, Standard 10 000 je Tag [belegt]; übrige Kosten [Wissen]), https://developers.google.com/youtube/v3/getting-started#quota
+- Farben (OKLab, OKLCH, Beschneiden): https://bottosson.github.io/posts/oklab/, https://www.w3.org/TR/css-color-4/, https://www.w3.org/TR/css-images-4/
+- Mischmodi und Zeichnen: https://www.w3.org/TR/compositing-1/ (CSS), https://doc.qt.io/qt-6/qpainter.html#CompositionMode-enum (Qt), https://www.w3.org/TR/css-images-3/#linear-gradients, https://www.w3.org/TR/css-backgrounds-3/#background-size, https://html.spec.whatwg.org/multipage/canvas.html#shadows (Canvas)
+- Bilder des Nutzers: PNG https://www.w3.org/TR/png-3/, JPEG ITU-T T.81 https://www.w3.org/Graphics/JPEG/itu-t81.pdf
+- GIFs: `docs/archiv/recherchen/2026-11-16-twitch-gif.md`
+- Qt: https://doc.qt.io/qt-6.8/qsavefile.html, https://doc.qt.io/qt-6.8/qt.html#DateFormat-enum (`farbwahl.json`)
 
 ## Qt (Bau ab P03)
 

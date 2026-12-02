@@ -1,6 +1,6 @@
 # 02 – Umgebung (Zielsystem)
 
-Stand: 2026-11-17 (Kamera-Dienst und Firewall des Streaming-PCs, P15; Pakete für den Ton, P12b, 2026-11-14; Streaming-PC und Netz sonst Stand 2026-11-08; Studio-PC Stand 2026-11-02). Die Werte des Studio-PCs wurden dort gemessen (Ausgaben des Nutzers im Terminal), ausser wo angegeben. Systemangaben beider Rechner führt `~/projekte/privat/it-system/SYSTEM.md`; hier steht, was das Studio braucht.
+Stand: 2026-12-02 (YouTube und Ordner der Bilder, P16; davor 2026-11-17: Kamera-Dienst und Firewall des Streaming-PCs, P15; Pakete für den Ton, P12b, 2026-11-14; Streaming-PC und Netz sonst Stand 2026-11-08; Studio-PC Stand 2026-11-02). Die Werte des Studio-PCs wurden dort gemessen (Ausgaben des Nutzers im Terminal), ausser wo angegeben. Systemangaben beider Rechner führt `~/projekte/privat/it-system/SYSTEM.md`; hier steht, was das Studio braucht.
 
 ## Studio-PC
 
@@ -80,6 +80,26 @@ Adressen (ausgehend vom Studio-PC, nur HTTPS bzw. WSS, `src/twitch/twitchendpoin
 | EventSub über WebSocket | `wss://eventsub.wss.twitch.tv/ws` (bei `session_reconnect` die `reconnect_url` von Twitch) |
 
 Tests sprechen nie mit Twitch: `dss-core --twitch-testserver http://127.0.0.1:PORT` ersetzt alle drei Adressen; eine andere Adresse als `127.0.0.1` bricht den Start ab. Die echte Verbindung über TLS ist nicht geprüft (Handtest L2 in `docs/archiv/berichte/P13-bericht.md`).
+
+## YouTube: Anmeldung und Adressen (P16)
+
+Kein neues Paket (Qt Network, `systemd-creds` sind da). Der Kern liest den Live-Chat des aktiven Streams (nur lesen, Recht `https://www.googleapis.com/auth/youtube.readonly`). Schalter `DSS_CORE_YOUTUBE` (Standard ON), in `kern.ini` `[youtube] aktiv=nein` (Standard aus). Adressen (ausgehend vom Studio-PC, nur HTTPS, `src/youtube/youtubeendpoints.h`): `https://accounts.google.com` (Zustimmung), `https://oauth2.googleapis.com` (Token, Widerrufen), `https://www.googleapis.com/youtube/v3/…` (Kanal, Sendung, Live-Chat). Tests sprechen nie mit Google: `dss-core --youtube-testserver http://127.0.0.1:PORT` ersetzt alle Adressen, jede andere Adresse bricht den Start ab. Die echte Anmeldung ist nicht geprüft (kein Netz beim Bau); sie macht der Nutzer mit Lotse nach der Präsentation (N2).
+
+**Anleitung zur Anmeldung** (macht der Nutzer; Schritte nach der Doku von Google, vor dem Gebrauch an der Quelle prüfen: https://developers.google.com/identity/protocols/oauth2/native-app, https://developers.google.com/youtube/v3/getting-started):
+1. In der Google Cloud Console ein Projekt anlegen und die «YouTube Data API v3» aktivieren.
+2. Den OAuth-Zustimmungsbildschirm einrichten (extern, das eigene Google-Konto als Testnutzer eintragen). Im Status «Testing» verfällt das Refresh-Token nach 7 Tagen (Punkt 144).
+3. Einen OAuth-Client vom Typ «Desktop-App» anlegen. Das ergibt Client-ID und Client Secret. Ein Desktop-Client hat ein Secret, das nach Google nicht als geheim gilt; das Studio legt es trotzdem verschlüsselt ab.
+4. Im Dialog «Einstellungen», Bereich «YouTube»: Client-ID und Client Secret eintragen, «Aktiv» setzen, «Anmelden». Das Fenster öffnet die Adresse der Zustimmung im Browser; Google leitet danach auf `http://127.0.0.1:<Port>/…` um, wo der Kern kurz lauscht (nur für diese Anmeldung, nur auf `127.0.0.1`, mit `state` und PKCE). Danach zeigt der Bereich den Kanal.
+5. Token und Secret liegen verschlüsselt neben `kern.ini` (`youtube-token.cred`, `youtube-client-secret.cred`, Namen `dss-youtube-token` und `dss-youtube-client-secret`, `systemd-creds --user`); nie im Klartext (Regel 12). «Abmelden» widerruft das Token bei Google und löscht die Datei.
+6. Der Live-Chat kommt, sobald ein aktiver Stream auf dem Kanal läuft (Suche beim Start, bei `twitch.stream_online` und alle 2 min). Das Kontingent (Standard 10 000 Einheiten je Tag, `kern.ini [youtube] kontingent`) zählt der Kern selbst in `youtube-kontingent.json` im Datenordner; bei 95 % hält er an und meldet es im Bereich «YouTube».
+
+## Ordner des Nutzers für Chat und Hintergrund (P16)
+
+Gehören dem Nutzer, werden nur gelesen und kommen nie ins Repo; beide Versionen (Einsatz und in Arbeit) lesen denselben Ordner:
+- `~/.config/dons-streaming-studio/symbole/`: `twitch-farbig.svg`, `youtube-farbig.svg` (Plattform-Symbole der Chat-Quelle; fehlt eine Datei, steht kein Symbol).
+- `~/.config/dons-streaming-studio/hintergrund/`: `bild.jpg` (JPEG), `maske-wellen.png`, `maske-glow.png` (PNG mit Alpha), höchstens 20 MiB und 8192 Pixel je Seite (`docs/08-kern-schnittstelle.md`, «Bilder des Nutzers»). Die Vorlage stammt aus dem Hintergrund des Lotse-Tools. Fehlt eine Datei oder ist sie ungültig, zeichnen beide Zeichner die Grundfarbe `#0d0b0a` und die Leiste.
+
+Die Vorführung (`scripts/vorfuehrung.sh`) kopiert beides beim ersten Einrichten in ihren eigenen Ordner unter `build/vorfuehrung/`; nach einer Änderung zuerst `--aufraeumen`.
 
 ## Netzwerk
 

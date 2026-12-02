@@ -1,6 +1,6 @@
 # 01 – Festlegungen
 
-Stand: 2026-11-17 (Kamerasteuerung, P15; davor Ton von Videos, P12). «Entschieden» heisst: vom Nutzer bestätigt. «Vorschlag» heisst: Vorschlag von Claude, noch nicht bestätigt. Quellen: `docs/05-quellen.md`.
+Stand: 2026-12-02 (Chat und Hintergrund, P16; davor Kamerasteuerung, P15, und Ton von Videos, P12). «Entschieden» heisst: vom Nutzer bestätigt. «Vorschlag» heisst: Vorschlag von Claude, noch nicht bestätigt. Quellen: `docs/05-quellen.md`.
 
 ## Ziel
 
@@ -133,6 +133,20 @@ Entschieden (2026-11-02, vom Nutzer bestätigt). Grundidee: Der Kern ist die ein
 Nicht geprüft: Ob Chromium auf dem Studio-PC gleich zeichnet wie die Browserquelle in OBS auf dem Streaming-PC (zeigt erst T-04).
 
 Zu K-04, entschieden (2026-11-02, vom Nutzer bestätigt): Den automatischen Zeilenumbruch (TX-11) rechnet nur der Kern und schickt die fertigen Zeilen; die Zeichner brechen nie selbst um.
+
+Nachtrag zu K-04 für den Chat (P16, Entscheid Lotse; der Nutzer kann bei der Präsentation ändern): Bei der Quelle «Chat» gilt dasselbe. Der Kern rechnet je Nachricht Umbruch, Lage von Symbol, Name, Text, Emotes und GIFs (Breiten aus `cmap`/`hmtx` der Schriftdatei, Reserve 97 %) und welche Nachrichten in den Kasten passen; Editor und Seite zeichnen nur. Ebenso rechnet der Kern bei der Quelle «Hintergrund» den Zielfarbton und den Übergang (K-06).
+
+## Chat und Hintergrund (P16)
+
+Wunsch des Nutzers vom 2026-12-01 (wörtlich im Plan `docs/archiv/prompts/P16-overlays.md`), Vorgaben von Lotse, vom Nutzer mit «los» bestätigt. Gebaut ohne Rückfragen; die folgenden Entscheide hat Lotse vorgegeben, der Nutzer sieht sie bei der Präsentation und kann sie ändern (Plan, Abschnitt 15; Bericht `docs/archiv/berichte/P16-bericht.md`). Alle sind noch nicht vom Nutzer bestätigt.
+
+- **Quellen und Format:** Zwei neue Arten, `chat` und `background` (Overlay-Format 6, `docs/06-overlay-format.md`). Nachrichten und Abstimmung sind Laufdaten und stehen nie in der Overlay-Datei.
+- **Chat 1–6:** Name oben in eigener Kopfzeile mit Symbol, Text darunter mit Einzug; neueste Nachricht unten; Schrift fest Be Vietnam Pro (Regular für Text, SemiBold für Namen, nicht wählbar, Punkt 141); Standard Schriftgrösse 26 px, Ausblenden nach 60 s, Höchstzahl 0 (so viele wie passen), Textfarbe `#F4F4F5`; Schatten 1 px, Unschärfe 3 px, Schwarz 55 %; Einblenden 250 ms mit Nachrücken, Ausblenden über 1 s.
+- **Chat 7, 8, 13:** Nachrichten des Bot-Kontos werden gezeigt; gelöschte Nachrichten und gebannte Nutzer verschwinden sofort ohne Ausblenden; bei YouTube zeigt der Kern nach dem Verbinden nur Nachrichten der letzten 60 s.
+- **Hintergrund 9–12, 14:** Zielfarbe «Spitze mit Nachbarn»; sechs Belohnungen «Farbe: Rot, Orange, Grün, Türkis, Blau, Violett» zu 250 Punkten, Halbwertszeit 30 min; Einlösungen bleiben in der Warteschlange von Twitch und werden vom Kern erledigt (offene beim Start nachgeholt); Leiste 12 px ganz unten über die ganze Breite, Regler als Kreis 2,5 × Leiste mit weissem Ring, Übergang 4 s auf dem kürzeren Weg im Farbkreis; Einstellungen der Farbwahl im Dialog «Einstellungen», «Jetzt» im Dock «Eigenschaften». Die Belohnungen legt nur der Nutzer an, per Knopf.
+- **YouTube (Anmeldung, Interna A10):** Anmeldung über «OAuth 2.0 for Mobile & Desktop Apps» (Loopback auf `127.0.0.1` mit PKCE) statt Gerätecode: Ob `youtube.readonly` im Gerätecode-Ablauf erlaubt ist, ist widersprüchlich belegt. Nur lesen (Recht `youtube.readonly`); Token und Client Secret verschlüsselt wie bei Twitch (Regel 12). Neuer Schalter `DSS_CORE_YOUTUBE` (Regel 8, Standard ON). Kontingent wird gezählt, Halt bei 95 %.
+- **Interna:** Der Kern lädt die Emote-Listen selbst (eigener Zwischenspeicher), die Seite lädt Bilder nur über den Kern, der Editor über seinen vorhandenen `EmoteLoader`. Der Verlauf der Wellen ist vorab in 17 Stopps (OKLab) gerechnet; die Seite zeichnet den Hintergrund mit Canvas 2D, nicht mit CSS, damit beide Zeichner dieselben Schritte rechnen. Die drei Bilder des Hintergrunds und die Symbole gehören dem Nutzer (`~/.config/dons-streaming-studio/hintergrund/`, `symbole/`) und kommen nie ins Repo. Der Dialog «Einstellungen» hat einen Bildlauf.
+- **Vorführung ohne Konten:** `scripts/vorfuehrung.sh` mit `dss-core --vorfuehrung` und der Marke `demo` an nachgestellten Ereignissen; das Aktionssystem übergeht sie, nichts geht nach Twitch oder YouTube.
 
 ## Overlay-Daten
 
