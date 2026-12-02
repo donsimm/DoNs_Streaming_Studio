@@ -334,6 +334,20 @@ ChatBoxLayout chatBoxLayout(const QList<double> &heights, const ChatLayoutParams
     constexpr double kEpsilon = 1e-6;
     ChatBoxLayout box;
     box.first = int(heights.size());
+    if (params.newestAt == ChatNewestAt::Top) {
+        // Neueste oben bündig, ältere darunter; was unten nicht ganz passt, fällt weg
+        double top = 0;
+        for (qsizetype i = heights.size() - 1; i >= 0; --i) {
+            if (params.maxMessages > 0 && box.tops.size() >= params.maxMessages)
+                break;
+            if (top + heights.at(i) > params.boxHeight + kEpsilon)
+                break;
+            box.tops.prepend(top);
+            box.first = int(i);
+            top += heights.at(i) + params.gap();
+        }
+        return box;
+    }
     double bottom = params.boxHeight;
     for (qsizetype i = heights.size() - 1; i >= 0; --i) {
         if (params.maxMessages > 0 && box.tops.size() >= params.maxMessages)

@@ -883,6 +883,12 @@ void MainWindow::connectChatProperties()
         c.chatPlatforms = dss::ChatPlatforms(m_propertiesDock.chat.platforms->itemData(index).toInt());
         updateSelectedSource(c, QStringLiteral("chatPlatforms"));
     });
+    // P17 C1: «Neue Nachrichten» unten oder oben; der Kern legt die Nachrichten neu an
+    connect(p.newestAt, &QComboBox::activated, this, [this](int index) {
+        dss::SourceChanges c;
+        c.chatNewestAt = dss::ChatNewestAt(m_propertiesDock.chat.newestAt->itemData(index).toInt());
+        updateSelectedSource(c, QStringLiteral("chatNewestAt"));
+    });
     const auto number = [this](QSpinBox *spin, std::optional<int> dss::SourceChanges::*field,
                                const QString &key) {
         connect(spin, &QSpinBox::valueChanged, this, [this, field, key](int value) {

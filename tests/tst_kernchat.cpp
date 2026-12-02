@@ -590,6 +590,47 @@ private slots:
         setHeight(1080);
         QVERIFY(link.nextChat([](const QList<ChatSourceInfo> &s) { return s.size() == 1 && s.first().messages.size() == 1; }));
 
+        // P17 C1 (Plan 4.): Laufrichtung wechseln rechnet neu. Oben: die neueste oben bündig;
+        // unten: wieder unten bündig. Fenster und Seite bekommen denselben Stand.
+        const auto setNewestAt = [&](ChatNewestAt newestAt, qint64 requestId) {
+            ChangeRequest r;
+            r.type = QString::fromLatin1(msg::kUpdateSource);
+            r.requestId = requestId;
+            r.overlayId = overlayId;
+            r.sourceId = chatId;
+            r.changes.chatNewestAt = newestAt;
+            link.send(changeRequestMessage(r));
+        };
+        // top und height der einzigen Nachricht auf der Seite, sonst -1
+        const auto pageMessage = [&](const QJsonObject &o) {
+            const QJsonArray messages = o.value(QStringLiteral("sources")).toObject()
+                                            .value(chatId.toString(QUuid::WithoutBraces)).toObject()
+                                            .value(QStringLiteral("messages")).toArray();
+            const QJsonObject first = messages.size() == 1 ? messages.at(0).toObject() : QJsonObject();
+            return std::pair{first.value(QStringLiteral("top")).toDouble(-1),
+                             first.value(QStringLiteral("height")).toDouble(-1)};
+        };
+        setNewestAt(ChatNewestAt::Top, 2001);
+        QVERIFY(link.nextChat([](const QList<ChatSourceInfo> &s) {
+            return s.size() == 1 && s.first().messages.size() == 1 && s.first().messages.first().top == 0;
+        }));
+        QVERIFY(events.next("chat", [&](const QJsonObject &o) { return pageMessage(o).first == 0; }));
+        // Kasten 1000 hoch (oben bündig ändert das nichts): Unten bündig gibt es so nur im neuen
+        // Stand; ältere overlay_chat mit anderem Kasten können noch im Puffer liegen.
+        setHeight(1000);
+        setNewestAt(ChatNewestAt::Bottom, 2002);
+        const auto bottomOf1000 = [](double top, double height) {
+            return top > 0 && qFuzzyCompare(top, 1000 - height);
+        };
+        QVERIFY(link.nextChat([&](const QList<ChatSourceInfo> &s) {
+            return s.size() == 1 && s.first().messages.size() == 1
+                && bottomOf1000(s.first().messages.first().top, s.first().messages.first().height);
+        }));
+        QVERIFY(events.next("chat", [&](const QJsonObject &o) {
+            const auto [top, height] = pageMessage(o);
+            return bottomOf1000(top, height);
+        }));
+
         // Gelöscht: beide leer
         QVERIFY(link.publish(deletedEvent(QStringLiteral("nachricht-1"))));
         QVERIFY(link.nextChat([](const QList<ChatSourceInfo> &s) { return s.size() == 1 && s.first().messages.isEmpty(); }));

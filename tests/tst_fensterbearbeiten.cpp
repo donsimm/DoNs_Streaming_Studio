@@ -332,6 +332,7 @@ private:
         auto *platforms = child<QComboBox>("chatPlatforms");
         auto *size = child<QSpinBox>("chatFontSize");
         auto *max = child<QSpinBox>("chatMaxMessages");
+        auto *newestAt = child<QComboBox>("chatNewestAt"); // P17 C1
         auto *fade = child<QSpinBox>("chatFadeAfter");
         auto *shadow = child<QCheckBox>("chatShadow");
         auto *icon = child<QCheckBox>("chatPlatformIcon");
@@ -343,6 +344,9 @@ private:
         QCOMPARE(size->minimum(), kChatFontSizeMin);
         QCOMPARE(size->maximum(), kChatFontSizeMax);
         QCOMPARE(max->text(), QStringLiteral("so viele wie passen"));
+        QCOMPARE(newestAt->count(), 2);
+        QCOMPARE(newestAt->currentText(), QStringLiteral("Unten"));
+        QVERIFY(newestAt->isEnabled());
         QCOMPARE(fade->text(), QStringLiteral("60 s"));
         QVERIFY(shadow->isChecked() && icon->isChecked());
         QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("keine Nachricht"), 3000);
@@ -355,6 +359,8 @@ private:
         max->setValue(5);
         QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).chat.maxMessages, 5, 3000);
         QCOMPARE(max->text(), QStringLiteral("5 Nachrichten"));
+        choose(newestAt, newestAt->findText(QStringLiteral("Oben")));
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).chat.newestAt, ChatNewestAt::Top, 3000);
         fade->setValue(0);
         QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).chat.fadeAfterS, 0, 3000);
         QCOMPARE(fade->text(), QStringLiteral("nie"));

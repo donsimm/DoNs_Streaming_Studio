@@ -78,6 +78,7 @@ struct ChatLayoutParams
     int maxMessages = 0;    // 0 = so viele wie passen
     bool platformIcon = true;
     double reserve = chatlayout::kWrapReserve;
+    ChatNewestAt newestAt = ChatNewestAt::Bottom; // P17 C1: wo die neueste im Kasten liegt
 
     double lineHeight() const { return fontSize * chatlayout::kLineHeightFactor; }
     double gap() const { return fontSize * chatlayout::kMessageGapFactor; }
@@ -154,7 +155,9 @@ ChatMessageLayout layoutChatMessage(const ChatFeedMessage &message, const EmoteI
                                     const ChatImageSize &gifSize = {}, const ChatEmoteReady &emoteReady = {});
 
 // Welche Nachrichten in den Kasten passen (Plan 4.1): die neueste unten bündig, ältere darüber mit
-// Abstand gap(). Nur ganz passende; maxMessages > 0 begrenzt zusätzlich. heights: älteste zuerst.
+// Abstand gap(). Bei newestAt Top (P17 C1, Plan 4.) die neueste oben bündig (top 0), ältere darunter
+// mit demselben Abstand. Nur ganz passende; maxMessages > 0 begrenzt zusätzlich. heights und tops:
+// älteste zuerst, in beiden Richtungen.
 struct ChatBoxLayout
 {
     int first = 0;               // erste sichtbare Nachricht (Stelle in heights)

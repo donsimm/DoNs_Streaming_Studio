@@ -345,6 +345,7 @@ dss::ChatSourceInfo ChatCore::layoutSource(const Feed &f)
     params.fontSize = p.fontSize;
     params.maxMessages = p.maxMessages;
     params.platformIcon = p.platformIcon;
+    params.newestAt = p.newestAt; // P17 C1: ein Wechsel ändert tops, refresh() schickt neu
     const QList<dss::ChatFeedMessage> &messages = f.feed.messages();
     QList<dss::ChatMessageLayout> layouts;
     QList<double> heights;

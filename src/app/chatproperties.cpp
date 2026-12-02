@@ -64,6 +64,11 @@ ChatPropertiesPage createChatPage(QStackedWidget *pages)
     QObject::connect(r.maxMessages, &QSpinBox::valueChanged, r.maxMessages,
                      [box = r.maxMessages](int value) { setMessagesSuffix(box, value); });
     r.maxMessages->setAccessibleName(QStringLiteral("Höchstens"));
+    // P17 C1: wo neue Nachrichten erscheinen (Checkliste P17, «Neue Nachrichten»)
+    r.newestAt = new QComboBox(r.page);
+    r.newestAt->setAccessibleName(QStringLiteral("Neue Nachrichten"));
+    r.newestAt->addItem(QStringLiteral("Unten"), int(dss::ChatNewestAt::Bottom));
+    r.newestAt->addItem(QStringLiteral("Oben"), int(dss::ChatNewestAt::Top));
     r.fadeAfter = numberBox(0, dss::kChatFadeAfterMax, QStringLiteral(" s"), r.page);
     r.fadeAfter->setSpecialValueText(QStringLiteral("nie"));
     r.fadeAfter->setAccessibleName(QStringLiteral("Ausblenden nach"));
@@ -86,23 +91,26 @@ ChatPropertiesPage createChatPage(QStackedWidget *pages)
     g->addWidget(r.fontSize, 2, 1);
     g->addWidget(new QLabel(QStringLiteral("Höchstens"), r.page), 3, 0);
     g->addWidget(r.maxMessages, 3, 1);
-    g->addWidget(new QLabel(QStringLiteral("Ausblenden nach"), r.page), 4, 0);
-    g->addWidget(r.fadeAfter, 4, 1);
-    g->addWidget(new QLabel(QStringLiteral("Textfarbe"), r.page), 5, 0);
-    g->addWidget(r.textColor, 5, 1, Qt::AlignLeft);
+    g->addWidget(new QLabel(QStringLiteral("Neue Nachrichten"), r.page), 4, 0);
+    g->addWidget(r.newestAt, 4, 1);
+    g->addWidget(new QLabel(QStringLiteral("Ausblenden nach"), r.page), 5, 0);
+    g->addWidget(r.fadeAfter, 5, 1);
+    g->addWidget(new QLabel(QStringLiteral("Textfarbe"), r.page), 6, 0);
+    g->addWidget(r.textColor, 6, 1, Qt::AlignLeft);
     // Kästchen über alle Spalten: Ihre Breite bestimmt nicht die Spalte der Beschriftungen.
-    g->addWidget(r.shadow, 6, 0, 1, 3);
-    g->addWidget(r.platformIcon, 7, 0, 1, 3);
-    g->addWidget(new QLabel(QStringLiteral("Jetzt"), r.page), 8, 0);
-    g->addWidget(r.now, 8, 1);
+    g->addWidget(r.shadow, 7, 0, 1, 3);
+    g->addWidget(r.platformIcon, 8, 0, 1, 3);
+    g->addWidget(new QLabel(QStringLiteral("Jetzt"), r.page), 9, 0);
+    g->addWidget(r.now, 9, 1);
     g->setColumnStretch(1, 1);
-    g->setRowStretch(9, 1);
+    g->setRowStretch(10, 1);
 
     // Feste Namen für den Test des Fensters (tst_fensterbearbeiten)
     r.platforms->setObjectName(QStringLiteral("chatPlatforms"));
     r.font->setObjectName(QStringLiteral("chatFont"));
     r.fontSize->setObjectName(QStringLiteral("chatFontSize"));
     r.maxMessages->setObjectName(QStringLiteral("chatMaxMessages"));
+    r.newestAt->setObjectName(QStringLiteral("chatNewestAt"));
     r.fadeAfter->setObjectName(QStringLiteral("chatFadeAfter"));
     r.shadow->setObjectName(QStringLiteral("chatShadow"));
     r.platformIcon->setObjectName(QStringLiteral("chatPlatformIcon"));
@@ -123,6 +131,11 @@ void showChatProperties(const ChatPropertiesPage &page, const dss::ChatPropertie
     setSpin(page.fontSize, chat.fontSize, pending(QStringLiteral("chatFontSize")));
     setSpin(page.maxMessages, chat.maxMessages, pending(QStringLiteral("chatMaxMessages")));
     setMessagesSuffix(page.maxMessages, page.maxMessages->value());
+    {
+        const QSignalBlocker block(page.newestAt);
+        if (!pending(QStringLiteral("chatNewestAt")))
+            page.newestAt->setCurrentIndex(page.newestAt->findData(int(chat.newestAt)));
+    }
     setSpin(page.fadeAfter, chat.fadeAfterS, pending(QStringLiteral("chatFadeAfterS")));
     int r = 0, g = 0, b = 0, a = 0;
     dss::colorParts(chat.textColor, &r, &g, &b, &a);
@@ -137,7 +150,7 @@ void showChatProperties(const ChatPropertiesPage &page, const dss::ChatPropertie
 void setChatPageEnabled(const ChatPropertiesPage &page, bool enabled)
 {
     for (QWidget *w : std::initializer_list<QWidget *>{page.platforms, page.font, page.fontSize,
-                                                       page.maxMessages, page.fadeAfter,
+                                                       page.maxMessages, page.newestAt, page.fadeAfter,
                                                        page.textColor, page.shadow,
                                                        page.platformIcon})
         w->setEnabled(enabled);

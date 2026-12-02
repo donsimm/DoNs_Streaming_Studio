@@ -27,6 +27,7 @@ struct ChatPropertiesPage
     QLabel *font = nullptr;          // nur Anzeige «Be Vietnam Pro» (Entscheid Lotse 3)
     QSpinBox *fontSize = nullptr;
     QSpinBox *maxMessages = nullptr; // 0 = «so viele wie passen»
+    QComboBox *newestAt = nullptr;   // P17 C1, Daten: dss::ChatNewestAt als int
     QSpinBox *fadeAfter = nullptr;   // 0 = «nie»
     QToolButton *textColor = nullptr;
     QCheckBox *shadow = nullptr;

@@ -135,6 +135,7 @@ private slots:
     void name_iconAndElide();
     void height_perMessage();
     void boxLayout();
+    void boxLayoutTop();
     void paramsEquality();
     void qtDeviation();
     void qtLinesInsideBox();
@@ -515,6 +516,48 @@ void TestChatUmbruch::boxLayout()
     QCOMPARE(chatBoxLayout({}, p).count(), 0);
 }
 
+// P17 C1 (Plan 4.): neueste oben bündig, ältere darunter; was unten nicht ganz passt, fällt weg
+void TestChatUmbruch::boxLayoutTop()
+{
+    ChatLayoutParams p = params(520, 20, 250); // Abstand 15
+    p.newestAt = ChatNewestAt::Top;
+    // Neueste (letzte) bei 0, die vorige bei 115; die älteste (230 + 100 > 250) passt nicht
+    ChatBoxLayout box = chatBoxLayout({100, 100, 100}, p);
+    QCOMPARE(box.first, 1);
+    QCOMPARE(box.tops, (QList<double>{115, 0}));
+    // Unterschiedliche Höhen: tops bleibt älteste zuerst
+    box = chatBoxLayout({40, 30, 20}, p);
+    QCOMPARE(box.first, 0);
+    QCOMPARE(box.tops, (QList<double>{80, 35, 0}));
+    // Passt genau
+    p.boxHeight = 215;
+    box = chatBoxLayout({100, 100}, p);
+    QCOMPARE(box.first, 0);
+    QCOMPARE(box.tops, (QList<double>{115, 0}));
+    // Eine ältere, die nicht passt, beendet die Liste, auch wenn eine noch ältere kleiner ist
+    box = chatBoxLayout({10, 200, 100}, p);
+    QCOMPARE(box.first, 2);
+    QCOMPARE(box.tops, (QList<double>{0}));
+    // Höchstzahl
+    p.boxHeight = 1000;
+    p.maxMessages = 2;
+    box = chatBoxLayout({10, 20, 30, 40}, p);
+    QCOMPARE(box.first, 2);
+    QCOMPARE(box.tops, (QList<double>{55, 0}));
+    // Neueste höher als der Kasten: keine
+    p.maxMessages = 0;
+    p.boxHeight = 50;
+    box = chatBoxLayout({10, 60}, p);
+    QCOMPARE(box.count(), 0);
+    QCOMPARE(box.first, 2);
+    QCOMPARE(chatBoxLayout({}, p).count(), 0);
+    // Gleiche Höhen wie unten: dieselben Nachrichten passen, nur gespiegelt
+    p.boxHeight = 250;
+    ChatLayoutParams bottom = p;
+    bottom.newestAt = ChatNewestAt::Bottom;
+    QCOMPARE(chatBoxLayout({100, 100, 100}, p).first, chatBoxLayout({100, 100, 100}, bottom).first);
+}
+
 void TestChatUmbruch::paramsEquality()
 {
     // Grundlage für «neu rechnen, wenn sich Grösse, Schrift oder Kasten ändert»
@@ -525,6 +568,9 @@ void TestChatUmbruch::paramsEquality()
     QVERIFY(!(a == b));
     b = a;
     b.boxWidth = 521;
+    QVERIFY(!(a == b));
+    b = a;
+    b.newestAt = ChatNewestAt::Top; // P17 C1
     QVERIFY(!(a == b));
 }
 
