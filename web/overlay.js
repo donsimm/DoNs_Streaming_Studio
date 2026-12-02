@@ -318,16 +318,18 @@ function sourceKey(s) {
     return 'video|' + s.video.file + '|' + s.video.loop + '|' + s.video.hold_at_end;
   if (s.kind === 'image')
     return 'image|' + s.image.file;
-  return s.kind; // text, chat, background
+  return s.kind; // text, chat, background, color_area
 }
 
-// P16 G2: Zeichner der Arten chat (chat.js) und background (hintergrund.js), je mit
-// create(s) → Element, render(inner, s, data) und remove(inner).
+// P16 G2: Zeichner der Arten chat (chat.js) und background (hintergrund.js), P17 G2 color_area
+// (farbflaeche.js), je mit create(s) → Element, render(inner, s, data) und remove(inner).
 function kindPainter(kind) {
   if (kind === 'chat')
     return window.dssChat;
   if (kind === 'background')
     return window.dssBackground;
+  if (kind === 'color_area')
+    return window.dssColorArea;
   return null;
 }
 

@@ -685,6 +685,8 @@ QJsonObject sourceChangesToJson(const SourceChanges &c)
         ch.insert(QStringLiteral("shadow"), *c.chatShadow);
     if (c.chatPlatformIcon)
         ch.insert(QStringLiteral("platform_icon"), *c.chatPlatformIcon);
+    if (c.chatNewestAt) // P17 G2
+        ch.insert(QStringLiteral("newest_at"), chatNewestAtName(*c.chatNewestAt));
     if (!ch.isEmpty())
         o.insert(QStringLiteral("chat"), ch);
     // P16 B7: changes.background, Namen wie in der Overlay-Datei
@@ -703,6 +705,18 @@ QJsonObject sourceChangesToJson(const SourceChanges &c)
         b.insert(QStringLiteral("bar_height"), *c.barHeight);
     if (!b.isEmpty())
         o.insert(QStringLiteral("background"), b);
+    // P17 G2: changes.color_area, Namen wie in der Overlay-Datei
+    QJsonObject a;
+    if (c.colorAreaShape)
+        a.insert(QStringLiteral("shape"), colorAreaShapeName(*c.colorAreaShape));
+    if (c.colorAreaBorder)
+        a.insert(QStringLiteral("border"), *c.colorAreaBorder);
+    if (c.colorAreaRadius)
+        a.insert(QStringLiteral("radius"), *c.colorAreaRadius);
+    if (c.colorAreaGlow)
+        a.insert(QStringLiteral("glow"), *c.colorAreaGlow);
+    if (!a.isEmpty())
+        o.insert(QStringLiteral("color_area"), a);
     return o;
 }
 
@@ -770,7 +784,7 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
                            QStringLiteral("rotation"), QStringLiteral("flip_horizontal"),
                            QStringLiteral("flip_vertical"), QStringLiteral("visible"),
                            QStringLiteral("video"), QStringLiteral("text"), QStringLiteral("chat"),
-                           QStringLiteral("background")},
+                           QStringLiteral("background"), QStringLiteral("color_area")},
                        QStringLiteral("changes."), error)
         || !optionalStringChange(o, QStringLiteral("name"), &c.name, error)
         || !optionalIntChange(o, QStringLiteral("x"), &c.x, error)
@@ -829,10 +843,11 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
         }
         const QJsonObject ch = o.value(QStringLiteral("chat")).toObject();
         std::optional<QString> platforms;
+        std::optional<QString> newestAt; // P17 G2
         if (!onlyKnownKeys(ch, {QStringLiteral("platforms"), QStringLiteral("font_size"),
                                 QStringLiteral("max_messages"), QStringLiteral("fade_after_s"),
                                 QStringLiteral("text_color"), QStringLiteral("shadow"),
-                                QStringLiteral("platform_icon")},
+                                QStringLiteral("platform_icon"), QStringLiteral("newest_at")},
                            QStringLiteral("changes.chat."), error)
             || !optionalStringChange(ch, QStringLiteral("platforms"), &platforms, error)
             || !optionalIntChange(ch, QStringLiteral("font_size"), &c.chatFontSize, error)
@@ -840,8 +855,17 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
             || !optionalIntChange(ch, QStringLiteral("fade_after_s"), &c.chatFadeAfterS, error)
             || !optionalStringChange(ch, QStringLiteral("text_color"), &c.chatTextColor, error)
             || !optionalBoolChange(ch, QStringLiteral("shadow"), &c.chatShadow, error)
-            || !optionalBoolChange(ch, QStringLiteral("platform_icon"), &c.chatPlatformIcon, error))
+            || !optionalBoolChange(ch, QStringLiteral("platform_icon"), &c.chatPlatformIcon, error)
+            || !optionalStringChange(ch, QStringLiteral("newest_at"), &newestAt, error))
             return false;
+        if (newestAt) {
+            ChatNewestAt n = ChatNewestAt::Bottom;
+            if (!chatNewestAtFromName(*newestAt, &n)) {
+                *error = QStringLiteral("Feld changes.chat.newest_at muss bottom oder top sein");
+                return false;
+            }
+            c.chatNewestAt = n;
+        }
         if (platforms) {
             ChatPlatforms p = ChatPlatforms::Both;
             if (!chatPlatformsFromName(*platforms, &p)) {
@@ -877,6 +901,31 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
                 return false;
             }
             c.hueMode = m;
+        }
+    }
+    // P17 G2
+    if (o.contains(QStringLiteral("color_area"))) {
+        if (!o.value(QStringLiteral("color_area")).isObject()) {
+            *error = QStringLiteral("Feld changes.color_area muss ein Objekt sein");
+            return false;
+        }
+        const QJsonObject a = o.value(QStringLiteral("color_area")).toObject();
+        std::optional<QString> shape;
+        if (!onlyKnownKeys(a, {QStringLiteral("shape"), QStringLiteral("border"),
+                               QStringLiteral("radius"), QStringLiteral("glow")},
+                           QStringLiteral("changes.color_area."), error)
+            || !optionalStringChange(a, QStringLiteral("shape"), &shape, error)
+            || !optionalIntChange(a, QStringLiteral("border"), &c.colorAreaBorder, error)
+            || !optionalIntChange(a, QStringLiteral("radius"), &c.colorAreaRadius, error)
+            || !optionalBoolChange(a, QStringLiteral("glow"), &c.colorAreaGlow, error))
+            return false;
+        if (shape) {
+            ColorAreaShape s = ColorAreaShape::Frame;
+            if (!colorAreaShapeFromName(*shape, &s)) {
+                *error = QStringLiteral("Feld changes.color_area.shape muss frame oder fill sein");
+                return false;
+            }
+            c.colorAreaShape = s;
         }
     }
     *changes = c;
@@ -923,6 +972,7 @@ const QList<std::pair<const char *, unsigned>> &changeFieldTable()
         {msg::kAddTextSource, FOverlay},
         {msg::kAddChatSource, FOverlay},
         {msg::kAddBackgroundSource, FOverlay},
+        {msg::kAddColorAreaSource, FOverlay}, // P17 G2
         {msg::kRemoveSource, FOverlay | FSource},
         {msg::kMoveSource, FOverlay | FSource | FIndex},
         {msg::kUpdateSource, FOverlay | FSource | FChanges},

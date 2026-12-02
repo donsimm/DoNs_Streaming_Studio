@@ -2028,6 +2028,10 @@ dss::ChangeResult CoreService::applyChange(const dss::ChangeRequest &r, const Im
         const QUuid id = m_store->addBackgroundSource(r.overlayId, &error);
         return done(!id.isNull(), error, id);
     }
+    if (is(msg::kAddColorAreaSource)) { // P17 G2
+        const QUuid id = m_store->addColorAreaSource(r.overlayId, &error);
+        return done(!id.isNull(), error, id);
+    }
     if (is(msg::kRemoveSource))
         return done(m_store->removeSource(r.overlayId, r.sourceId, &error), error);
     if (is(msg::kMoveSource))

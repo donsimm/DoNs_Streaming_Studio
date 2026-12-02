@@ -693,6 +693,59 @@ private slots:
         m_server->setHueSource({});
     }
 
+    // P17 G2: Seite mit Farbfläche: regler.js und farbflaeche.js; «event: hue» auch an Overlays,
+    // die nur eine Farbfläche haben (beim Verbinden, nach dem Hinzufügen und nach hueChanged);
+    // keine Bilder des Hintergrunds.
+    void colorAreaForThePage()
+    {
+        QString error;
+        const QUuid id = m_store->createOverlay(QStringLiteral("Farbfläche Seite"), 1920, 1080, &error);
+        QVERIFY2(!id.isNull(), qPrintable(error));
+        const QByteArray page = browserSourcePath(m_store->overlay(id)->address, m_store->token(id)).toUtf8();
+        for (const char *file : {"regler.js", "farbflaeche.js"}) {
+            const Response r = request(m_port, "GET", page + file);
+            QCOMPARE(r.status, 200);
+            QFile f(kWeb + QLatin1Char('/') + QLatin1String(file));
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(r.body, f.readAll());
+            QVERIFY(request(m_port, "GET", page).body.contains(QByteArray("<script src=\"") + file));
+        }
+        QJsonObject hue{{QStringLiteral("hue"), 80.0}, {QStringLiteral("from_hue"), 80.0},
+                        {QStringLiteral("transition_ms"), 4000}, {QStringLiteral("elapsed_ms"), 4000}};
+        m_server->setHueSource([&hue] { return hue; });
+        // Noch ohne Farbfläche: kein hue
+        EventClient events(m_port, page + "events");
+        QCOMPARE(events.next().first, QByteArray("overlay"));
+        QCOMPARE(events.next(300).first, QByteArray());
+        // Mit Farbfläche: neues Overlay, danach hue
+        const QUuid areaId = m_store->addColorAreaSource(id, &error);
+        QVERIFY2(!areaId.isNull(), qPrintable(error));
+        const Source &area = m_store->overlay(id)->sources.last();
+        QCOMPARE(area.kind, SourceKind::ColorArea);
+        QCOMPARE(QRect(area.x, area.y, area.width, area.height), QRect(628, 348, 664, 384));
+        m_server->overlayChanged(id);
+        QCOMPARE(events.next().first, QByteArray("overlay"));
+        auto e = events.next();
+        QCOMPARE(e.first, QByteArray("hue"));
+        QCOMPARE(QJsonDocument::fromJson(e.second).object().value(QStringLiteral("hue")).toDouble(), 80.0);
+        hue.insert(QStringLiteral("hue"), 200.0);
+        m_server->hueChanged();
+        e = events.next();
+        QCOMPARE(e.first, QByteArray("hue"));
+        QCOMPARE(QJsonDocument::fromJson(e.second).object().value(QStringLiteral("hue")).toDouble(), 200.0);
+        // Neue Verbindung bekommt hue beim Verbinden
+        EventClient second(m_port, page + "events");
+        QCOMPARE(second.next().first, QByteArray("overlay"));
+        QCOMPARE(second.next().first, QByteArray("hue"));
+        // Farbfläche hat keine Datei und bekommt keine Bilder des Hintergrunds
+        const QJsonObject d = m_server->pageData(id);
+        QCOMPARE(d.value(QStringLiteral("media")).toObject(), QJsonObject());
+        QCOMPARE(d.value(QStringLiteral("fonts")).toObject(), QJsonObject());
+        QVERIFY(!d.contains(QStringLiteral("background")));
+        m_server->setHueSource({});
+        QVERIFY(m_store->removeOverlay(id, &error));
+    }
+
     void backgroundFilesForThePage()
     {
         QTemporaryDir dir;

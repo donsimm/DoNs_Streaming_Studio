@@ -250,6 +250,13 @@ struct SourceChanges
     std::optional<int> glow;
     std::optional<bool> bar;
     std::optional<int> barHeight;
+    // P17 G2 (Schnittstelle 23): Laufrichtung des Chats und Felder der Farbfläche (Plan P17,
+    // Abschnitt 2), Grenzen wie in ChatProperties und ColorAreaProperties
+    std::optional<ChatNewestAt> chatNewestAt;
+    std::optional<ColorAreaShape> colorAreaShape;
+    std::optional<int> colorAreaBorder;
+    std::optional<int> colorAreaRadius;
+    std::optional<bool> colorAreaGlow;
 
     bool isEmpty() const;
     bool operator==(const SourceChanges &) const = default;

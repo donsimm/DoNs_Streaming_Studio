@@ -963,6 +963,24 @@ QUuid OverlayStore::addBackgroundSource(const QUuid &overlayId, QString *error)
     return ok ? source.id : QUuid();
 }
 
+QUuid OverlayStore::addColorAreaSource(const QUuid &overlayId, QString *error)
+{
+    Source source;
+    source.kind = SourceKind::ColorArea;
+    source.name = QStringLiteral("Farbfläche");
+    source.id = QUuid::createUuid();
+    // Standardlage mittig, zuoberst (Plan P17, Abschnitt 2)
+    const bool ok = modify(overlayId, [&](Overlay *o) {
+        const QRect rect = colorAreaSourceDefaultRect(o->width, o->height);
+        source.x = rect.x();
+        source.y = rect.y();
+        source.width = rect.width();
+        source.height = rect.height();
+        return dss::addSource(o, source);
+    }, error);
+    return ok ? source.id : QUuid();
+}
+
 bool OverlayStore::removeSource(const QUuid &overlayId, const QUuid &sourceId, QString *error)
 {
     return modify(overlayId, [&](Overlay *o) { return dss::removeSource(o, sourceId); }, error);

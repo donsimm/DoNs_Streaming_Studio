@@ -3,6 +3,7 @@
 #include "backgroundrenderer.h"
 #include "canvasview.h"
 #include "chatrenderer.h"
+#include "colorarearenderer.h"
 #include "imageorientation.h"
 #include "overlay.h"
 #include "sourcegeometry.h"
@@ -77,6 +78,8 @@ public:
     // Ihr changed() geht als changed() weiter (P16 N2).
     ChatRenderer &chatRenderer() { return m_chat; }
     BackgroundRenderer &backgroundRenderer() { return m_background; }
+    // P17 G2: Zeichner der Art color_area (Spur A)
+    ColorAreaRenderer &colorAreaRenderer() { return m_colorArea; }
 
 signals:
     void changed();
@@ -120,6 +123,7 @@ private:
     mutable QHash<QString, FontEntry> m_fonts; // nach Verweis media/…
     ChatRenderer m_chat;
     BackgroundRenderer m_background;
+    ColorAreaRenderer m_colorArea; // P17 G2
     void startTicks();
     void scheduleNextTick();
 

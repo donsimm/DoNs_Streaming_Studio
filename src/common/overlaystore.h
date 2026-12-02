@@ -209,6 +209,8 @@ public:
                         const QString &nameFontFilePath, QString *error);
     // P16 G2: Hintergrund über das ganze Overlay an Stelle 0 (ganz hinten). Name «Hintergrund».
     QUuid addBackgroundSource(const QUuid &overlayId, QString *error);
+    // P17 G2: Farbfläche mit Standardlage (colorAreaSourceDefaultRect), zuoberst. Name «Farbfläche».
+    QUuid addColorAreaSource(const QUuid &overlayId, QString *error);
     bool removeSource(const QUuid &overlayId, const QUuid &sourceId, QString *error);
     bool moveSourceForward(const QUuid &overlayId, const QUuid &sourceId, QString *error);
     bool moveSourceBackward(const QUuid &overlayId, const QUuid &sourceId, QString *error);

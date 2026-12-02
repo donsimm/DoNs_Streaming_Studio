@@ -207,7 +207,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(c->isConnected(), 3000);
         QCOMPARE(c->coreHello().program, QStringLiteral("dss-core"));
         QCOMPARE(c->coreHello().version, version());
-        QCOMPARE(c->coreHello().protocolVersion, 22); // seit P16 B2 (background_files; 21 ist Spur A)
+        QCOMPARE(c->coreHello().protocolVersion, 23); // seit P17 G2 (Format 7, add_color_area_source)
         QTRY_COMPARE_WITH_TIMEOUT(c->overlays().size(), 2, 3000);
         // Seit P08 in der Reihenfolge der Liste (liste.json): angelegt «Überblick Start», dann
         // «Chat Ecke».
@@ -1328,6 +1328,82 @@ private slots:
         expected.fontFile = chat.chat.fontFile;
         expected.nameFontFile = chat.chat.nameFontFile;
         QCOMPARE(chat.chat, expected);
+    }
+
+    // P17 G2 (Version 23): Farbfläche über die Schnittstelle hinzufügen (Lage setzt der Kern),
+    // danach update_source mit changes.color_area und changes.chat.newest_at; ein Feld der
+    // falschen Art wird abgewiesen und ändert nichts.
+    void addColorAreaAndUpdate()
+    {
+        RawConnection one(m_socket);
+        one.hello(QStringLiteral("dss-app"));
+        QVERIFY(!one.waitFor(QStringLiteral("overlay_list")).isEmpty());
+        const Overlay before = storedOverlay(m_chatId);
+        QString error;
+        const auto send = [&](const ChangeRequest &r) {
+            one.sendLine(encodeMessage(changeRequestMessage(r)).chopped(1));
+            ChangeResult result;
+            const QJsonObject line = one.waitFor(QStringLiteral("change_result"));
+            if (!parseChangeResult(line, &result, &error))
+                result.message = error;
+            return result;
+        };
+        ChangeRequest r;
+        r.type = QString::fromLatin1(msg::kAddColorAreaSource);
+        r.requestId = 40;
+        r.overlayId = m_chatId;
+        ChangeResult result = send(r);
+        QVERIFY2(result.ok, qPrintable(result.message));
+        const QUuid areaId = result.id;
+        QVERIFY(!areaId.isNull());
+        QTRY_COMPARE_WITH_TIMEOUT(storedOverlay(m_chatId).sources.size(), before.sources.size() + 1, 5000);
+        Overlay after = storedOverlay(m_chatId);
+        const Source &area = after.sources.last(); // zuoberst
+        QCOMPARE(area.id, areaId);
+        QCOMPARE(area.kind, SourceKind::ColorArea);
+        QCOMPARE(area.name, QStringLiteral("Farbfläche"));
+        QCOMPARE(QRect(area.x, area.y, area.width, area.height),
+                 colorAreaSourceDefaultRect(after.width, after.height));
+        QCOMPARE(area.colorArea, ColorAreaProperties());
+
+        // Änderungen der Farbfläche und der Laufrichtung des Chats (Chat aus addChatAndBackground)
+        const auto chatIt = std::find_if(after.sources.cbegin(), after.sources.cend(),
+                                         [](const Source &s) { return s.kind == SourceKind::Chat; });
+        QVERIFY(chatIt != after.sources.cend());
+        const QUuid chatId = chatIt->id;
+        r.type = QString::fromLatin1(msg::kUpdateSource);
+        r.requestId = 41;
+        r.sourceId = areaId;
+        r.changes = SourceChanges();
+        r.changes.colorAreaShape = ColorAreaShape::Fill;
+        r.changes.colorAreaBorder = 30;
+        r.changes.colorAreaRadius = 0;
+        r.changes.colorAreaGlow = true;
+        result = send(r);
+        QVERIFY2(result.ok, qPrintable(result.message));
+        r.requestId = 42;
+        r.sourceId = chatId;
+        r.changes = SourceChanges();
+        r.changes.chatNewestAt = ChatNewestAt::Top;
+        result = send(r);
+        QVERIFY2(result.ok, qPrintable(result.message));
+        // Falsche Art und Wert ausserhalb der Grenzen: abgewiesen
+        r.requestId = 43;
+        r.changes = SourceChanges();
+        r.changes.colorAreaGlow = false; // an den Chat
+        result = send(r);
+        QVERIFY(!result.ok);
+        r.requestId = 44;
+        r.sourceId = areaId;
+        r.changes = SourceChanges();
+        r.changes.colorAreaBorder = kColorAreaBorderMax + 1;
+        result = send(r);
+        QVERIFY(!result.ok);
+        const ColorAreaProperties expectedArea{ColorAreaShape::Fill, 30, 0, true};
+        QTRY_VERIFY_WITH_TIMEOUT(storedOverlay(m_chatId).sources.last().colorArea == expectedArea, 5000);
+        after = storedOverlay(m_chatId);
+        QCOMPARE(after.sources.last().colorArea, expectedArea);
+        QCOMPARE(after.sources.at(sourceIndex(after, chatId)).chat.newestAt, ChatNewestAt::Top);
     }
 
 #if DSS_CORE_OVERLAY_SERVER

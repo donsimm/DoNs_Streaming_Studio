@@ -24,6 +24,7 @@ add_library(dss_app_ui STATIC
   docks.h docks.cpp
   chatproperties.h chatproperties.cpp             # P16: Seite «Chat» (Spur A)
   backgroundproperties.h backgroundproperties.cpp # P16: Seite «Hintergrund» (Spur B)
+  colorareaproperties.h colorareaproperties.cpp   # P17: Seite «Farbfläche» (Spur A)
   panels.h panels.cpp
   dockviews.h dockviews.cpp
   dialogs.h dialogs.cpp

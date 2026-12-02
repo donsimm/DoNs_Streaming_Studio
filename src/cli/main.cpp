@@ -114,7 +114,7 @@ const char *const kUsageTemplate =
     "  quelle-bild ADRESSE DATEI\n"
     "  quelle-video ADRESSE DATEI [--wiederholen] [--am-ende-anhalten]\n"
     "  quelle-text ADRESSE TEXT SCHRIFTDATEI\n"
-    "  quelle-neu ADRESSE --art chat|hintergrund\n"
+    "  quelle-neu ADRESSE --art chat|hintergrund|farbflaeche\n"
     "  quelle-geometrie ADRESSE NR X Y BREITE HOEHE DREHUNG [--waagrecht-gespiegelt]\n"
     "                   [--senkrecht-gespiegelt]\n"
     "  medien-liste\n"
@@ -156,7 +156,8 @@ const char *const kUsageTemplate =
     "--am-ende-anhalten: letztes Bild am Ende stehen lassen (ohne beides: Quelle wird leer).\n"
     "quelle-bild und quelle-video: Grösse der Quelle = Grösse der Datei (Video: erstes Bild).\n"
     "quelle-neu --art chat: rechts unten 520x640 (kleinere Overlays: halbe Breite, ganze Höhe);\n"
-    "--art hintergrund: ganzes Overlay, ganz hinten.\n"
+    "--art hintergrund: ganzes Overlay, ganz hinten; --art farbflaeche: 664x384 mittig\n"
+    "(kleinere Overlays: ganzes Overlay).\n"
     "NR: Nummer der Quelle aus quelle-liste (1 = ganz hinten).\n"
     "DREHUNG: Grad mit höchstens einer Nachkommastelle, 0 bis 359.9 (zum Beispiel 12.5).\n"
     "--waagrecht-gespiegelt, --senkrecht-gespiegelt: Inhalt im Kasten spiegeln (ohne: nicht\n"
@@ -322,7 +323,7 @@ bool parseArguments(const QStringList &args, Arguments *result, QString *error)
             }
         } else if (a == QLatin1String("--art")) {
             if (i + 1 >= args.size()) {
-                *error = QStringLiteral("--art braucht chat oder hintergrund.");
+                *error = QStringLiteral("--art braucht chat, hintergrund oder farbflaeche.");
                 return false;
             }
             result->sourceKind = args.at(++i);
@@ -765,20 +766,27 @@ private:
 
     // P16 G2: quelle-neu ADRESSE --art chat|hintergrund, Standardlage wie im Fenster; der Chat
     // bekommt Be Vietnam Pro Regular und SemiBold in media/.
+    // P17 G2: --art farbflaeche, 664x384 mittig (kleinere Overlays: ganzes Overlay), zuoberst.
     int addKindSource(const QStringList &a)
     {
         const QString kind = m_args.sourceKind.value_or(QString());
-        if (kind != QLatin1String("chat") && kind != QLatin1String("hintergrund"))
-            return usage(QStringLiteral("quelle-neu braucht --art chat oder --art hintergrund."));
+        if (kind != QLatin1String("chat") && kind != QLatin1String("hintergrund")
+            && kind != QLatin1String("farbflaeche"))
+            return usage(QStringLiteral("quelle-neu braucht --art chat, --art hintergrund oder "
+                                        "--art farbflaeche."));
         QString error;
         const dss::Overlay *o = find(a.at(0), &error);
         if (!o)
             return fail(error);
         const QUuid overlayId = o->id;
-        const QUuid sourceId = kind == QLatin1String("chat")
-                                   ? m_store->addChatSource(overlayId, dss::defaultTextFontFile(),
-                                                            dss::defaultChatNameFontFile(), &error)
-                                   : m_store->addBackgroundSource(overlayId, &error);
+        QUuid sourceId;
+        if (kind == QLatin1String("chat"))
+            sourceId = m_store->addChatSource(overlayId, dss::defaultTextFontFile(),
+                                              dss::defaultChatNameFontFile(), &error);
+        else if (kind == QLatin1String("hintergrund"))
+            sourceId = m_store->addBackgroundSource(overlayId, &error);
+        else
+            sourceId = m_store->addColorAreaSource(overlayId, &error);
         if (sourceId.isNull())
             return fail(error);
         return printAdded(overlayId, sourceId);

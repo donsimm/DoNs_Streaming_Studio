@@ -1606,6 +1606,10 @@ void MainWindow::refreshProperties()
             page = PropertiesDock::kBackgroundPage;
             hint = QStringLiteral("Hintergrund");
             break;
+        case dss::SourceKind::ColorArea: // P17
+            page = PropertiesDock::kColorAreaPage;
+            hint = QStringLiteral("Farbfläche");
+            break;
         }
         if (!editingAllowed())
             hint += QStringLiteral(" · nur Anzeige");

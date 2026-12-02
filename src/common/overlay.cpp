@@ -464,10 +464,16 @@ QString applySourceChanges(Source *source, const SourceChanges &changes)
     // P16 A8
     const bool chatOnly = changes.chatPlatforms || changes.chatFontSize || changes.chatMaxMessages
                           || changes.chatFadeAfterS || changes.chatTextColor || changes.chatShadow
-                          || changes.chatPlatformIcon;
+                          || changes.chatPlatformIcon || changes.chatNewestAt;
     if (chatOnly && source->kind != SourceKind::Chat)
-        return QStringLiteral("Plattform, Höchstzahl, Ausblenden, Schatten und Plattform-Symbol gibt "
-                              "es nur bei Quellen der Art Chat.");
+        return QStringLiteral("Plattform, Höchstzahl, Ausblenden, Schatten, Plattform-Symbol und "
+                              "neue Nachrichten gibt es nur bei Quellen der Art Chat.");
+    // P17 G2
+    const bool colorAreaOnly = changes.colorAreaShape || changes.colorAreaBorder
+                               || changes.colorAreaRadius || changes.colorAreaGlow;
+    if (colorAreaOnly && source->kind != SourceKind::ColorArea)
+        return QStringLiteral("Form, Randbreite, Eckenrundung und Glow gibt es nur bei Quellen der "
+                              "Art Farbfläche.");
     // P16 B7
     const bool backgroundOnly = changes.hueMode || changes.hue || changes.saturation || changes.glow
                                 || changes.bar || changes.barHeight;
@@ -535,6 +541,16 @@ QString applySourceChanges(Source *source, const SourceChanges &changes)
         changed.background.bar = *changes.bar;
     if (changes.barHeight)
         changed.background.barHeight = *changes.barHeight;
+    if (changes.chatNewestAt)
+        changed.chat.newestAt = *changes.chatNewestAt;
+    if (changes.colorAreaShape)
+        changed.colorArea.shape = *changes.colorAreaShape;
+    if (changes.colorAreaBorder)
+        changed.colorArea.border = *changes.colorAreaBorder;
+    if (changes.colorAreaRadius)
+        changed.colorArea.radius = *changes.colorAreaRadius;
+    if (changes.colorAreaGlow)
+        changed.colorArea.glow = *changes.colorAreaGlow;
     if (const QString e = validateSource(changed); !e.isEmpty())
         return e;
     *source = changed;

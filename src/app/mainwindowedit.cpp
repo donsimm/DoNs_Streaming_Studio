@@ -136,6 +136,8 @@ void MainWindow::connectEditing()
             [this] { addSourceWithoutFile(dss::msg::kAddChatSource); });
     connect(m_sourcesDock.addBackground, &QAction::triggered, this,
             [this] { addSourceWithoutFile(dss::msg::kAddBackgroundSource); });
+    connect(m_sourcesDock.addColorArea, &QAction::triggered, this, // P17
+            [this] { addSourceWithoutFile(dss::msg::kAddColorAreaSource); });
     connect(m_sourcesDock.remove, &QToolButton::clicked, this,
             [this] { removeSource(m_selectedSource); });
     connect(m_sourcesDock.forward, &QToolButton::clicked, this,

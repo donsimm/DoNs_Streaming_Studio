@@ -138,7 +138,7 @@ private slots:
         QString error;
         QVERIFY2(parseHello(o, &back, &error), qPrintable(error));
         QCOMPARE(back, h);
-        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 22); // seit P16 B2 (background_files; 21 ist Spur A)
+        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 23); // seit P17 G2 (Format 7, add_color_area_source)
         QVERIFY(!o.contains(QStringLiteral("data_dir")));
 
         // P09: Datenordner des Kerns für die Dateien der Quellen (nur vom Kern)
@@ -315,6 +315,91 @@ private slots:
             QVERIFY2(parseOverlayMessage(o, &back, &sizes, &error), qPrintable(error));
             QCOMPARE(back, overlay);
         }
+    }
+
+    // P17 G2 (Version 23): Overlay im Format 7 mit Farbfläche und Chat «oben» hin und zurück;
+    // update_source mit changes.chat.newest_at und changes.color_area
+    void overlayWithColorAreaAndNewestAt()
+    {
+        QCOMPARE(kProtocolVersion, 23);
+        Overlay overlay = sampleOverlay();
+        Source area;
+        area.id = QUuid::fromString(QStringLiteral("3a7c1e52-9d04-4b6f-8e21-5c0f7a9b3d44"));
+        area.kind = SourceKind::ColorArea;
+        area.name = QStringLiteral("Farbfläche");
+        area.x = 628;
+        area.y = 348;
+        area.width = 664;
+        area.height = 384;
+        area.colorArea = {ColorAreaShape::Fill, 40, 0, true};
+        Source chat;
+        chat.id = QUuid::fromString(QStringLiteral("6f2d9c41-2b8e-4f0a-8d3c-5a7e1b9c0d22"));
+        chat.kind = SourceKind::Chat;
+        chat.name = QStringLiteral("Chat");
+        chat.width = 520;
+        chat.height = 640;
+        chat.chat.fontFile = overlay.sources.at(1).text.fontFile;
+        chat.chat.nameFontFile = chat.chat.fontFile;
+        chat.chat.newestAt = ChatNewestAt::Top;
+        overlay.sources.append(area);
+        overlay.sources.append(chat);
+        const QJsonObject o = roundTrip(overlayMessage(msg::kOverlayChanged, overlay, {}));
+        const QJsonArray sources = o.value(QStringLiteral("overlay")).toObject().value(QStringLiteral("sources")).toArray();
+        const QJsonObject a = sources.at(sources.size() - 2).toObject();
+        QCOMPARE(a.value(QStringLiteral("kind")).toString(), QStringLiteral("color_area"));
+        QCOMPARE(a.value(QStringLiteral("color_area")).toObject(),
+                 QJsonObject({{QStringLiteral("shape"), QStringLiteral("fill")},
+                              {QStringLiteral("border"), 40},
+                              {QStringLiteral("radius"), 0},
+                              {QStringLiteral("glow"), true}}));
+        QCOMPARE(sources.last().toObject().value(QStringLiteral("chat")).toObject()
+                     .value(QStringLiteral("newest_at")).toString(), QStringLiteral("top"));
+        Overlay back;
+        MediaSizes sizes;
+        QString error;
+        QVERIFY2(parseOverlayMessage(o, &back, &sizes, &error), qPrintable(error));
+        QCOMPARE(back, overlay);
+
+        // Änderungen hin und zurück, Namen wie in der Overlay-Datei
+        SourceChanges c;
+        c.chatNewestAt = ChatNewestAt::Top;
+        c.colorAreaShape = ColorAreaShape::Fill;
+        c.colorAreaBorder = 30;
+        c.colorAreaRadius = 0;
+        c.colorAreaGlow = true;
+        const QJsonObject json = sourceChangesToJson(c);
+        QCOMPARE(json, QJsonObject({{QStringLiteral("chat"),
+                                     QJsonObject{{QStringLiteral("newest_at"), QStringLiteral("top")}}},
+                                    {QStringLiteral("color_area"),
+                                     QJsonObject{{QStringLiteral("shape"), QStringLiteral("fill")},
+                                                 {QStringLiteral("border"), 30},
+                                                 {QStringLiteral("radius"), 0},
+                                                 {QStringLiteral("glow"), true}}}}));
+        SourceChanges parsed;
+        QVERIFY2(sourceChangesFromJson(json, &parsed, &error), qPrintable(error));
+        QCOMPARE(parsed, c);
+        // Ungültige Werte und unbekannte Felder werden abgewiesen
+        const QList<QJsonObject> bad = {
+            {{QStringLiteral("chat"), QJsonObject{{QStringLiteral("newest_at"), QStringLiteral("left")}}}},
+            {{QStringLiteral("color_area"), QJsonObject{{QStringLiteral("shape"), QStringLiteral("ring")}}}},
+            {{QStringLiteral("color_area"), QJsonObject{{QStringLiteral("glow"), 1}}}},
+            {{QStringLiteral("color_area"), QJsonObject{{QStringLiteral("color"), QStringLiteral("#FF0000FF")}}}},
+            {{QStringLiteral("color_area"), QStringLiteral("frame")}},
+        };
+        for (const QJsonObject &b : bad) {
+            error.clear();
+            QVERIFY(!sourceChangesFromJson(b, &parsed, &error));
+            QVERIFY(!error.isEmpty());
+        }
+        // add_color_area_source hin und zurück
+        ChangeRequest r;
+        r.type = QString::fromLatin1(msg::kAddColorAreaSource);
+        r.requestId = 7;
+        r.overlayId = overlay.id;
+        ChangeRequest rBack;
+        QVERIFY2(parseChangeRequest(roundTrip(changeRequestMessage(r)), &rBack, &error), qPrintable(error));
+        QCOMPARE(rBack.type, r.type);
+        QCOMPARE(rBack.overlayId, overlay.id);
     }
 
     void overlayMediaSizesInvalid_data()
@@ -1197,7 +1282,6 @@ private slots:
     // P16 B2: background_files hin und zurück; gültig, fehlt, ungültig; Widersprüche abgewiesen
     void backgroundFilesMessages()
     {
-        QCOMPARE(kProtocolVersion, 22);
         BackgroundFilesInfo info;
         info.at(BackgroundFileKind::Image) = {true, QString(64, QLatin1Char('a')), 1920, 1080, QString()};
         info.at(BackgroundFileKind::Waves) = {true, QString(), 0, 0, QStringLiteral("maske-wellen.png: PNG ohne Alpha")};

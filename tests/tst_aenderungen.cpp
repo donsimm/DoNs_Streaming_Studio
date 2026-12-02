@@ -195,7 +195,9 @@ private slots:
         // P16 G2: Chat und Hintergrund, Lage und Schriften setzt der Kern
         QCOMPARE(keys(msg::kAddChatSource), QStringLiteral("overlay_id"));
         QCOMPARE(keys(msg::kAddBackgroundSource), QStringLiteral("overlay_id"));
-        QCOMPARE(changeTypes().size(), 33);
+        // P17 G2: Farbfläche, Lage setzt der Kern
+        QCOMPARE(keys(msg::kAddColorAreaSource), QStringLiteral("overlay_id"));
+        QCOMPARE(changeTypes().size(), 34);
         QVERIFY(!isChangeType(QStringLiteral("get_overlay")));
         QVERIFY(!isChangeType(QStringLiteral("set_token")));
         // P13: Ereignisse bestellen ist keine Änderung (keine change_result, nichts gespeichert)

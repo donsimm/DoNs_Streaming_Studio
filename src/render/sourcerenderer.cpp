@@ -271,6 +271,9 @@ void SourceRenderer::paint(QPainter *painter, const dss::Overlay &overlay,
         case dss::SourceKind::Background:
             m_background.paint(painter, s);
             break;
+        case dss::SourceKind::ColorArea: // P17 G2
+            m_colorArea.paint(painter, s);
+            break;
         }
         painter->restore();
     }

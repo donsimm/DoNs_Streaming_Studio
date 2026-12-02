@@ -72,6 +72,15 @@ bool hasBackgroundSource(const Overlay &overlay)
                        [](const Source &s) { return s.kind == SourceKind::Background; });
 }
 
+// P17 G2: Overlay mit einer Quelle, deren Farbe dem Regler folgt (Hintergrund oder Farbfläche)?
+// Nur diese bekommen SSE «hue».
+bool followsColorVote(const Overlay &overlay)
+{
+    return std::any_of(overlay.sources.cbegin(), overlay.sources.cend(), [](const Source &s) {
+        return s.kind == SourceKind::Background || s.kind == SourceKind::ColorArea;
+    });
+}
+
 // P14 d: Pfad der Seite für ein Bild des Laufzustands («live-bilder/x» im Datenordner → «live/x»)
 QString livePagePath(const QString &reference)
 {
@@ -397,9 +406,12 @@ void OverlayServer::handleOverlay(QTcpSocket *socket, Connection &c, const HttpR
     }
     // Dateien der Seite (P16 G2: chat.js und hintergrund.js für die Arten chat und background).
     // Eigene Pfade der Spuren P16 A (chat-bild/, symbol/) und P16 B (hintergrund/) stehen als je
-    // ein eigener Block nach media/.
+    // ein eigener Block nach media/. P17 G2: regler.js (gemeinsame Rechnung des Reglers) und
+    // farbflaeche.js (Art color_area).
     static const QStringList pageFiles = {QStringLiteral("overlay.js"), QStringLiteral("chat.js"),
-                                          QStringLiteral("hintergrund.js")};
+                                          QStringLiteral("hintergrund.js"),
+                                          QStringLiteral("regler.js"),
+                                          QStringLiteral("farbflaeche.js")};
     if (rest.isEmpty() || pageFiles.contains(rest)) {
         const QString name = rest.isEmpty() ? QStringLiteral("overlay.html") : rest;
         sendFile(socket, c, request, m_options.webDir + QLatin1Char('/') + name, {}, false);
@@ -674,7 +686,7 @@ void OverlayServer::sendLiveEvent(QTcpSocket *socket, Connection &c)
 void OverlayServer::sendHueEvent(QTcpSocket *socket, const Connection &c)
 {
     const Overlay *o = m_store->overlay(c.overlayId);
-    if (!m_hue || !o || !hasBackgroundSource(*o))
+    if (!m_hue || !o || !followsColorVote(*o))
         return;
     socket->write("event: hue\ndata: " + QJsonDocument(m_hue()).toJson(QJsonDocument::Compact) + "\n\n");
 }
@@ -738,6 +750,7 @@ void OverlayServer::checkStreams(const QUuid &overlayId)
         }
         sendOverlayEvent(it.key(), c);
         sendHueEvent(it.key(), c); // P16 B6: auch für eine neu hinzugefügte Hintergrund-Quelle
+                                   // (P17 G2: oder Farbfläche)
     }
     // Erst nach der Schleife: disconnectFromHost kann disconnected() sofort auslösen.
     for (QTcpSocket *socket : std::as_const(close))

@@ -67,8 +67,10 @@ namespace dss {
 //   update_settings mit youtube_*)
 // 22 seit P16 B2: Bilder des Hintergrunds (background_files); Spur B setzt gleich 22 (Plan P16, 3.1);
 //   seit B6 color_vote, seit B7 changes.background in update_source
+// 23 seit P17 G2: Overlays im Format 7 (Art color_area, chat.newest_at), add_color_area_source,
+//   changes.chat.newest_at und changes.color_area in update_source
 // (Begründung: docs/08-kern-schnittstelle.md, «Version»).
-inline constexpr int kProtocolVersion = 22;
+inline constexpr int kProtocolVersion = 23;
 // Längste erlaubte Zeile (ohne Zeilenende). Längere Zeilen beenden die Verbindung.
 inline constexpr qsizetype kMaxMessageBytes = 16 * 1024 * 1024;
 
@@ -105,6 +107,7 @@ inline constexpr char kAddVideoSource[] = "add_video_source";
 inline constexpr char kAddTextSource[] = "add_text_source";
 inline constexpr char kAddChatSource[] = "add_chat_source";             // P16 G2
 inline constexpr char kAddBackgroundSource[] = "add_background_source"; // P16 G2
+inline constexpr char kAddColorAreaSource[] = "add_color_area_source";  // P17 G2
 inline constexpr char kRemoveSource[] = "remove_source";
 inline constexpr char kMoveSource[] = "move_source";
 inline constexpr char kUpdateSource[] = "update_source";
