@@ -10,9 +10,14 @@ Aufruf: vorfuehrung_pruefen.py SKRIPT BIN_ORDNER SYMBOLE_ORDNER
   ausgegeben und erreichbar, Emote-Testserver antwortet;
 - --chat: Probelauf mit Emotes vom Testserver, Löschen und Timeout;
 - --farbe: Einlösungen in mehreren Farben, Ziel gesetzt;
+- P17 V2: Overlay «Vorführung Rahmen» (zwei Rahmen mit Glow, Bauchbinde als Fläche) und
+  «Chat oben» im Overlay «Vorführung Chat» in den Dateien und als Seite erreichbar;
+  --durchlauf [MIN] stellt «Automatisch» mit der Runde, --farbe danach wieder «Kanalpunkte»;
 - --aufraeumen: Kern und Testserver beendet, Ordner gelöscht (Ende ohne Reste).
 """
 import filecmp
+import glob
+import json
 import os
 import re
 import subprocess
@@ -75,7 +80,8 @@ def main():
                                    "--bin", bin_dir, "--port", str(port)] + list(args),
                                   env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout)
 
-        for bad in (["--plattform", "mixer"], ["--port", "8081"], ["--anzahl", "x"], ["--unbekannt"]):
+        for bad in (["--plattform", "mixer"], ["--port", "8081"], ["--anzahl", "x"], ["--unbekannt"],
+                    ["--durchlauf", "0"], ["--durchlauf", "11"], ["--durchlauf", "x"]):
             r = run(*bad)
             check(r.returncode == 2, "falscher Aufruf %s: Exit-Code %d" % (bad, r.returncode))
         check(not os.path.exists(folder), "nach falschem Aufruf kein Ordner")
@@ -102,7 +108,26 @@ def main():
                   "kern.ini: Twitch und YouTube aus")
             urls = dict(re.findall(r"^Browserquelle «([^»]+)»: (\S+)$", r.stdout, re.MULTILINE))
             # Dazu «Chat-Bot», das der Kern selbst anlegt
-            check({"Vorführung Chat", "Vorführung Hintergrund"} <= set(urls), "Adressen: %s" % sorted(urls))
+            check({"Vorführung Chat", "Vorführung Hintergrund", "Vorführung Rahmen"} <= set(urls),
+                  "Adressen: %s" % sorted(urls))
+            # P17 V2: Quellen der neuen Overlays (Name, Art, Lage, Eigenschaften)
+            overlays = {}
+            for path in glob.glob(os.path.join(folder, "data", "dons-streaming-studio-entwicklung", "overlays", "*.json")):
+                with open(path, encoding="utf-8") as f:
+                    o = json.load(f)
+                overlays[o["name"]] = [(s["name"], s["kind"], s["x"], s["y"], s["width"], s["height"],
+                                        s.get("chat", {}).get("newest_at"),
+                                        s.get("color_area", {}).get("shape"), s.get("color_area", {}).get("glow"))
+                                       for s in o["sources"]]
+            check(overlays.get("Vorführung Chat") == [
+                ("Chat", "chat", 1360, 40, 520, 1000, "bottom", None, None),
+                ("Chat oben", "chat", 800, 40, 520, 1000, "top", None, None)],
+                "Vorführung Chat: %s" % overlays.get("Vorführung Chat"))
+            check(overlays.get("Vorführung Rahmen") == [
+                ("Rahmen Kamera", "color_area", 48, 48, 1296, 744, None, "frame", True),
+                ("Rahmen Game", "color_area", 1208, 48, 664, 384, None, "frame", True),
+                ("Bauchbinde", "color_area", 48, 952, 600, 80, None, "fill", False)],
+                "Vorführung Rahmen: %s" % overlays.get("Vorführung Rahmen"))
             for name, url in urls.items():
                 check(url.startswith("http://127.0.0.1:%d/o/" % port), "Adresse %s: %s" % (name, url))
                 try:
@@ -137,6 +162,21 @@ def main():
             check("Einlösung 8 von 8: Rot" in r.stdout and "Einlösung 5 von 5: Violett" in r.stdout,
                   "Farbwahl: Einlösungen in mehreren Farben")
             check("Ziel: " in r.stdout and "Ziel: keines" not in r.stdout, "Farbwahl: Ziel gesetzt")
+
+            # P17 V2: Durchlauf mit Standard (1 min) und mit eigener Runde
+            r = run("--durchlauf")
+            print(r.stdout + r.stderr)
+            check(r.returncode == 0 and "Modus: automatisch, Runde: 1 min" in r.stdout,
+                  "--durchlauf: Exit-Code %d, automatisch mit 1 min" % r.returncode)
+            r = run("--durchlauf", "3")
+            print(r.stdout + r.stderr)
+            check(r.returncode == 0 and "Modus: automatisch, Runde: 3 min" in r.stdout,
+                  "--durchlauf 3: Exit-Code %d, automatisch mit 3 min" % r.returncode)
+            # --farbe im Durchlauf: zuerst zurück zu «Kanalpunkte», dann wirken die Einlösungen
+            r = run("--farbe", "--abstand", "0")
+            print(r.stdout + r.stderr)
+            check(r.returncode == 0 and "Modus: kanalpunkte, Runde: 3 min" in r.stdout,
+                  "--farbe nach --durchlauf: Exit-Code %d, wieder Kanalpunkte" % r.returncode)
         finally:
             core_pid = read_pid(os.path.join(state, "kern.pid"))
             stub_pid = read_pid(os.path.join(state, "emotes.pid"))

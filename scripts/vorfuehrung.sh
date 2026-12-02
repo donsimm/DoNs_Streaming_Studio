@@ -1,23 +1,29 @@
 #!/usr/bin/env bash
-# Vorführung von Chat-Quelle und Hintergrund mit Farbwahl ohne Konten (P16 V2, Plan 4.6, 5.5, 11).
-# Aufruf aus jedem Ordner:
+# Vorführung von Chat-Quelle, Hintergrund mit Farbwahl und Farbflächen ohne Konten (P16 V2,
+# Plan P16 4.6, 5.5, 11; P17 V2, Plan P17 11). Aufruf aus jedem Ordner:
 #
-#   ~/DoNs_Streaming_Studio/scripts/vorfuehrung.sh [--fenster] [--chat|--farbe|--alles]
+#   ~/DoNs_Streaming_Studio/scripts/vorfuehrung.sh [--fenster] [--chat|--farbe|--durchlauf [MIN]|--alles]
 #   ~/DoNs_Streaming_Studio/scripts/vorfuehrung.sh --aufraeumen
 #
 # Der erste Aufruf richtet eigene Ordner ein (build/vorfuehrung/ mit XDG_CONFIG_HOME,
 # XDG_DATA_HOME, XDG_CACHE_HOME, dazu ein Unterordner von XDG_RUNTIME_DIR), kopiert die Symbole
 # und die Bilder des Hintergrunds aus dem Ordner des Nutzers (nur lesen), legt die Overlays
-# «Vorführung Chat» (1920 x 1080, Chat rechts) und «Vorführung Hintergrund» an, startet einen
-# eigenen Kern mit --vorfuehrung (Twitch, YouTube, OBS und Kamera-Dienst aus) und gibt die
-# Adressen der Browserquellen aus. Kern, Emote-Testserver und Fenster laufen danach weiter;
-# spätere Aufrufe nutzen sie. Nichts geht an Twitch oder YouTube (Marke demo).
+# «Vorführung Chat» (1920 x 1080, Chat rechts mit neuen Nachrichten unten, links daneben
+# «Chat oben» mit neuen Nachrichten oben), «Vorführung Hintergrund» und «Vorführung Rahmen»
+# (Rahmen 1296 x 744 für die Kamera und 664 x 384 für das Game-PiP, je mit Glow, Fläche 600 x 80
+# als Bauchbinde) an, startet einen eigenen Kern mit --vorfuehrung (Twitch, YouTube, OBS und
+# Kamera-Dienst aus) und gibt die Adressen der Browserquellen aus. Kern, Emote-Testserver und
+# Fenster laufen danach weiter; spätere Aufrufe nutzen sie. Nichts geht an Twitch oder YouTube
+# (Marke demo). Ordner aus einer früheren Version ohne «Vorführung Rahmen»: zuerst --aufraeumen.
 #
 # Optionen:
 #   --chat               Probelauf Chat (dss-cli probelauf-chat)
 #   --farbe              Probelauf Farbwahl: Einlösungen in mehreren Farben, zuletzt über den
-#                        Rand Violett → Rot (dss-cli probelauf-farbe)
-#   --alles              beides nacheinander
+#                        Rand Violett → Rot (dss-cli probelauf-farbe); stellt vorher den Modus
+#                        «Kanalpunkte», wenn der Regler im Durchlauf ist
+#   --durchlauf [MIN]    Regler automatisch durch den Farbkreis, eine Runde in MIN Minuten
+#                        (1 bis 10, Standard 1; dss-cli farbwahl-modus automatisch --runde MIN)
+#   --alles              --chat, --farbe und --durchlauf nacheinander
 #   --fenster            dss-app mit eigenem XDG_CONFIG_HOME starten (braucht DISPLAY)
 #   --ohne-netz          Emotes vom Testserver (scripts/vorfuehrung-stub.py, Testbilder) statt
 #                        von den echten Servern; gilt ab dem Start des Kerns
@@ -42,6 +48,8 @@ BENUTZER="${XDG_CONFIG_HOME:-$HOME/.config}/dons-streaming-studio"
 BIN="$REPO/build/src"
 CHAT=0
 FARBE=0
+DURCHLAUF=0
+RUNDE=1
 FENSTER=0
 OHNE_NETZ=0
 AUFRAEUMEN=0
@@ -54,7 +62,7 @@ MARKE=".dss-vorfuehrung"
 APP_DIR="dons-streaming-studio-entwicklung"
 
 usage() {
-    sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -66,7 +74,11 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --chat) CHAT=1; shift ;;
         --farbe) FARBE=1; shift ;;
-        --alles) CHAT=1; FARBE=1; shift ;;
+        --alles) CHAT=1; FARBE=1; DURCHLAUF=1; shift ;;
+        # Wert freiwillig: nur eine Zahl direkt danach gehört zu --durchlauf
+        --durchlauf)
+            DURCHLAUF=1
+            if [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]]; then RUNDE="$2"; shift 2; else shift; fi ;;
         --fenster) FENSTER=1; shift ;;
         --ohne-netz) OHNE_NETZ=1; shift ;;
         --aufraeumen) AUFRAEUMEN=1; shift ;;
@@ -88,6 +100,8 @@ case "$PLATTFORM" in twitch|youtube|beide) ;; *) echo "FEHLER: --plattform twitc
     || { echo "FEHLER: --port 1024 bis 32767, nicht 8080 oder 8081" >&2; exit 2; }
 [[ "$ANZAHL" =~ ^[0-9]+$ ]] || { echo "FEHLER: --anzahl braucht eine Zahl" >&2; exit 2; }
 [[ -z "$ABSTAND" || "$ABSTAND" =~ ^[0-9]+$ ]] || { echo "FEHLER: --abstand braucht eine Zahl" >&2; exit 2; }
+RUNDE=$((10#$RUNDE)) # führende Null nicht oktal
+[[ $RUNDE -ge 1 && $RUNDE -le 10 ]] || { echo "FEHLER: --durchlauf 1 bis 10 Minuten" >&2; exit 2; }
 [[ -n "$LAUFORDNER" ]] || { echo "FEHLER: XDG_RUNTIME_DIR fehlt, --laufordner angeben" >&2; exit 2; }
 
 CORE="$BIN/core/dss-core"
@@ -223,8 +237,50 @@ EOF
     cli_data overlay-neu "Vorführung Chat" 1920 1080 || exit 1
     cli_data quelle-neu vorfuehrung-chat --art chat > /dev/null || exit 1
     cli_data quelle-geometrie vorfuehrung-chat 1 1360 40 520 1000 0 > /dev/null || exit 1
+    # P17 V2: zweiter Chat links daneben, neue Nachrichten oben (Eigenschaft unten)
+    cli_data quelle-neu vorfuehrung-chat --art chat > /dev/null || exit 1
+    cli_data quelle-geometrie vorfuehrung-chat 2 800 40 520 1000 0 > /dev/null || exit 1
     cli_data overlay-neu "Vorführung Hintergrund" 1920 1080 || exit 1
     cli_data quelle-neu vorfuehrung-hintergrund --art hintergrund > /dev/null || exit 1
+    # P17 V2: Rahmen um Kamera (links oben) und Game-PiP (rechts oben), Bauchbinde links unten;
+    # 48 px Abstand zum Rand, damit der Glow (24 px über den Kasten hinaus) im Bild bleibt
+    cli_data overlay-neu "Vorführung Rahmen" 1920 1080 || exit 1
+    for geometry in "1 48 48 1296 744" "2 1208 48 664 384" "3 48 952 600 80"; do
+        cli_data quelle-neu vorfuehrung-rahmen --art farbflaeche > /dev/null || exit 1
+        # shellcheck disable=SC2086 # NR X Y BREITE HOEHE als einzelne Wörter
+        cli_data quelle-geometrie vorfuehrung-rahmen $geometry 0 > /dev/null || exit 1
+    done
+    # Namen und Eigenschaften, die dss-cli nicht setzt, direkt in den Overlay-Dateien (Format 7,
+    # docs/06-overlay-format.md); der Kern läuft noch nicht und liest sie beim Start
+    python3 - "$DATEN" << 'EOF' || exit 1
+import glob, json, os, sys
+data = sys.argv[1]
+# Overlay → Quelle Nr. → (Name, Art, Eigenschaften der Art)
+changes = {
+    "Vorführung Chat": {2: ("Chat oben", "chat", {"newest_at": "top"})},
+    "Vorführung Rahmen": {1: ("Rahmen Kamera", "color_area", {"glow": True}),
+                          2: ("Rahmen Game", "color_area", {"glow": True}),
+                          3: ("Bauchbinde", "color_area", {"shape": "fill"})},
+}
+for path in sorted(glob.glob(os.path.join(data, "overlays", "*.json"))):
+    with open(path, encoding="utf-8") as f:
+        o = json.load(f)
+    if o.get("name") not in changes:
+        continue
+    for number, (name, kind, props) in changes.pop(o["name"]).items():
+        source = o["sources"][number - 1]
+        if source["kind"] != kind:
+            sys.exit("FEHLER: %s, Quelle %d ist %s statt %s" % (o["name"], number, source["kind"], kind))
+        source["name"] = name
+        source[kind].update(props)
+    # Atomar wie der Kern (temporäre Datei, dann umbenennen)
+    with open(path + ".neu", "w", encoding="utf-8") as f:
+        json.dump(o, f, ensure_ascii=False, indent=4)
+        f.write("\n")
+    os.replace(path + ".neu", path)
+if changes:
+    sys.exit("FEHLER: Overlays fehlen: %s" % ", ".join(sorted(changes)))
+EOF
 fi
 mkdir -p -m 700 "$LAUFORDNER" "$(dirname "$SOCKET")" && chmod 700 "$LAUFORDNER" && touch "$LAUFORDNER/$MARKE" || exit 1
 
@@ -309,11 +365,19 @@ if [[ $CHAT -eq 1 ]]; then
 fi
 if [[ $FARBE -eq 1 ]]; then
     echo "Probelauf Farbwahl:"
+    # P17 V2: Im Durchlauf wirken Einlösungen nicht; zurück zu «Kanalpunkte» (Runde bleibt)
+    if cli farbwahl | grep -q '^Modus: automatisch'; then
+        cli farbwahl-modus kanalpunkte || STATUS=1
+    fi
     # Mehrere Farben, zuletzt Rot nach Violett (Übergang über den Rand der Farbleiste)
     for step in rot:2 gruen:3 blau:3 violett:5 rot:8; do
         cli probelauf-farbe "${step%%:*}" --anzahl "${step##*:}" --abstand "${ABSTAND:-1000}" || { STATUS=1; break; }
     done
     cli farbwahl || STATUS=1
+fi
+if [[ $DURCHLAUF -eq 1 ]]; then
+    echo "Durchlauf:"
+    cli farbwahl-modus automatisch --runde "$RUNDE" || STATUS=1
 fi
 [[ $STATUS -eq 0 ]] && echo "Beenden: $0 --aufraeumen"
 exit $STATUS
