@@ -168,7 +168,7 @@ private slots:
     void glowLayerScreen();
     void barAndKnob();
     void barHidden();
-    void knobAtEdgeDrawnTwice();
+    void knobAtEdgeInside();
     void voteTransition();
     void transitionFrames();
     void paintUsesCachedImage();
@@ -288,20 +288,28 @@ void TestBackgroundRenderer::barAndKnob()
     source.background.barHeight = 12;
     const QImage image = renderer.render(source, 195);
 
-    // Leiste: unterste 12 Zeilen, Farbkreis 0 → 360 über die ganze Breite
+    // Leiste: unterste 12 Zeilen über die ganze Breite; Farbkreis 0 → 360 auf der Bahn des Reglers
+    // (Radius 15: x 15 bis 113), davor und danach die Farbe des Endes (P16 N1)
     const QList<dss::ColorStop> bar = dss::barStops();
+    const dss::KnobTrack track = dss::knobTrack(kBoxW, 12);
+    QCOMPARE(track.start, 15.0);
+    QCOMPARE(track.end, 113.0);
     for (const int x : {2, 30, 110, 125})
-        comparePixel(pixel(image, x, 68), stopsAt(bar, (x + 0.5) / kBoxW), 3, "Leiste");
+        comparePixel(pixel(image, x, 68), stopsAt(bar, (x + 0.5 - 15) / 98), 3, "Leiste");
+    comparePixel(pixel(image, 0, 71), stopsAt(bar, 0), 3, "Leiste links aussen");
+    comparePixel(pixel(image, 127, 71), stopsAt(bar, 1), 3, "Leiste rechts aussen");
     comparePixel(pixel(image, 30, 40), kBase, 0, "über der Leiste");
 
-    // Regler bei 195/360 der Breite = 69,3, Mitte der Leiste y = 66; Radius 15, Ring 3
-    comparePixel(pixel(image, 69, 66), fromSrgb(dss::barColor(195)), 2, "Füllung des Reglers");
-    comparePixel(pixel(image, 69, 52), kWhite, 2, "Ring oben"); // Abstand 13,5
-    comparePixel(pixel(image, 69, 55), fromSrgb(dss::barColor(195)), 2, "innerhalb des Rings");
+    // Regler bei 15 + 195/360 × 98 = 68,1, 1 px über dem Rand: Mitte y = 72 − 15 − 1 = 56; Radius
+    // 15, Ring 3
+    comparePixel(pixel(image, 68, 56), fromSrgb(dss::barColor(195)), 2, "Füllung des Reglers");
+    comparePixel(pixel(image, 68, 42), kWhite, 2, "Ring oben");  // Abstand 13,5
+    comparePixel(pixel(image, 68, 69), kWhite, 2, "Ring unten"); // Abstand 13,5: ganz im Bild
+    comparePixel(pixel(image, 68, 45), fromSrgb(dss::barColor(195)), 2, "innerhalb des Rings");
     // Schatten: knapp ausserhalb des Kreises dunkler als die Grundfarbe, weit weg nicht
-    const Rgb shadow = pixel(image, 69, 49); // Abstand 16,5
+    const Rgb shadow = pixel(image, 68, 39); // Abstand 16,5
     QVERIFY2(shadow.r < kBase.r, "Schatten über dem Regler");
-    comparePixel(pixel(image, 69, 40), kBase, 0, "kein Schatten in 26 px Abstand");
+    comparePixel(pixel(image, 68, 29), kBase, 0, "kein Schatten in 26 px Abstand");
 }
 
 void TestBackgroundRenderer::barHidden()
@@ -312,25 +320,28 @@ void TestBackgroundRenderer::barHidden()
     comparePixel(pixel(image, 2, 71), kBase, 0, "ohne Leiste unten");
 }
 
-void TestBackgroundRenderer::knobAtEdgeDrawnTwice()
+void TestBackgroundRenderer::knobAtEdgeInside()
 {
+    // P16 N1: Der Kreis liegt an beiden Enden ganz im Bild, nur einmal
     BackgroundRenderer renderer;
     const dss::Source source = backgroundSource(100, 20, 0, true);
     const Rgb red = fromSrgb(dss::barColor(0));
     const QImage atZero = renderer.render(source, 0);
-    comparePixel(pixel(atZero, 1, 66), red, 3, "Regler am linken Rand");
-    comparePixel(pixel(atZero, 126, 66), red, 3, "Regler am rechten Rand");
+    comparePixel(pixel(atZero, 15, 56), red, 3, "Regler bei 0: Mitte 15");
+    comparePixel(pixel(atZero, 1, 56), kWhite, 3, "Ring am linken Rand"); // Abstand 13,5
+    comparePixel(pixel(atZero, 15, 69), kWhite, 3, "Ring unten");
+    comparePixel(pixel(atZero, 126, 68), stopsAt(dss::barStops(), 1), 3, "rechts kein zweiter Regler");
 
-    // Farbton 355: Mitte bei 126,2, das Stück über den rechten Rand erscheint links
-    const QImage near = renderer.render(source, 355);
-    const Rgb fill = fromSrgb(dss::barColor(355));
-    comparePixel(pixel(near, 126, 66), fill, 3, "Regler bei 355");
-    comparePixel(pixel(near, 4, 66), fill, 3, "Rest des Reglers links"); // Abstand 6,3
+    // Farbton 359: Mitte bei 15 + 359/360 × 98 = 112,7, links nichts
+    const QImage near = renderer.render(source, 359);
+    comparePixel(pixel(near, 112, 56), fromSrgb(dss::barColor(359)), 3, "Regler bei 359");
+    comparePixel(pixel(near, 126, 56), kWhite, 3, "Ring am rechten Rand"); // Abstand 13,8
+    comparePixel(pixel(near, 1, 68), stopsAt(dss::barStops(), 0), 3, "links kein zweiter Regler");
 
-    // Mitte der Leiste: kein zweiter Regler
-    const QImage middle = renderer.render(source, 180);
-    comparePixel(pixel(middle, 1, 66), stopsAt(dss::barStops(), 1.5 / kBoxW), 3, "Rand frei");
-    comparePixel(pixel(middle, 126, 66), stopsAt(dss::barStops(), 126.5 / kBoxW), 3, "Rand frei");
+    // Schmaler als der Kreis: Mitte des Kastens
+    const dss::KnobTrack narrow = dss::knobTrack(20, 12);
+    QCOMPARE(narrow.x(0), 10.0);
+    QCOMPARE(narrow.x(270), 10.0);
 }
 
 void TestBackgroundRenderer::voteTransition()

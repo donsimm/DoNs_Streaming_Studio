@@ -1715,10 +1715,13 @@ constexpr Line kLines[] = {
 // Kappa (Twitch, global, statisch), wie in den Tests (tests/tst_kernchat.cpp)
 constexpr char kTwitchEmoteId[] = "25";
 constexpr char kTwitchEmoteName[] = "Kappa";
-// Erfundenes GIF: ein Testserver (dss-core --emote-testserver) liefert es; bei Giphy gibt es
-// diese Kennung nicht, die Nachricht zeigt dann einen leeren Platz (P16 A9, [OFFEN] im Bericht)
-constexpr char kGifId[] = "dss-probelauf";
-constexpr char kGifUrl[] = "https://media1.giphy.com/media/dss-probelauf/giphy.gif";
+// P16 N1: echtes GIF bei Giphy, das Beispiel aus der Doku von Twitch (gifs-Tag, «Y A Y Yes GIF by
+// Djemilah Birnie», https://dev.twitch.tv/docs/chat/irc/; Recherche
+// docs/archiv/recherchen/2026-11-16-twitch-gif.md); die erfundene Kennung «dss-probelauf» beantwortet
+// Giphy mit 403. Adresse wie von Twitch ohne Query. Ohne Netz liefert es der Emote-Testserver
+// (scripts/vorfuehrung-stub.py, jeder Pfad unter *.giphy.com). Lädt es nicht, bekommt es keine Zeile.
+constexpr char kGifId[] = "joSNxeswxuc74Juo8X";
+constexpr char kGifUrl[] = "https://media4.giphy.com/media/joSNxeswxuc74Juo8X/giphy.gif";
 
 QJsonObject event(const QString &type, const QString &origin, const QString &originId, const QJsonObject &data)
 {

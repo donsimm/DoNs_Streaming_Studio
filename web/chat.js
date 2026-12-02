@@ -18,8 +18,9 @@
 //     Schwarz mit 55 %; Filterbereich = Kasten (ausserhalb durchsichtig wie im Editor).
 //   - Schriften: dieselbe Datei als FontFace ohne Angabe von Gewicht und Stil; Chromium nimmt die
 //     Datei, wie sie ist (Gewicht aus der Datei, wie der Editor aus usWeightClass).
-//   - Fehlt ein Bild (noch nicht geladen, 404), bleibt sein Platz frei. Fehlt eine Schrift, zeichnet
-//     die Quelle nichts (wie der Editor).
+//   - Der Kern nennt nur Bilder, die er hat (P16 N1, sonst steht das Wort im Text). Fehlt ein
+//     genanntes Bild trotzdem (404), bleibt sein Platz frei. Fehlt eine Schrift, zeichnet die Quelle
+//     nichts (wie der Editor).
 //   - Animierte Bilder (GIF, animiertes WebP) spielt das Bild-Element des Browsers selbst ab.
 //
 // Quellen:

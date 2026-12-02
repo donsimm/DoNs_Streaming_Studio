@@ -120,6 +120,7 @@ private:
     dss::ChatSourceInfo layoutSource(const Feed &f);
     const dss::ChatFont *font(const QString &reference);
     QSize gifSize(const QString &url) const;
+    bool emoteReady(const dss::Emote &emote) const; // Bild im Arbeitsspeicher (P16 N1)
 
     const dss::OverlayStore *m_store;
     QStringList m_symbolDirs;

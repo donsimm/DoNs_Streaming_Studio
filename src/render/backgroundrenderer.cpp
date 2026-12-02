@@ -135,10 +135,12 @@ void blurAlpha(QImage *image, double sigma)
     }
 }
 
-// Farbleiste und Regler (Plan 5.2, Punkt 5; Entscheid Lotse 12). Der Regler steht bei
-// hue / 360 der Breite, mittig auf der Leiste. Er wird zusätzlich um eine Breite nach links und
-// rechts versetzt gezeichnet: Am Rand (Farbton um 0/360, auch während eines Übergangs über 0/360)
-// erscheint er so an beiden Rändern, das Bild beschneidet ihn.
+// Farbleiste und Regler (Plan 5.2, Punkt 5; Entscheid Lotse 12, P16 N1). Der Kreis liegt immer
+// ganz im Bild: 1 px über dem unteren Rand (kKnobBottomGap), seine Mitte auf der Bahn knobTrack
+// (Farbton 0 → 360). Der Verlauf der Leiste liegt auf derselben Bahn und geht davor und danach mit
+// der Farbe des Endes weiter (0 und 360 sind dieselbe Farbe); die Leiste bleibt so über die ganze
+// Breite, und unter dem Kreis steht seine Farbe. Über 0/360 springt der Kreis von einem Ende der
+// Bahn zum anderen (gleiche Farbe).
 void drawBar(QImage *target, int barHeight, double hue)
 {
     const int w = target->width();
@@ -147,16 +149,22 @@ void drawBar(QImage *target, int barHeight, double hue)
     QPainter p(target);
     p.setRenderHint(QPainter::Antialiasing);
 
-    QLinearGradient bar(0, 0, w, 0);
+    const double radius = dss::kKnobRadiusFactor * bh; // Durchmesser 2,5 × Leistenhöhe
+    const dss::KnobTrack track = dss::knobTrack(w, bh);
+    QLinearGradient bar(track.start, 0, track.end, 0); // PadSpread: Enden gehen weiter
     for (const dss::ColorStop &stop : dss::barStops())
         bar.setColorAt(stop.position, toQColor(stop.color));
     p.fillRect(QRectF(0, h - bh, w, bh), bar);
 
-    const double radius = 1.25 * bh;   // Durchmesser 2,5 × Leistenhöhe
     const double ring = 0.25 * bh;     // weisser Ring innerhalb des Durchmessers
     const double sigma = 0.5 * bh / 2; // Unschärfe 0,5 × Leistenhöhe, Gauss mit halber Unschärfe
     const int margin = int(std::ceil(3 * sigma)) + 1;
-    const int side = int(std::ceil(2 * radius)) + 2 * margin;
+    const int side = int(std::ceil(2 * radius)) + 2 * margin + 1;
+    const double cy = h - radius - dss::kKnobBottomGap;
+    const double cx = track.x(hue);
+    // Schatten auf ganzen Pixeln ablegen, den Kreis darin um den Rest verschieben: drawImage an
+    // einer gebrochenen Lage würde gerundet, der Schatten sässe bis 0,5 px neben dem Kreis
+    const QPoint origin(int(std::floor(cx - side / 2.0)), int(std::floor(cy - side / 2.0)));
     QImage shadow(side, side, QImage::Format_ARGB32_Premultiplied);
     shadow.fill(Qt::transparent);
     {
@@ -164,25 +172,18 @@ void drawBar(QImage *target, int barHeight, double hue)
         s.setRenderHint(QPainter::Antialiasing);
         s.setPen(Qt::NoPen);
         s.setBrush(Qt::black);
-        s.drawEllipse(QPointF(side / 2.0, side / 2.0), radius, radius);
+        s.drawEllipse(QPointF(cx - origin.x(), cy - origin.y()), radius, radius);
     }
     blurAlpha(&shadow, sigma);
 
-    const double cy = h - bh / 2;
-    const double cx = dss::normalizeHue(hue) / 360.0 * w;
-    const QColor fill = toQColor(dss::barColor(hue));
-    for (const double x : {cx - w, cx, cx + w}) {
-        if (x + radius + margin < 0 || x - radius - margin > w)
-            continue;
-        p.setOpacity(0.4); // Schatten Schwarz 40 %
-        p.drawImage(QPointF(x - side / 2.0, cy - side / 2.0), shadow);
-        p.setOpacity(1);
-        p.setPen(Qt::NoPen);
-        p.setBrush(Qt::white);
-        p.drawEllipse(QPointF(x, cy), radius, radius);
-        p.setBrush(fill);
-        p.drawEllipse(QPointF(x, cy), radius - ring, radius - ring);
-    }
+    p.setOpacity(0.4); // Schatten Schwarz 40 %
+    p.drawImage(origin, shadow);
+    p.setOpacity(1);
+    p.setPen(Qt::NoPen);
+    p.setBrush(Qt::white);
+    p.drawEllipse(QPointF(cx, cy), radius, radius);
+    p.setBrush(toQColor(dss::barColor(hue)));
+    p.drawEllipse(QPointF(cx, cy), radius - ring, radius - ring);
 }
 
 QImage loadImage(const QString &path)

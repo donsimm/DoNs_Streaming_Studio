@@ -135,8 +135,12 @@ struct ChatMessageLayout
     bool operator==(const ChatMessageLayout &) const = default;
 };
 
-// Grösse eines GIFs in Pixeln, wenn bekannt (sonst leer: dann quadratisch).
+// Grösse eines geladenen GIFs in Pixeln. Leer: nicht (noch nicht) geladen, dann bekommt das GIF
+// keine Zeile (P16 N1: keine leere Lücke). Ohne Funktion: jedes GIF quadratisch.
 using ChatImageSize = std::function<QSize(const QString &url)>;
+// Hat der Zeichner das Bild des Emotes? false: das Emote steht als sein Wort im Text (P16 N1).
+// Ohne Funktion: jedes Emote als Bild.
+using ChatEmoteReady = std::function<bool(const Emote &emote)>;
 
 // Bricht eine Nachricht um. Abschnitte aus chatSegments(message.fragments, index); ohne Fragmente
 // gilt message.text als Text. Umbruch an Leerzeichen bei reserve × (Kastenbreite − Einzug); ein
@@ -147,7 +151,7 @@ using ChatImageSize = std::function<QSize(const QString &url)>;
 ChatMessageLayout layoutChatMessage(const ChatFeedMessage &message, const EmoteIndex &index,
                                     const ChatFont &textFont, const ChatFont &nameFont,
                                     const ChatLayoutParams &params, bool iconShown,
-                                    const ChatImageSize &gifSize = {});
+                                    const ChatImageSize &gifSize = {}, const ChatEmoteReady &emoteReady = {});
 
 // Welche Nachrichten in den Kasten passen (Plan 4.1): die neueste unten bündig, ältere darüber mit
 // Abstand gap(). Nur ganz passende; maxMessages > 0 begrenzt zusätzlich. heights: älteste zuerst.

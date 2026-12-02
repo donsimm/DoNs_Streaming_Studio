@@ -227,6 +227,8 @@ struct TestOverlay
 // Stub um); das Twitch-Emote 25 statisch wie in tst_kernchat.
 const QString kChatEmoteUrl = QStringLiteral("https://static-cdn.jtvnw.net/emoticons/v2/25/static/dark/1.0");
 const QString kChatGifUrl = QStringLiteral("https://media4.giphy.com/media/dsstest/giphy.gif?cid=a&ct=g");
+// P16 N1: ohne Route im Stub (404)
+const QString kChatMissingGifUrl = QStringLiteral("https://media4.giphy.com/media/dssfehlt/giphy.gif");
 
 // Test-Emote 56x56: oranger Kreis mit weichem Rand und weissem Quadrat auf durchsichtigem Grund
 QByteArray chatEmotePng()
@@ -1093,7 +1095,8 @@ private:
 
         // P16 B4 (Plan 5.2): Hintergrund mit drei Quellen, fester Farbton, Mitte eines Übergangs
         // (Abstimmung kVoteFrom → kVoteHue, Uhr fest in hintergrund()) und Regler am Rand (Farbton
-        // 357, Regler an beiden Rändern; Sättigung 200 mit Schicht «Kräftig»). Die Bilder liegen im
+        // 357, Regler ganz im Bild am rechten Ende der Bahn, P16 N1; Sättigung 200 mit Schicht
+        // «Kräftig»; Leiste 24 px, Kreis 60 px hoch: Zeilen 479 bis 539). Die Bilder liegen im
         // Ordner der Einstellungen des Kerns (XDG_CONFIG_HOME), wie userBackgroundDir().
         m_backgroundDir = m_config.filePath(QStringLiteral("dons-streaming-studio/hintergrund"));
         QVERIFY(writeBackgroundImages(m_backgroundDir));
@@ -1134,7 +1137,9 @@ private:
                 o->regions.append({s.name, QStringLiteral("Hintergrund"), QRect(s.x, s.y, s.width, s.height)});
             o->regions.append({QStringLiteral("Leiste und Regler am Rand"), QStringLiteral("Hintergrund"),
                                QRect(0, 474, 960, 66)});
-        }
+            // P16 N1: Leiste und Regler getrennt (der Regler mit Schatten ganz im Bild)
+            o->regions.append({QStringLiteral("Leiste ohne Regler"), QStringLiteral("Hintergrund"), QRect(0, 516, 860, 24)});
+            o->regions.append({QStringLiteral("Regler mit Schatten"), QStringLiteral("Hintergrund"), QRect(870, 460, 90, 80)});        }
 
         // Weitere Formate (nur notieren): HEVC in MP4, zur Laufzeit erzeugt, dazu die Vorlage als PNG,
         // damit das Bild nie einfarbig ist, auch wenn kein Zeichner HEVC abspielt. ProRes gibt es nur in
@@ -1740,6 +1745,12 @@ private slots:
         const QJsonObject gifFragment = chatFragment(QStringLiteral("gif"), QStringLiteral("dsstest"),
                                                      {{QStringLiteral("gif_id"), QStringLiteral("dsstest")},
                                                       {QStringLiteral("gif_url"), kChatGifUrl}});
+        const QJsonObject missingGif = chatFragment(QStringLiteral("gif"), QStringLiteral("dssfehlt"),
+                                                    {{QStringLiteral("gif_id"), QStringLiteral("dssfehlt")},
+                                                     {QStringLiteral("gif_url"), kChatMissingGifUrl}});
+        const QJsonObject missingEmote = chatFragment(QStringLiteral("emote"), QStringLiteral("dssFehlt"),
+                                                      {{QStringLiteral("emote_id"), QStringLiteral("999999999")},
+                                                       {QStringLiteral("emote_format"), QJsonArray{QStringLiteral("static")}}});
         const QList<QJsonObject> events = {
             chatMessageEvent(QStringLiteral("dsstest-1"), QStringLiteral("900000001"), QStringLiteral("Zuschauer_Eins"),
                              QStringLiteral("#1E90FF"),
@@ -1752,8 +1763,10 @@ private slots:
                               chatEmoteFragment(), chatFragment(QStringLiteral("text"), QStringLiteral(" gut"))}),
             youTubeChatMessageEvent(QStringLiteral("dsstest-yt-1"), QStringLiteral("UCdsstest0000000000000001"),
                                     QStringLiteral("Kanal Vier"), QStringLiteral("Grüezi aus YouTube, schöner Stream!")),
+            // P16 N1: Emote und GIF, die nicht laden (Stub: 404): das Emote als Wort, das GIF ohne Zeile
             chatMessageEvent(QStringLiteral("dsstest-3"), QStringLiteral("900000003"), QStringLiteral("GIF_Freund"), QString(),
-                             {chatFragment(QStringLiteral("text"), QStringLiteral("Ein GIF für euch ")), gifFragment})};
+                             {chatFragment(QStringLiteral("text"), QStringLiteral("Ein GIF für euch ")), missingEmote,
+                              chatFragment(QStringLiteral("text"), QStringLiteral(" ")), gifFragment, missingGif})};
         for (const QJsonObject &e : events) {
             const auto r = session.actionsRequest(QStringLiteral("test_event"), {{QStringLiteral("event"), e}},
                                                   QString::fromLatin1(msg::kChangeResult), &error);
@@ -1781,6 +1794,14 @@ private slots:
                     return false;
                 const ChatGifInfo &g = s.messages.last().gifs.first();
                 if (std::abs(g.width - 2 * g.height) > 0.5) // 112x56 aus dem Kopf der Datei
+                    return false;
+                // P16 N1: Emote ohne Bild als Wort, GIF ohne Bild ohne Zeile (keine Lücke)
+                const ChatMessageInfo &gm = s.messages.last();
+                bool word = false;
+                for (const ChatLineInfo &l : gm.lines)
+                    for (const ChatRunInfo &r : l.runs)
+                        word = word || (r.emote.isEmpty() && r.text.contains(QLatin1String("dssFehlt")));
+                if (!word || std::abs(gm.height - (1 + gm.lines.size() + chatlayout::kGifLines) * gm.lineHeight) > 0.01)
                     return false;
                 int emotes = 0;
                 for (const ChatLineInfo &l : s.messages.at(1).lines)

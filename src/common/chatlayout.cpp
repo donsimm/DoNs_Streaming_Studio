@@ -253,7 +253,7 @@ double chatBaseline(const FontLineMetrics &metrics, int pixelSize, double lineHe
 ChatMessageLayout layoutChatMessage(const ChatFeedMessage &message, const EmoteIndex &index,
                                     const ChatFont &textFont, const ChatFont &nameFont,
                                     const ChatLayoutParams &params, bool iconShown,
-                                    const ChatImageSize &gifSize)
+                                    const ChatImageSize &gifSize, const ChatEmoteReady &emoteReady)
 {
     ChatMessageLayout layout;
     const double lineHeight = params.lineHeight();
@@ -274,10 +274,11 @@ ChatMessageLayout layoutChatMessage(const ChatFeedMessage &message, const EmoteI
         segments.append(ChatSegment{message.text, std::nullopt});
     LineBuilder builder(textFont.widths, params.fontSize, layout.indent, maxWidth, lineHeight);
     for (const ChatSegment &segment : segments) {
-        if (segment.emote) {
+        if (segment.emote && (!emoteReady || emoteReady(*segment.emote))) {
             builder.addEmote(*segment.emote);
             continue;
         }
+        // Text, auch ein Emote ohne Bild (sein Wort, ohne Leerzeichen)
         QString word;
         for (const QChar c : segment.text) {
             if (c == u' ') {
@@ -299,7 +300,8 @@ ChatMessageLayout layoutChatMessage(const ChatFeedMessage &message, const EmoteI
         y += lineHeight;
     }
 
-    // GIFs: je eines in einer eigenen Zeile, oben bündig, höchstens kGifLines Zeilen hoch
+    // GIFs: je eines in einer eigenen Zeile, oben bündig, höchstens kGifLines Zeilen hoch; ein GIF,
+    // das nicht geladen ist, bekommt keine Zeile (P16 N1)
     const double gifRow = chatlayout::kGifLines * lineHeight;
     for (const ChatGif &gif : chatGifs(message.fragments)) {
         ChatLayoutGif item;
@@ -307,6 +309,8 @@ ChatMessageLayout layoutChatMessage(const ChatFeedMessage &message, const EmoteI
         item.x = layout.indent;
         item.y = y;
         const QSize size = gifSize ? gifSize(gif.url) : QSize();
+        if (gifSize && size.isEmpty())
+            continue;
         if (size.width() > 0 && size.height() > 0) {
             item.height = gifRow;
             item.width = gifRow * size.width() / size.height();

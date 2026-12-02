@@ -110,7 +110,7 @@
   }
 
   const kLayerStopCount = 17, kLayerMiddleStop = 0.55, kBarStopCount = 37;
-  const kBarLightness = 0.75, kBarChroma = 0.15, kHueTransitionMs = 4000;
+  const kBarLightness = 0.75, kBarChroma = 0.15, kHueTransitionMs = 4000, kKnobRadiusFactor = 1.25, kKnobBottomGap = 1;
 
   // Werte der Vorlage (.hg-grund, .hg-kraeftig, .hg-glow), Plan 5.2, Punkt 2
   function layerValues(layer, s) {
@@ -245,32 +245,40 @@
     ctx.globalAlpha = 1;
   }
 
-  // Leiste und Regler; der Regler auch eine Breite links und rechts versetzt (Rand bei 0/360)
+  // knobTrack (backgroundcolors.h): Mitte des Kreises von start (Farbton 0) bis end (360), der
+  // Kreis liegt immer ganz im Kasten; der Verlauf der Leiste liegt auf derselben Bahn
+  function knobTrack(w, bh) {
+    const radius = kKnobRadiusFactor * bh;
+    return w < 2 * radius ? { start: w / 2, end: w / 2 } : { start: radius, end: w - radius };
+  }
+
+  // Leiste und Regler: Kreis 1 px über dem unteren Rand (kKnobBottomGap); über 0/360 springt er von einem Ende der
+  // Bahn zum anderen (gleiche Farbe). Ausserhalb der Bahn gehen die Enden des Verlaufs weiter
+  // (Canvas: Farbe des ersten bzw. letzten Stopps).
   function drawBar(ctx, w, h, bh, hue) {
-    const bar = ctx.createLinearGradient(0, 0, w, 0);
+    const radius = kKnobRadiusFactor * bh;
+    const track = knobTrack(w, bh);
+    const bar = ctx.createLinearGradient(track.start, 0, track.end, 0);
     for (const stop of barStops())
       bar.addColorStop(stop.position, css(stop.color));
     ctx.fillStyle = bar;
     ctx.fillRect(0, h - bh, w, bh);
-    const cy = h - bh / 2;
-    const cx = normalizeHue(hue) / 360 * w;
-    const fill = css(barColor(hue));
-    for (const x of [cx - w, cx, cx + w]) {
-      ctx.save();
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
-      ctx.shadowBlur = 0.5 * bh;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(x, cy, 1.25 * bh, 0, 2 * Math.PI);
-      ctx.fill();
-      ctx.restore();
-      ctx.fillStyle = fill;
-      ctx.beginPath();
-      ctx.arc(x, cy, 1.0 * bh, 0, 2 * Math.PI);
-      ctx.fill();
-    }
+    const cy = h - radius - kKnobBottomGap;
+    const cx = track.start + normalizeHue(hue) / 360 * (track.end - track.start);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+    ctx.shadowBlur = 0.5 * bh;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = css(barColor(hue));
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - 0.25 * bh, 0, 2 * Math.PI);
+    ctx.fill();
   }
 
   function currentHue(bg) {

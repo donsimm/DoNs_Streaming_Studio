@@ -213,6 +213,19 @@ Srgb barColor(double hue)
     return gamutMapToSrgb({kBarLightness, kBarChroma, normalizeHue(hue)});
 }
 
+KnobTrack knobTrack(double width, double barHeight)
+{
+    const double radius = kKnobRadiusFactor * barHeight;
+    if (width < 2 * radius)
+        return {width / 2, width / 2};
+    return {radius, width - radius};
+}
+
+double KnobTrack::x(double hue) const
+{
+    return start + normalizeHue(hue) / 360.0 * (end - start);
+}
+
 double normalizeHue(double hue)
 {
     double h = std::fmod(hue, 360.0);

@@ -88,6 +88,22 @@ QList<ColorStop> barStops();
 // Farbe am Regler (Füllung des Kreises) für einen Farbton
 Srgb barColor(double hue);
 
+// Bahn des Reglers (P16 N1): Mitte des Kreises (Radius kKnobRadiusFactor × Leistenhöhe) von start
+// (Farbton 0) bis end (360), so dass der Kreis immer ganz im Kasten liegt; der Verlauf der Leiste
+// liegt auf derselben Bahn. Ist der Kasten schmaler als der Kreis: start = end = Mitte.
+// Senkrecht: Mitte bei Höhe − Radius − kKnobBottomGap (1 px über dem unteren Rand: die geglättete
+// Kante des Rings liegt so ganz im Bild und hat eine Zeile darunter, an der der Bildvergleich sie
+// als Kante erkennt).
+inline constexpr double kKnobRadiusFactor = 1.25;
+inline constexpr double kKnobBottomGap = 1;
+struct KnobTrack
+{
+    double start = 0;
+    double end = 0;
+    double x(double hue) const; // Mitte des Kreises für einen Farbton
+};
+KnobTrack knobTrack(double width, double barHeight);
+
 // Übergang des Farbtons (Plan 5.2, Punkt 6)
 inline constexpr qint64 kHueTransitionMs = 4000;
 double normalizeHue(double hue); // 0 bis unter 360

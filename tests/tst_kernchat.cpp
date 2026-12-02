@@ -53,6 +53,17 @@ QByteArray route(const emotestub::HttpStub &stub, const QUrl &real)
     return mapped.toEncoded(QUrl::RemoveScheme | QUrl::RemoveAuthority);
 }
 
+// SourPls aus tests/daten/emotes/bttv-global.json (einziges animiertes), wie der Kern es lädt
+QUrl sourPlsUrl()
+{
+    Emote e;
+    e.provider = EmoteProvider::Bttv;
+    e.id = QStringLiteral("566ca38765dbbdab32ec0560");
+    e.name = QStringLiteral("SourPls");
+    e.animated = true;
+    return emoteImageUrl(e, true, true);
+}
+
 struct Response
 {
     int status = 0;
@@ -594,12 +605,14 @@ private slots:
     // daraus und GIF auf den Fluss, löscht eine und schickt einen Zuschauer in den Timeout.
     void demoRun()
     {
-        const QString demoGifUrl = QStringLiteral("https://media1.giphy.com/media/dss-probelauf/giphy.gif");
+        const QString demoGifUrl = QStringLiteral("https://media4.giphy.com/media/joSNxeswxuc74Juo8X/giphy.gif");
         emotestub::HttpStub stub;
         stub.routes.insert(route(stub, emoteListUrl(EmoteProvider::Bttv, std::nullopt)),
                            {200, emotestub::readFile("bttv-global.json"), "Content-Type: application/json\r\n"});
         stub.routes.insert(route(stub, QUrl(kTwitchEmoteUrl)), {200, kPng, "Content-Type: image/png\r\n"});
         stub.routes.insert(route(stub, QUrl(demoGifUrl)), {200, kGif, "Content-Type: image/gif\r\n"});
+        // P16 N1: Der Kern nennt nur geladene Bilder; die übrigen Wörter (ohne Route) bleiben Text
+        stub.routes.insert(route(stub, sourPlsUrl()), {200, kGif, "Content-Type: image/gif\r\n"});
 
         QTemporaryDir data;
         QUuid overlayId;
@@ -710,6 +723,7 @@ private slots:
         emotestub::HttpStub stub;
         stub.routes.insert(route(stub, emoteListUrl(EmoteProvider::Bttv, std::nullopt)),
                            {200, emotestub::readFile("bttv-global.json"), "Content-Type: application/json\r\n"});
+        stub.routes.insert(route(stub, sourPlsUrl()), {200, kGif, "Content-Type: image/gif\r\n"});
 
         QTemporaryDir data;
         QUuid overlayId;

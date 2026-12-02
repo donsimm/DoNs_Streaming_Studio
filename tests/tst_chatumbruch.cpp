@@ -131,6 +131,7 @@ private slots:
     void emote_unsplittableNextLine();
     void emote_zeroWidthAndWide();
     void gif_ownLine();
+    void emote_missingImageAsWord();
     void name_iconAndElide();
     void height_perMessage();
     void boxLayout();
@@ -389,6 +390,42 @@ void TestChatUmbruch::gif_ownLine()
     QCOMPARE(n.gifs.first().width, maxLineWidth(n, narrow));
     QCOMPARE(n.gifs.first().height, n.gifs.first().width / 2);
     QCOMPARE(n.height, n.gifs.first().y + row); // Zeile bleibt gleich hoch
+
+    // P16 N1: GIF nicht (noch nicht) geladen: keine Zeile, keine Lücke
+    const ChatImageSize missing = [](const QString &) { return QSize(); };
+    const ChatMessageLayout none = layoutChatMessage(m, m_index, text, text, p, true, missing);
+    QVERIFY(none.gifs.isEmpty());
+    QCOMPARE(none.height, p.lineHeight() * (1 + none.lines.size()));
+}
+
+void TestChatUmbruch::emote_missingImageAsWord()
+{
+    // P16 N1: Emote ohne Bild steht als sein Wort im Text, ohne Lücke
+    const ChatFont text = chatFont("BeVietnamPro-Regular.ttf");
+    EmoteIndex index;
+    Emote base{EmoteProvider::Bttv, QStringLiteral("b1"), QStringLiteral("Basis"), false, false, 28, 28};
+    Emote other{EmoteProvider::Bttv, QStringLiteral("b2"), QStringLiteral("Anders"), false, false, 28, 28};
+    index.setList(EmoteProvider::Bttv, false, {base, other});
+    const ChatLayoutParams p = params(520);
+    const ChatEmoteReady onlyBase = [](const Emote &e) { return e.name == QLatin1String("Basis"); };
+    const ChatMessageLayout l = layoutChatMessage(textMessage(QStringLiteral("Anders Basis und Anders")), index,
+                                                  text, text, p, false, {}, onlyBase);
+    QCOMPARE(l.lines.size(), 1);
+    const QList<ChatLayoutRun> &runs = l.lines.first().runs;
+    QCOMPARE(runs.size(), 3);
+    QVERIFY(!runs.at(0).emote);
+    QCOMPARE(runs.at(0).text, QStringLiteral("Anders"));
+    QCOMPARE(runs.at(0).width, chatTextWidth(text.widths, u"Anders", p.fontSize));
+    QVERIFY(runs.at(1).emote);
+    QCOMPARE(runs.at(1).x, chatTextWidth(text.widths, u"Anders ", p.fontSize));
+    QVERIFY(!runs.at(2).emote);
+    QCOMPARE(runs.at(2).text, QStringLiteral("und Anders"));
+    QCOMPARE(runs.at(2).x, runs.at(1).x + runs.at(1).width + chatTextWidth(text.widths, u" ", p.fontSize));
+
+    // Ohne Funktion: alle als Bild
+    const ChatMessageLayout all =
+        layoutChatMessage(textMessage(QStringLiteral("Anders Basis")), index, text, text, p, false);
+    QVERIFY(all.lines.first().runs.at(0).emote);
 }
 
 void TestChatUmbruch::name_iconAndElide()

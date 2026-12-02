@@ -223,8 +223,16 @@ void ChatCore::onLoaded(const QString &url, const QByteArray &bytes)
         return;
     it->loaded = true;
     it->bytes = bytes;
-    if (it->gif)
-        refresh(); // Grösse aus dem Kopf der Datei: neue Lage
+    // P16 N1: Erst jetzt wird aus dem Wort das Bild bzw. bekommt das GIF seine Zeile (Grösse aus
+    // dem Kopf der Datei); ohne Bytes bleibt es beim Wort bzw. ohne Zeile
+    if (!bytes.isEmpty())
+        refresh();
+}
+
+bool ChatCore::emoteReady(const dss::Emote &emote) const
+{
+    const QUrl url = dss::emoteImageUrl(emote, true, true);
+    return !url.isEmpty() && !m_images.value(imageKey(url.toString())).bytes.isEmpty();
 }
 
 void ChatCore::schedule()
@@ -343,7 +351,8 @@ dss::ChatSourceInfo ChatCore::layoutSource(const Feed &f)
     for (const dss::ChatFeedMessage &m : messages) {
         const bool iconShown = !dss::findSymbolFile(symbolFileName(m.platform), m_symbolDirs).isEmpty();
         layouts.append(dss::layoutChatMessage(m, m_index, *textFont, *nameFont, params, iconShown,
-                                              [this](const QString &url) { return gifSize(url); }));
+                                              [this](const QString &url) { return gifSize(url); },
+                                              [this](const dss::Emote &e) { return emoteReady(e); }));
         heights.append(layouts.last().height);
     }
     const dss::ChatBoxLayout box = dss::chatBoxLayout(heights, params);
