@@ -1,6 +1,6 @@
 # 03 – Funktionen je Modul (Entwurf)
 
-Stand: 2026-12-02 (E-17 teilweise und Abschnitt «Chat-Quelle und Hintergrund» nach P16; 2026-11-17: Abschnitt «Kameras und Licht» nach P15; E-22 ergänzt nach Entscheid vor P08, E-28 nach P10a, E-20 und E-21 nach P12b). Dieser Entwurf fasst zusammen, was der Nutzer genannt hat (du), was auf dem Bild der Oberfläche zu sehen ist (Bild) und was im alten Repo `donstv_Studio` stand (altes Repo, Funktionsliste `docs/01-funktionen.md`). Die Prioritäten des Editors sind entschieden (2026-11-02). Alles andere ist zu bestätigen und noch nicht priorisiert.
+Stand: 2026-12-02 (Abschnitt «Chat-Laufrichtung, Durchlauf und Farbfläche» nach P17; E-17 teilweise und Abschnitt «Chat-Quelle und Hintergrund» nach P16; 2026-11-17: Abschnitt «Kameras und Licht» nach P15; E-22 ergänzt nach Entscheid vor P08, E-28 nach P10a, E-20 und E-21 nach P12b). Dieser Entwurf fasst zusammen, was der Nutzer genannt hat (du), was auf dem Bild der Oberfläche zu sehen ist (Bild) und was im alten Repo `donstv_Studio` stand (altes Repo, Funktionsliste `docs/01-funktionen.md`). Die Prioritäten des Editors sind entschieden (2026-11-02). Alles andere ist zu bestätigen und noch nicht priorisiert.
 
 ## Editor (Hauptfokus)
 
@@ -108,6 +108,16 @@ Gebaut mit P16 (2026-12-01 bis 2026-12-02; Prüfstufe «Baustein», Vorführung 
 - **Farbwahl mit Kanalpunkten:** Sechs Belohnungen «Farbe: Rot, Orange, Grün, Türkis, Blau, Violett» (Kosten und Halbwertszeit im Dialog «Einstellungen», Bereich «Farbwahl mit Kanalpunkten»). Jede Einlösung legt ihre Kosten auf ihre Farbe; das Gewicht verblasst; der Regler geht dahin, wo am meisten Punkte liegen («Spitze mit Nachbarn»). Der Stand überlebt einen Neustart (`farbwahl.json`). Die Belohnungen legt nur ein Knopf des Nutzers an; Einlösungen werden vom Kern erledigt.
 - **Vorführung ohne Konten:** `scripts/vorfuehrung.sh [--fenster] --chat|--farbe|--alles [--ohne-netz]`, beenden mit `--aufraeumen`; `dss-cli probelauf-chat` und `probelauf-farbe` mit der Marke `demo` (Aktionssystem übergeht sie).
 - **Nicht gebaut:** Punkte 139 bis 143 in `docs/04-offene-punkte.md`.
+
+## Chat-Laufrichtung, Durchlauf und Farbfläche (P17)
+
+Gebaut mit P17 (2026-12-02; Prüfstufe «Baustein», Vorführung und Handtest stehen aus). Entscheide: `docs/01-festlegungen.md`, «Chat-Laufrichtung, Durchlauf und Farbfläche (P17)»; Schnittstelle: `docs/08-kern-schnittstelle.md` (Version 24, «Chat-Quelle», «Hintergrund und Farbwahl», «Farbfläche»); Format 7: `docs/06-overlay-format.md`; Bericht `docs/archiv/berichte/P17-bericht.md`.
+
+- **Chat-Laufrichtung** (Bereich «Chat», Zeile «Neue Nachrichten»): «Unten» (wie bisher) oder «Oben». Bei «Oben» steht die neueste Nachricht oben, ältere rücken nach unten, ausgeblendet wird unten. Der Wechsel gilt sofort auch für die vorhandenen Nachrichten.
+- **Durchlauf des Reglers** (Zeile «Farbe» in den Bereichen «Hintergrund» und «Farbfläche»): «Kanalpunkte» (wie bisher), «Automatisch» (der Regler wandert gleichmässig durch den Farbkreis, Zeile «Runde» 1 bis 10 min, Standard 5 min) oder im Hintergrund «Fest» (fester Farbton). Der Modus gilt für den ganzen Kern, nicht je Quelle. Bei «Automatisch» zählen Einlösungen weiter, wirken aber erst nach dem Wechsel zurück; die eigenen Belohnungen sind auf Twitch pausiert. «Jetzt» zeigt im Durchlauf «Automatisch» mit dem Farbton.
+- **Quelle «Farbfläche»** (Menü «+» im Dock «Quellen», Bereich «Farbfläche»): Form «Rahmen» oder «Fläche», Randbreite 1 bis 500 px, Eckenrundung 0 bis 2000 px, Kästchen «Glow (läuft um den Rahmen)». Die Farbe ist die Farbe des Reglers, in Stufen von 0,5° (ohne Stimme 195°). Der Glow besteht aus einem Grundschein und einem Lichtlauf um den Rahmen (eine Runde in 6 s, Schweif 30 % des Umfangs, alle Rahmen im Gleichtakt); er reicht bis 24 px über den Kasten, die Öffnung bleibt frei. Gedacht als Rahmen für Kamera und Game-PiP.
+- **Vorführung ohne Konten:** `scripts/vorfuehrung.sh` mit dem Overlay «Vorführung Rahmen» (Rahmen für Kamera 1296 × 744 und Game 664 × 384 mit Glow, Bauchbinde 600 × 80 als Fläche), dem Chat mit «Oben» neben dem Chat mit «Unten» und dem Schalter `--durchlauf [MIN]`.
+- **Nicht gebaut:** Punkte 147 bis 154 in `docs/04-offene-punkte.md` (unter anderem Kontextmenü der Leinwand, Lichtlauf einstellbar, Verlauf und Deckkraft der Farbfläche).
 
 ## Spätere Module (nur Ideen)
 

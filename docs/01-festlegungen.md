@@ -1,6 +1,6 @@
 # 01 – Festlegungen
 
-Stand: 2026-12-02 (Chat und Hintergrund, P16; davor Kamerasteuerung, P15, und Ton von Videos, P12). «Entschieden» heisst: vom Nutzer bestätigt. «Vorschlag» heisst: Vorschlag von Claude, noch nicht bestätigt. Quellen: `docs/05-quellen.md`.
+Stand: 2026-12-02 (Chat-Laufrichtung, Durchlauf und Farbfläche, P17; davor Chat und Hintergrund, P16; davor Kamerasteuerung, P15, und Ton von Videos, P12). «Entschieden» heisst: vom Nutzer bestätigt. «Vorschlag» heisst: Vorschlag von Claude, noch nicht bestätigt. Quellen: `docs/05-quellen.md`.
 
 ## Ziel
 
@@ -147,6 +147,23 @@ Wunsch des Nutzers vom 2026-12-01 (wörtlich im Plan `docs/archiv/prompts/P16-ov
 - **YouTube (Anmeldung, Interna A10):** Anmeldung über «OAuth 2.0 for Mobile & Desktop Apps» (Loopback auf `127.0.0.1` mit PKCE) statt Gerätecode: Ob `youtube.readonly` im Gerätecode-Ablauf erlaubt ist, ist widersprüchlich belegt. Nur lesen (Recht `youtube.readonly`); Token und Client Secret verschlüsselt wie bei Twitch (Regel 12). Neuer Schalter `DSS_CORE_YOUTUBE` (Regel 8, Standard ON). Kontingent wird gezählt, Halt bei 95 %.
 - **Interna:** Der Kern lädt die Emote-Listen selbst (eigener Zwischenspeicher), die Seite lädt Bilder nur über den Kern, der Editor über seinen vorhandenen `EmoteLoader`. Der Verlauf der Wellen ist vorab in 17 Stopps (OKLab) gerechnet; die Seite zeichnet den Hintergrund mit Canvas 2D, nicht mit CSS, damit beide Zeichner dieselben Schritte rechnen. Die drei Bilder des Hintergrunds und die Symbole gehören dem Nutzer (`~/.config/dons-streaming-studio/hintergrund/`, `symbole/`) und kommen nie ins Repo. Der Dialog «Einstellungen» hat einen Bildlauf.
 - **Vorführung ohne Konten:** `scripts/vorfuehrung.sh` mit `dss-core --vorfuehrung` und der Marke `demo` an nachgestellten Ereignissen; das Aktionssystem übergeht sie, nichts geht nach Twitch oder YouTube.
+
+## Chat-Laufrichtung, Durchlauf und Farbfläche (P17)
+
+Wunsch des Nutzers vom 2026-12-02 (wörtlich im Plan `docs/archiv/prompts/P17-overlays-erweitert.md`) und seine Wahl auf die Rückfragen von Lotse. Gebaut ohne Halt; die folgenden Entscheide hat Lotse vorgegeben, der Nutzer sieht sie bei der Präsentation und kann sie ändern (Plan, Abschnitt 14; Bericht `docs/archiv/berichte/P17-bericht.md`). Alle sind noch nicht vom Nutzer bestätigt.
+
+- **Wahl des Nutzers:** Chat «Neue Nachrichten unten» (wie bisher) oder «oben», kein waagrechtes Laufband. Der Regler wandert im Modus «Automatisch» langsam durch den Farbkreis (Richtwert 1 bis 10 min je Runde); Wellen und Glow folgen. Neue Quelle «Farbfläche»: Fläche oder nur Rahmen, Randbreite, Eckenrundung, Farbe immer wie der Regler, Glow ein- und ausschaltbar, der Glow bewegt sich um das PiP.
+- **Format 7 und Schnittstelle 23, 24:** Format 7 (`chat.newest_at`, Art `color_area`) statt neuer Felder in Version 6, weil Version 6 unbekannte Arten verwirft. Schnittstelle 23 (Overlays im Format 7, `add_color_area_source`, `update_source` mit `chat.newest_at` und `color_area`) und 24 (`color_mode`, `color_cycle_min`, neue Felder in `color_vote` und `event: hue`).
+- **Entscheid 1, ein Regler für alles:** Modus und Runde gelten im ganzen Kern (`kern.ini`, Abschnitt `[farbwahl]`: `modus`, `runde_min`), nicht je Quelle. Der Umschalter steht im Bereich «Hintergrund» und gleich im Bereich «Farbfläche» (dort ohne «Fest»). Alle Flächen und Hintergründe zeigen dieselbe Farbe, auch in OBS.
+- **Entscheid 2, Einlösungen bei «Automatisch»:** Sie zählen weiter und wirken erst nach dem Wechsel zurück; die eigenen Belohnungen werden auf Twitch pausiert (`is_paused`), solange «Automatisch» läuft (nie mit `--vorfuehrung`). Fremde Belohnungen lassen sich nicht pausieren; das Dock zeigt einen Hinweis.
+- **Entscheid 3, Runde:** 1 bis 10 min in ganzen Minuten, Standard 5 min; Richtung Rot → Gelb → Grün → Blau → Violett (Regler nach rechts).
+- **Entscheid 4, Stufen:** Wellen und Farbflächen in Stufen von 0,5° Farbton (unsichtbar, viel weniger Last im Editor); der Regler-Kreis läuft stufenlos.
+- **Entscheid 5, Chat oben:** neueste oben, ältere rücken nach unten, ausgeblendet wird unten; Nachrücken gespiegelt, Zeiten wie bei «Unten».
+- **Entscheid 6, Glow:** Grundschein rundum (σ 8 px, 60 %) plus Lichtlauf in Kometenform (Schweif 30 % des Umfangs, im Uhrzeigersinn, eine Runde in 6 s, gleich schnell in den Ecken, Kopf hell); alle Rahmen im Gleichtakt (`clock_ms` des Kerns); die Öffnung bleibt frei, nach aussen bis 24 px über den Kasten.
+- **Entscheide 7 bis 9, Farbfläche:** Farbe = Füllung des Reglers (OKLCH L 0,75, C 0,15), voll deckend, ohne Verlauf; ohne Stimme und ohne Durchlauf 195° (Türkis); neue Farbfläche als Rahmen, Rand 12 px, Ecken 16 px, Glow aus, 664 × 384 mittig und zuoberst (die Kamera mit 640 × 360 passt hinein).
+- **Entscheid 10, Ausführung:** zwei Spuren (A Chat und Farbfläche, B Regler und Durchlauf), die Chat-Laufrichtung ohne eigene Spur.
+- **Entscheid N1:** Der Tooltip «Runde gilt nur im Modus Automatisch» im Dock ist eine Vorgabe von Lotse aus der UI-Prüfung; der Nutzer bestätigt ihn bei der Präsentation.
+- **Interna:** Der Kern schickt für den Durchlauf nur einen Anker (`anchor_hue`, `anchor_elapsed_ms`, `clock_ms`); die Zeichner rechnen die Zeit selbst (wie der Übergang in P16, K-06). `ReglerState` (`src/common/reglerstate`, `web/regler.js`) ist die gemeinsame Rechnung. Lichtpunkte mit radialem Verlauf statt Unschärfe je Bild. Kein neuer Schalter (keine neue Verbindung nach aussen; das Pausieren nutzt die Anbindung mit dem Recht `channel:manage:redemptions`, P13).
 
 ## Overlay-Daten
 

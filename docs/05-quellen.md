@@ -1,6 +1,6 @@
 # 05 – Quellen
 
-Stand: 2026-12-02 (Abschnitt «Chat und Hintergrund», P16; 2026-11-17: Abschnitt «Kameras und Licht», P15; sonst 2026-11-02 mit Nachträgen).
+Stand: 2026-12-02 (Abschnitt «Durchlauf und Farbfläche», P17; Abschnitt «Chat und Hintergrund», P16; 2026-11-17: Abschnitt «Kameras und Licht», P15; sonst 2026-11-02 mit Nachträgen).
 
 ## Angaben des Nutzers
 
@@ -109,6 +109,16 @@ Grundlage: Recherche von Lotse ohne Netz `build/vorlage-p16/recherche-apis.md` (
 - Bilder des Nutzers: PNG https://www.w3.org/TR/png-3/, JPEG ITU-T T.81 https://www.w3.org/Graphics/JPEG/itu-t81.pdf
 - GIFs: `docs/archiv/recherchen/2026-11-16-twitch-gif.md`
 - Qt: https://doc.qt.io/qt-6.8/qsavefile.html, https://doc.qt.io/qt-6.8/qt.html#DateFormat-enum (`farbwahl.json`)
+
+## Durchlauf und Farbfläche (P17)
+
+Grundlage: Plan `docs/archiv/prompts/P17-overlays-erweitert.md`, Abschnitt «Quellen», und die Kommentare im Code. Beim Bau mit keinem Netz nicht abgerufen; wo nichts anderes steht, sind die Seiten vor dem ersten Einsatz zu lesen (Regel 4).
+
+- Twitch, Belohnung pausieren (`is_paused` im Update Custom Reward, `src/twitch/helixrewards.h`, B2): https://twurple.js.org/reference/api/interfaces/HelixUpdateCustomRewardData.html und https://cdn.jsdelivr.net/npm/twitch-api-types@0.8.0/api/channel-points.d.ts (von Lotse am 2026-12-02 geprüft); die offizielle Seite https://dev.twitch.tv/docs/api/reference/#update-custom-reward nicht im Wortlaut gelesen (Punkt 154)
+- Canvas (Zeichner der Seite, `web/farbflaeche.js`): `filter` https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-filter, Radialverlauf https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-createradialgradient
+- Qt (Zeichner im Editor, `src/render/colorarearenderer.cpp`): `QRadialGradient` https://doc.qt.io/qt-6/qradialgradient.html, `QPainterPath` (`addRoundedRect`, gerade-ungerade-Füllung) https://doc.qt.io/qt-6/qpainterpath.html
+- Farben (Abstand der Stufen, Farbe des Reglers): OKLab https://bottosson.github.io/posts/oklab/, https://www.w3.org/TR/css-color-4/#ok-lab
+- Animation der Seite: `requestAnimationFrame` https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-animationframeprovider-requestanimationframe
 
 ## Qt (Bau ab P03)
 
