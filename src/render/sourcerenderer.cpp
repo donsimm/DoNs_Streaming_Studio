@@ -50,6 +50,9 @@ SourceRenderer::SourceRenderer(QObject *parent) : QObject(parent)
     // verbunden im Fenster; der Hintergrund zeichnete nie neu, Mangel M2)
     connect(&m_chat, &ChatRenderer::changed, this, &SourceRenderer::changed);
     connect(&m_background, &BackgroundRenderer::changed, this, &SourceRenderer::changed);
+    // P17 F2: Farbfläche liest denselben Regler und meldet Glow und neue Farbstufen
+    m_colorArea.setRegler(&m_regler);
+    connect(&m_colorArea, &ColorAreaRenderer::changed, this, &SourceRenderer::changed);
 }
 
 SourceRenderer::~SourceRenderer()
