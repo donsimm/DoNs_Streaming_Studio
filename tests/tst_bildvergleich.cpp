@@ -4,6 +4,8 @@
 // Overlay das Bild der Seite in Qt WebEngine (Chromium) mit dem Zeichner des Editors (dss_render).
 // hintergrund (P16 B4): Overlay «Hintergrund» mit Bildern des Nutzers (zur Laufzeit erzeugt), fester
 // Farbton, Mitte eines Übergangs, Regler am Rand; dazu die Stopps aus C++ gegen web/hintergrund.js.
+// farbflaeche (P17 F3): Overlay «Farbfläche» (Fläche, Rahmen, Rahmen mit Glow, gedreht und gespiegelt
+// mit Glow) bei fester Phase des Lichtlaufs.
 // Masszahlen je Bereich und Quellenart nach tests/bildvergleich.h. Seite–Editor muss in jedem
 // Bereich unter der Grenze bleiben (kKindLimits je Quellenart, kKnown je Fall, siehe dort); sonst
 // scheitert der Test mit Bereich und Zahlen, Seite, Editor und Differenzbild liegen in der Ausgabe.
@@ -59,6 +61,7 @@
 #include "backgroundcolors.h"
 #include "bildvergleich.h"
 #include "chatlayout.h"
+#include "colorarea.h"
 #include "emotestub.h"
 #include "emotetestbilder.h"
 #include "coreclient.h"
@@ -159,6 +162,8 @@ const QHash<QString, Limit> kKindLimits = {
     {QStringLiteral("Chat"), {2.1, 12, 19}},  // 1.640 (ohne Schatten), 9 (mit Schatten), 14.44 % (ohne Schatten)
     // P16 B4, gemessen am 2026-12-01 mit 10 Läufen (Rückmeldung B4 an Lotse), gleiche Reserve:
     {QStringLiteral("Hintergrund"), {0.6, 9, 1}}, // 0.426 (fester Farbton), 7 (Regler am Rand), 0.00 %
+    // P17 A (F3), gemessen am 2026-12-02 mit 3 Läufen (alle gleich, Rückmeldung an Lotse), gleiche Reserve:
+    {QStringLiteral("Farbfläche"), {0.5, 15, 2}}, // 0.326 (gedreht 90° gespiegelt mit Glow), 12 (ebenda), 0.73 % (ebenda)
 };
 
 // Bekannte Werte je Fall («Overlay|Bereich»), ebenfalls aus den 30 Läufen mit derselben Reserve:
@@ -199,6 +204,7 @@ const QHash<QString, Limit> kKnown = {
     // nötig, weil «Chat» (Art) mit 12 und 19 % zu knapp für die Schrift im Einblenden ist
     {QStringLiteral("Chat oben|ganzes Overlay"), {1.8, 14, 22}},             // 1.394, 11, 17.47 %
     {QStringLiteral("Chat oben|oben, im Nachrücken"), {1.9, 14, 23}},        // 1.488, 11, 17.68 %
+    {QStringLiteral("Farbfläche|ganzes Overlay"), {0.2, 15, 2}},             // 0.068, 12, 0.33 % (P17 F3, 3 Läufe)
 };
 
 // Nur notieren (Entscheid des Nutzers 2026-11-08): HEVC spielt kein Browser ab, ohne Grenze.
@@ -226,6 +232,7 @@ struct TestOverlay
     bool chat = false;      // P16 A7: nur in chat(), mit Nachrichten vom Kern
     bool background = false; // P16 B4: nur in hintergrund(), mit Bildern des Nutzers und Abstimmung
     bool chatTop = false;    // P17 A (C2): nur in chatOben(), mit fester Uhr mitten im Nachrücken
+    bool colorArea = false;  // P17 A (F3): nur in farbflaeche(), mit fester Phase des Lichtlaufs
 };
 
 // P16 A7: Bilder des Chats. Adressen wie die echten (der Kern leitet sie mit --emote-testserver zum
@@ -1197,6 +1204,36 @@ private:
             QVERIFY2(store.updateSource(o->id, m_chatTopSource, c, &error), qPrintable(error));
             o->regions.append({QStringLiteral("oben, im Nachrücken"), QStringLiteral("Chat"), box});
         }
+
+        // P17 A (F3, Plan 5.): Farbfläche ohne Stimme (195°). Bereiche mit dem Glow bis 24 px über
+        // den Kasten (kColorAreaGlowMargin); Lage so, dass sich die Bereiche nicht überlappen.
+        {
+            create(QStringLiteral("Farbfläche"), QSize(1280, 720));
+            o->colorArea = true;
+            const int m = kColorAreaGlowMargin;
+            const auto area = [&](const QString &region, const QRect &box, ColorAreaShape shape, int border,
+                                  int radius, bool glow, int rotation = 0, bool flipH = false) {
+                const QUuid s = store.addColorAreaSource(o->id, &error);
+                place(s, box, rotation, flipH);
+                SourceChanges c;
+                c.colorAreaShape = shape;
+                c.colorAreaBorder = border;
+                c.colorAreaRadius = radius;
+                c.colorAreaGlow = glow;
+                QVERIFY2(store.updateSource(o->id, s, c, &error), qPrintable(error));
+                // Gedreht um 90°: Bereich um die Mitte mit getauschten Seiten
+                const QRect turned = rotation == 900
+                                         ? QRect(0, 0, box.height(), box.width()).translated(box.center() - QPoint(box.height() / 2, box.width() / 2))
+                                         : box;
+                o->regions.append({region, QStringLiteral("Farbfläche"), turned.adjusted(-m, -m, m, m)});
+            };
+            area(QStringLiteral("Fläche ohne Radius"), QRect(40, 40, 360, 240), ColorAreaShape::Fill, 12, 0, false);
+            area(QStringLiteral("Rahmen r 24"), QRect(480, 40, 400, 240), ColorAreaShape::Frame, 12, 24, false);
+            area(QStringLiteral("Rahmen mit Glow"), QRect(40, 380, 480, 270), ColorAreaShape::Frame, 16, 24, true);
+            // 90° gedreht und waagrecht gespiegelt: Kasten 360 x 200, gedreht 200 x 360 um die Mitte (900, 515)
+            area(QStringLiteral("Rahmen gedreht 90° gespiegelt mit Glow"), QRect(720, 415, 360, 200),
+                 ColorAreaShape::Frame, 20, 32, true, 900, true);
+        }
     }
 
     // P16 A7: Editor mit dem Chat-Stand des Kerns und fester Uhr (alle Nachrichten eingeblendet);
@@ -1511,7 +1548,7 @@ private slots:
         QTest::addColumn<int>("index");
         for (int i = 0; i < m_overlays.size(); ++i)
             if (!m_overlays.at(i).live && !m_overlays.at(i).chat && !m_overlays.at(i).background
-                && !m_overlays.at(i).chatTop)
+                && !m_overlays.at(i).chatTop && !m_overlays.at(i).colorArea)
                 QTest::newRow(qPrintable(m_overlays.at(i).name)) << i;
     }
 
@@ -2344,6 +2381,74 @@ private slots:
         qInfo("Absichtlicher Fehler %-28s | %s | %s: %s (%s) → %.1f-fach", "Nachrücken nicht gespiegelt", qPrintable(o.name),
               qPrintable(region.name), qPrintable(measureText(m)), qPrintable(limitText(*l)), times);
         save(bv::differenceImage(page, wrong, bv::edgeMask(page, wrong)), QStringLiteral("fehler-nachruecken-nicht-gespiegelt.png"));
+        QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
+                                                 + exceeded.join(QLatin1Char('\n'))));
+        QVERIFY2(times >= 2.0, qPrintable(QStringLiteral("Fehler erreicht nicht das Doppelte der Grenze: %1-fach").arg(times, 0, 'f', 1)));
+    }
+
+    // P17 A (F3, Plan 5.): Farbfläche in beiden Zeichnern gleich (K-07): Fläche ohne Radius, Rahmen
+    // r 24, Rahmen mit Glow, Rahmen 90° gedreht und gespiegelt mit Glow, ohne Stimme (195°). Der
+    // Lichtlauf steht bei fester Phase: Seite und Editor mit fester Uhr und derselben Uhr des Kerns
+    // (wie fixPhase in tst_farbflaechezeichner). Ohne OBS: die Browserquelle hat keine feste Phase.
+    // Dazu ein absichtlicher Fehler (Lichtlauf 5 % der Runde weiter) mit mindestens dem Doppelten.
+    void farbflaeche()
+    {
+        constexpr double kPhase = 0.3;
+        const qint64 coreClock = std::lround(kPhase * kOrbitMs);
+        const auto found = std::find_if(m_overlays.cbegin(), m_overlays.cend(), [](const TestOverlay &t) { return t.colorArea; });
+        QVERIFY(found != m_overlays.cend());
+        const TestOverlay &o = *found;
+        const QString url = urlOf(o.id);
+        QVERIFY(!url.isEmpty());
+
+        m_view->setGeometry(3840, 0, o.size.width(), o.size.height());
+        QSignalSpy loaded(m_view.get(), &QWebEngineView::loadFinished);
+        m_view->load(QUrl(url));
+        QVERIFY(loaded.wait(15000));
+        QVERIFY(QTest::qWaitFor([&] { return js(QStringLiteral("window.dssState ? window.dssState.applied : -1")).toInt() >= 1; }, 15000));
+        const QString fix = QStringLiteral("window.dssRegler.setClock(() => 0); window.dssRegler.setCoreClock(%1);"
+                                           " [...document.querySelectorAll('#overlay canvas')].filter(c => c.dssState && c.width > 0).length")
+                                .arg(coreClock);
+        QVERIFY2(QTest::qWaitFor([&] { return js(fix).toInt() == 4; }, 15000), "Farbflächen der Seite nicht gezeichnet");
+        QTest::qWait(300);
+        QCOMPARE(js(fix).toInt(), 4); // falls inzwischen ein Stand des Reglers kam
+        QTest::qWait(100);
+        const QImage page = grab();
+        QCOMPARE(page.size(), o.size);
+        const QString reports = js(QStringLiteral("window.dssState.reports.join(' | ')")).toString();
+        QVERIFY2(reports.isEmpty(), qPrintable(reports));
+
+        // Editor mit derselben Phase
+        m_client->requestOverlay(o.id);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->overlay(o.id).has_value(), 5000);
+        const Overlay overlay = *m_client->overlay(o.id);
+        SourceRenderer renderer;
+        renderer.setDataDir(m_client->coreHello().dataDir);
+        renderer.regler().setClock([] { return qint64(0); });
+        renderer.regler().setCoreClock(coreClock);
+        renderer.setOverlay(&overlay);
+        const QImage editor = renderOverlayImage(renderer, overlay);
+        QCOMPARE(editor.size(), o.size);
+
+        save(page, QStringLiteral("farbflaeche-seite.png"));
+        save(editor, QStringLiteral("farbflaeche-editor.png"));
+        save(bv::differenceImage(page, editor, bv::edgeMask(page, editor)), QStringLiteral("farbflaeche-differenz.png"));
+        QStringList exceeded;
+        record(QStringLiteral("Seite–Editor"), o, page, editor, &exceeded);
+        QVERIFY(m_recorder.flush());
+
+        // Absichtlicher Fehler: Lichtlauf 5 % der Runde weiter
+        renderer.regler().setCoreClock(coreClock + kOrbitMs / 20);
+        const QImage wrong = renderOverlayImage(renderer, overlay);
+        QVERIFY(!wrong.isNull());
+        const Region &region = o.regions.at(2);
+        const Limit *l = limitFor(o.name, region.name, region.kind);
+        QVERIFY2(l, qPrintable(QStringLiteral("keine Grenze für %1").arg(region.name)));
+        const bv::Measure m = bv::measure(page, wrong, bv::edgeMask(page, wrong), region.rect);
+        const double times = ratio(m, *l);
+        qInfo("Absichtlicher Fehler %-28s | %s | %s: %s (%s) → %.1f-fach", "Lichtlauf 5 % weiter", qPrintable(o.name),
+              qPrintable(region.name), qPrintable(measureText(m)), qPrintable(limitText(*l)), times);
+        save(bv::differenceImage(page, wrong, bv::edgeMask(page, wrong)), QStringLiteral("fehler-lichtlauf-weiter.png"));
         QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
                                                  + exceeded.join(QLatin1Char('\n'))));
         QVERIFY2(times >= 2.0, qPrintable(QStringLiteral("Fehler erreicht nicht das Doppelte der Grenze: %1-fach").arg(times, 0, 'f', 1)));

@@ -395,6 +395,7 @@
     ready() {
       return [...canvases].every((c) => c.dssState && c.dssState.complete);
     },
-    colors: { layerStops, layerOpacity, barStops, barColor, normalizeHue, hueDelta, easeInOutCubic, transitionHue },
+    colors: { layerStops, layerOpacity, barStops, barColor, normalizeHue, hueDelta, easeInOutCubic, transitionHue,
+              gamutMapToSrgb }, // P17 A (F3): Lichtfarbe der Farbfläche
   };
 })();
