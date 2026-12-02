@@ -195,8 +195,10 @@ const QHash<QString, Limit> kKnown = {
     {QStringLiteral("Gesamt|ganzes Overlay"), {0.8, 49, 6}},                 // 0.618, 39, 4.73 %
     {QStringLiteral("Chat|ganzes Overlay"), {2.0, 12, 18}},                  // 1.524, 9, 14.01 % (P16 A7)
     {QStringLiteral("Hintergrund|ganzes Overlay"), {0.5, 9, 1}},             // 0.341, 7, 0.00 % (P16 B4)
-    // P17 A (C2): wie «Chat|ganzes Overlay» (Plan C2: Grenze wie «Chat»), noch nicht gemessen
-    {QStringLiteral("Chat oben|ganzes Overlay"), {2.0, 12, 18}},
+    // P17 A (C2-N), gemessen am 2026-12-02 (3 Läufe, Rückmeldung an Lotse), Reserve wie oben;
+    // nötig, weil «Chat» (Art) mit 12 und 19 % zu knapp für die Schrift im Einblenden ist
+    {QStringLiteral("Chat oben|ganzes Overlay"), {1.8, 14, 22}},             // 1.394, 11, 17.47 %
+    {QStringLiteral("Chat oben|oben, im Nachrücken"), {1.9, 14, 23}},        // 1.488, 11, 17.68 %
 };
 
 // Nur notieren (Entscheid des Nutzers 2026-11-08): HEVC spielt kein Browser ab, ohne Grenze.
@@ -2296,12 +2298,15 @@ private slots:
             m.ageMs = kOlderAgeMs;
         chat.first().messages.last().ageMs = kNewestAgeMs;
 
-        // Seite fertig: drei Nachrichten, ein Emote und drei Symbole geladen, Schriften da
+        // Seite fertig: drei Nachrichten, ein Emote geladen und drei Symbole da, Schriften da.
+        // dssChat.ready() geht hier nicht (die neueste blendet absichtlich ein); dssDone haben nur
+        // die Bilder vom Kern (chat-bild/), die Symbole sind data:-Adressen ohne dssDone
         QVERIFY2(QTest::qWaitFor([&] {
             return js(QStringLiteral("(() => { const t = [...document.querySelectorAll('#overlay text')].map(x => x.textContent).join('|');"
                                      " const i = [...document.querySelectorAll('#overlay image')];"
+                                     " const e = i.filter(x => x.getAttribute('href').startsWith('chat-bild/'));"
                                      " return ['Zuschauer_Eins', 'Zweite_Person', 'Kanal Vier'].every(n => t.includes(n))"
-                                     " && i.length === 4 && i.every(x => x.dssDone)"
+                                     " && i.length === 4 && e.length === 1 && e.every(x => x.dssDone)"
                                      " && [...document.fonts].every(f => f.status === 'loaded'); })()")).toBool();
         }, 15000), "Chat oben der Seite nicht fertig");
         QTest::qWait(300);
