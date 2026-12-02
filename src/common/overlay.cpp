@@ -18,6 +18,8 @@ QString sourceKindName(SourceKind kind)
         return QStringLiteral("chat");
     case SourceKind::Background:
         return QStringLiteral("background");
+    case SourceKind::ColorArea:
+        return QStringLiteral("color_area");
     }
     return {};
 }
@@ -25,7 +27,7 @@ QString sourceKindName(SourceKind kind)
 bool sourceKindFromName(const QString &name, SourceKind *kind)
 {
     for (SourceKind k : {SourceKind::Text, SourceKind::Image, SourceKind::Video, SourceKind::Chat,
-                         SourceKind::Background}) {
+                         SourceKind::Background, SourceKind::ColorArea}) {
         if (name == sourceKindName(k)) {
             *kind = k;
             return true;
@@ -98,6 +100,50 @@ bool hueModeFromName(const QString &name, HueMode *mode)
     for (HueMode m : {HueMode::Vote, HueMode::Fixed}) {
         if (name == hueModeName(m)) {
             *mode = m;
+            return true;
+        }
+    }
+    return false;
+}
+
+QString chatNewestAtName(ChatNewestAt newestAt)
+{
+    switch (newestAt) {
+    case ChatNewestAt::Bottom:
+        return QStringLiteral("bottom");
+    case ChatNewestAt::Top:
+        return QStringLiteral("top");
+    }
+    return {};
+}
+
+bool chatNewestAtFromName(const QString &name, ChatNewestAt *newestAt)
+{
+    for (ChatNewestAt n : {ChatNewestAt::Bottom, ChatNewestAt::Top}) {
+        if (name == chatNewestAtName(n)) {
+            *newestAt = n;
+            return true;
+        }
+    }
+    return false;
+}
+
+QString colorAreaShapeName(ColorAreaShape shape)
+{
+    switch (shape) {
+    case ColorAreaShape::Frame:
+        return QStringLiteral("frame");
+    case ColorAreaShape::Fill:
+        return QStringLiteral("fill");
+    }
+    return {};
+}
+
+bool colorAreaShapeFromName(const QString &name, ColorAreaShape *shape)
+{
+    for (ColorAreaShape s : {ColorAreaShape::Frame, ColorAreaShape::Fill}) {
+        if (name == colorAreaShapeName(s)) {
+            *shape = s;
             return true;
         }
     }
@@ -224,6 +270,17 @@ QString validateBackgroundProperties(const BackgroundProperties &background)
                       kBarHeightMax, QStringLiteral(" Pixel"));
 }
 
+QString validateColorAreaProperties(const ColorAreaProperties &colorArea)
+{
+    if (const QString e = checkRange(QStringLiteral("Randbreite"), colorArea.border,
+                                     kColorAreaBorderMin, kColorAreaBorderMax,
+                                     QStringLiteral(" Pixel"));
+        !e.isEmpty())
+        return e;
+    return checkRange(QStringLiteral("Eckenrundung"), colorArea.radius, 0, kColorAreaRadiusMax,
+                      QStringLiteral(" Pixel"));
+}
+
 QString validateSource(const Source &source)
 {
     if (source.id.isNull())
@@ -253,6 +310,8 @@ QString validateSource(const Source &source)
         return validateChatProperties(source.chat);
     case SourceKind::Background:
         return validateBackgroundProperties(source.background);
+    case SourceKind::ColorArea:
+        return validateColorAreaProperties(source.colorArea);
     }
     return QStringLiteral("Unbekannte Art der Quelle.");
 }
@@ -518,6 +577,7 @@ QStringList sourceMediaReferences(const Source &source)
             return {source.chat.fontFile};
         return {source.chat.fontFile, source.chat.nameFontFile};
     case SourceKind::Background:
+    case SourceKind::ColorArea:
         return {};
     }
     return {};
@@ -530,6 +590,15 @@ QRect chatSourceDefaultRect(int overlayWidth, int overlayHeight)
                      kChatDefaultWidth, kChatDefaultHeight);
     const int width = std::max(kSourceMinSize, overlayWidth / 2);
     return QRect(overlayWidth - width, 0, width, overlayHeight);
+}
+
+QRect colorAreaSourceDefaultRect(int overlayWidth, int overlayHeight)
+{
+    if (overlayWidth >= kColorAreaDefaultWidth && overlayHeight >= kColorAreaDefaultHeight)
+        return QRect((overlayWidth - kColorAreaDefaultWidth) / 2,
+                     (overlayHeight - kColorAreaDefaultHeight) / 2, kColorAreaDefaultWidth,
+                     kColorAreaDefaultHeight);
+    return QRect(0, 0, overlayWidth, overlayHeight);
 }
 
 } // namespace dss

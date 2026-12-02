@@ -1,0 +1,55 @@
+{
+    "address": "format-sieben",
+    "format_version": 7,
+    "height": 1080,
+    "id": "e2c7a5f8-6b19-4d3e-9a40-7f1c3b8d25e6",
+    "name": "Format sieben",
+    "output": true,
+    "sources": [
+        {
+            "color_area": {
+                "border": 20,
+                "glow": true,
+                "radius": 0,
+                "shape": "frame"
+            },
+            "flip_horizontal": false,
+            "flip_vertical": false,
+            "height": 400,
+            "id": "7b3d9e15-2a6c-4f80-b4e7-c19a05d62f38",
+            "kind": "color_area",
+            "name": "Rahmen Kamera",
+            "rotation": 0,
+            "visible": true,
+            "width": 680,
+            "x": 40,
+            "y": 640
+        },
+        {
+            "chat": {
+                "fade_after_s": 120,
+                "font_file": "media/57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e.ttf",
+                "font_size": 24,
+                "max_messages": 8,
+                "name_font_file": "media/57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e.ttf",
+                "newest_at": "top",
+                "platform_icon": true,
+                "platforms": "both",
+                "shadow": false,
+                "text_color": "#F4F4F5FF"
+            },
+            "flip_horizontal": false,
+            "flip_vertical": false,
+            "height": 640,
+            "id": "4f81c2a7-9d35-4b6e-80fa-2e7b6d19c053",
+            "kind": "chat",
+            "name": "Chat",
+            "rotation": 0,
+            "visible": true,
+            "width": 520,
+            "x": 1400,
+            "y": 40
+        }
+    ],
+    "width": 1920
+}

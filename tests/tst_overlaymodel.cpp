@@ -365,7 +365,7 @@ private slots:
         QVERIFY2(parseOverlay(serializeOverlay(original), &loaded, &error), qPrintable(error));
         QCOMPARE(loaded, original);
         QCOMPARE(loaded.sources[1].loop, true);
-        QCOMPARE(overlayToJson(original).value(QStringLiteral("format_version")).toInt(), 6); // seit P16
+        QCOMPARE(overlayToJson(original).value(QStringLiteral("format_version")).toInt(), 7); // seit P17
     }
 
     // P16 G1 (Plan Abschnitt 2): Arten chat und background, Format 6. Standardwerte, Felder in
@@ -416,7 +416,7 @@ private slots:
         original.sources.append(chat);
 
         const QJsonObject o = overlayToJson(original);
-        QCOMPARE(o.value(QStringLiteral("format_version")).toInt(), 6);
+        QCOMPARE(o.value(QStringLiteral("format_version")).toInt(), 7);
         const QJsonArray sources = o.value(QStringLiteral("sources")).toArray();
         const QJsonObject b = sources.at(0).toObject();
         QCOMPARE(b.value(QStringLiteral("kind")), QJsonValue(QStringLiteral("background")));
@@ -436,7 +436,8 @@ private slots:
                               {QStringLiteral("fade_after_s"), 0},
                               {QStringLiteral("text_color"), QStringLiteral("#F4F4F5FF")},
                               {QStringLiteral("shadow"), false},
-                              {QStringLiteral("platform_icon"), true}}));
+                              {QStringLiteral("platform_icon"), true},
+                              {QStringLiteral("newest_at"), QStringLiteral("bottom")}}));
         Overlay loaded;
         QString error;
         QVERIFY2(parseOverlay(QJsonDocument(o).toJson(), &loaded, &error), qPrintable(error));
@@ -528,6 +529,140 @@ private slots:
         }
     }
 
+    // P17 G1 (Plan Abschnitt 2): Feld chat.newest_at und Art color_area, Format 7. Standardwerte,
+    // Felder in der Datei, Grenzen, Version 6 kennt beides nicht.
+    void newestAtAndColorArea()
+    {
+        // Standardwerte beim Hinzufügen
+        QCOMPARE(ChatProperties().newestAt, ChatNewestAt::Bottom);
+        const ColorAreaProperties areaDefaults;
+        QCOMPARE(areaDefaults.shape, ColorAreaShape::Frame);
+        QCOMPARE(areaDefaults.border, 12);
+        QCOMPARE(areaDefaults.radius, 16);
+        QCOMPARE(areaDefaults.glow, false);
+        // Kasten beim Hinzufügen: 664 × 384 mittig, sonst das ganze Overlay
+        QCOMPARE(colorAreaSourceDefaultRect(1920, 1080), QRect(628, 348, 664, 384));
+        QCOMPARE(colorAreaSourceDefaultRect(1281, 721), QRect(308, 168, 664, 384));
+        QCOMPARE(colorAreaSourceDefaultRect(664, 384), QRect(0, 0, 664, 384));
+        QCOMPARE(colorAreaSourceDefaultRect(663, 1080), QRect(0, 0, 663, 1080));
+        QCOMPARE(colorAreaSourceDefaultRect(1920, 383), QRect(0, 0, 1920, 383));
+
+        Overlay original = makeOverlay();
+        Source area;
+        area.id = QUuid::createUuid();
+        area.kind = SourceKind::ColorArea;
+        area.name = QStringLiteral("Farbfläche");
+        area.x = 628;
+        area.y = 348;
+        area.width = 664;
+        area.height = 384;
+        area.colorArea.shape = ColorAreaShape::Fill;
+        area.colorArea.radius = 0;
+        area.colorArea.glow = true;
+        Source chat;
+        chat.id = QUuid::createUuid();
+        chat.kind = SourceKind::Chat;
+        chat.name = QStringLiteral("Chat");
+        chat.width = 520;
+        chat.height = 640;
+        chat.chat.fontFile = kMediaTtf;
+        chat.chat.nameFontFile = kMediaTtf;
+        chat.chat.newestAt = ChatNewestAt::Top;
+        original.sources.append(area);
+        original.sources.append(chat);
+
+        const QJsonObject o = overlayToJson(original);
+        QCOMPARE(o.value(QStringLiteral("format_version")).toInt(), 7);
+        const QJsonArray sources = o.value(QStringLiteral("sources")).toArray();
+        const QJsonObject a = sources.at(3).toObject();
+        QCOMPARE(a.value(QStringLiteral("kind")), QJsonValue(QStringLiteral("color_area")));
+        QCOMPARE(a.value(QStringLiteral("color_area")).toObject(),
+                 (QJsonObject{{QStringLiteral("shape"), QStringLiteral("fill")},
+                              {QStringLiteral("border"), 12}, {QStringLiteral("radius"), 0},
+                              {QStringLiteral("glow"), true}}));
+        QCOMPARE(sources.at(4).toObject().value(QStringLiteral("chat")).toObject()
+                     .value(QStringLiteral("newest_at")),
+                 QJsonValue(QStringLiteral("top")));
+        Overlay loaded;
+        QString error;
+        QVERIFY2(parseOverlay(QJsonDocument(o).toJson(), &loaded, &error), qPrintable(error));
+        QCOMPARE(loaded, original);
+        QVERIFY(sourceMediaReferences(loaded.sources[3]).isEmpty());
+        QVERIFY(!originalSize(loaded.sources[3], {{QString(), QSize(10, 10)}}).has_value());
+
+        const auto parsed = [&](int index, const QString &kindKey, const QString &key,
+                                const QJsonValue &value) {
+            QJsonObject changed = o;
+            setInKind(changed, index, kindKey, key, value);
+            Overlay result;
+            QString e;
+            return parseOverlay(QJsonDocument(changed).toJson(), &result, &e) ? QString() : e;
+        };
+        const QString kArea = QStringLiteral("color_area");
+        const QString kChat = QStringLiteral("chat");
+        struct Range
+        {
+            QString key;
+            int min;
+            int max;
+        };
+        for (const Range &r : {Range{QStringLiteral("border"), 1, 500},
+                               Range{QStringLiteral("radius"), 0, 2000}}) {
+            QVERIFY2(parsed(3, kArea, r.key, r.min).isEmpty(), qPrintable(r.key));
+            QVERIFY2(parsed(3, kArea, r.key, r.max).isEmpty(), qPrintable(r.key));
+            for (int wrong : {r.min - 1, r.max + 1}) {
+                const QString e = parsed(3, kArea, r.key, wrong);
+                QVERIFY2(e.contains(QStringLiteral("sources[3].color_area»"))
+                             && e.contains(QStringLiteral(" %1 ungültig").arg(wrong)),
+                         qPrintable(e));
+            }
+            QVERIFY(parsed(3, kArea, r.key, 1.5).contains(QStringLiteral("ganze Zahl")));
+            QVERIFY(parsed(3, kArea, r.key, QJsonValue::Undefined)
+                        .contains(QStringLiteral("sources[3].color_area.%1»: fehlt").arg(r.key)));
+        }
+        QVERIFY(parsed(3, kArea, QStringLiteral("shape"), QStringLiteral("frame")).isEmpty());
+        QVERIFY(parsed(3, kArea, QStringLiteral("shape"), QStringLiteral("ring"))
+                    .contains(QStringLiteral("«sources[3].color_area.shape»: unbekannt «ring»")));
+        QVERIFY(parsed(3, kArea, QStringLiteral("glow"), 1).contains(QStringLiteral("muss true oder false")));
+        QVERIFY(parsed(3, kArea, QStringLiteral("glow"), QJsonValue::Undefined)
+                    .contains(QStringLiteral("«sources[3].color_area.glow»: fehlt")));
+        QVERIFY(parsed(3, kArea, QStringLiteral("color"), QStringLiteral("#FFFFFFFF"))
+                    .contains(QStringLiteral("«sources[3].color_area.color»: unbekanntes Feld")));
+        QVERIFY(parsed(4, kChat, QStringLiteral("newest_at"), QStringLiteral("bottom")).isEmpty());
+        QVERIFY(parsed(4, kChat, QStringLiteral("newest_at"), QStringLiteral("left"))
+                    .contains(QStringLiteral("«sources[4].chat.newest_at»: unbekannt «left»")));
+        QVERIFY(parsed(4, kChat, QStringLiteral("newest_at"), QJsonValue::Undefined)
+                    .contains(QStringLiteral("«sources[4].chat.newest_at»: fehlt")));
+
+        // Video-Felder gibt es bei der neuen Art nicht.
+        SourceChanges loop;
+        loop.loop = true;
+        QVERIFY(updateSource(&loaded, loaded.sources[3].id, loop).contains(QStringLiteral("Wiederholen")));
+
+        // Version 6 kennt color_area nicht und newest_at nicht.
+        QJsonObject v6 = o;
+        QJsonArray s = v6.value(QStringLiteral("sources")).toArray();
+        v6.insert(QStringLiteral("sources"), QJsonArray{s.at(3)});
+        v6.insert(QStringLiteral("format_version"), 6);
+        QVERIFY(!parseOverlay(QJsonDocument(v6).toJson(), &loaded, &error));
+        QVERIFY2(error.contains(QStringLiteral(
+                     "unbekannte Art «color_area», erlaubt sind text, image, video, chat, background")),
+                 qPrintable(error));
+        v6.insert(QStringLiteral("sources"), QJsonArray{s.at(4)});
+        QVERIFY(!parseOverlay(QJsonDocument(v6).toJson(), &loaded, &error));
+        QVERIFY2(error.contains(QStringLiteral("«sources[0].chat.newest_at»: unbekanntes Feld")),
+                 qPrintable(error));
+        // Ohne newest_at liest Version 6 den Chat mit «unten» und schreibt Version 7.
+        setInKind(v6, 0, kChat, QStringLiteral("newest_at"), QJsonValue::Undefined);
+        QVERIFY2(parseOverlay(QJsonDocument(v6).toJson(), &loaded, &error), qPrintable(error));
+        QCOMPARE(loaded.sources[0].chat.newestAt, ChatNewestAt::Bottom);
+        const QJsonObject saved = overlayToJson(loaded);
+        QCOMPARE(saved.value(QStringLiteral("format_version")).toInt(), 7);
+        QCOMPARE(saved.value(QStringLiteral("sources")).toArray().at(0).toObject()
+                     .value(QStringLiteral("chat")).toObject().value(QStringLiteral("newest_at")),
+                 QJsonValue(QStringLiteral("bottom")));
+    }
+
     // P12b b5 (Antwort 3 des Nutzers): Lautstärke und Stumm je Videoquelle, Format 5.
     void volumeFields()
     {
@@ -537,7 +672,7 @@ private slots:
         original.sources[1].volume = 0;
         original.sources[1].muted = true;
         const QJsonObject o = overlayToJson(original);
-        QCOMPARE(o.value(QStringLiteral("format_version")).toInt(), 6);
+        QCOMPARE(o.value(QStringLiteral("format_version")).toInt(), 7);
         const QJsonArray sources = o.value(QStringLiteral("sources")).toArray();
         const QJsonObject video = sources.at(1).toObject().value(QStringLiteral("video")).toObject();
         QCOMPARE(video.value(QStringLiteral("volume")), QJsonValue(0));
@@ -624,7 +759,7 @@ private slots:
         QCOMPARE(original.output, true); // neue Overlays: Ausgabe ein
         original.output = false;
         const QJsonObject o = overlayToJson(original);
-        QCOMPARE(o.value(QStringLiteral("format_version")).toInt(), 6);
+        QCOMPARE(o.value(QStringLiteral("format_version")).toInt(), 7);
         QCOMPARE(o.value(QStringLiteral("output")), QJsonValue(false));
         Overlay loaded;
         QString error;
@@ -743,7 +878,7 @@ private slots:
         original.sources[1].flipHorizontal = true;
         original.sources[1].flipVertical = true;
         const QJsonObject o = overlayToJson(original);
-        QCOMPARE(o.value(QStringLiteral("format_version")).toInt(), 6);
+        QCOMPARE(o.value(QStringLiteral("format_version")).toInt(), 7);
         const QJsonObject first = o.value(QStringLiteral("sources")).toArray().at(0).toObject();
         QCOMPARE(first.value(QStringLiteral("flip_horizontal")), QJsonValue(true));
         QCOMPARE(first.value(QStringLiteral("flip_vertical")), QJsonValue(false));
@@ -787,8 +922,8 @@ private slots:
         removeVolumeFields(v2flip);
         QVERIFY(!parseOverlay(QJsonDocument(v2flip).toJson(), &loaded, &error));
         QVERIFY2(error.contains(QStringLiteral("flip_")), qPrintable(error));
-        // Gespeichert wird die neueste Version (6, P16) mit beiden Feldern.
-        QCOMPARE(overlayToJson(loaded).value(QStringLiteral("format_version")).toInt(), 6);
+        // Gespeichert wird die neueste Version (7, P17) mit beiden Feldern.
+        QCOMPARE(overlayToJson(loaded).value(QStringLiteral("format_version")).toInt(), 7);
 
         // Ändern über SourceChanges, auch bei Text; Breite und Höhe bleiben positiv.
         Overlay edited = makeOverlay();
@@ -831,7 +966,7 @@ private slots:
         QTest::newRow("Kommazahl") << 4 << QStringLiteral("sources[0].x");
         QTest::newRow("unbekanntes Feld") << 5 << QStringLiteral("unbekanntes Feld");
         QTest::newRow("fehlendes Feld") << 6 << QStringLiteral("«width»: fehlt");
-        QTest::newRow("format_version 7") << 7 << QStringLiteral("neuer");
+        QTest::newRow("format_version 8") << 7 << QStringLiteral("neuer");
         QTest::newRow("format_version 0") << 8 << QStringLiteral("unbekannt");
         QTest::newRow("format_version fehlt") << 9 << QStringLiteral("format_version");
         QTest::newRow("Ausrichtung") << 10 << QStringLiteral("justify");
@@ -858,7 +993,7 @@ private slots:
             case 4: setInSource(o, 0, QStringLiteral("x"), 1.5); break;
             case 5: o.insert(QStringLiteral("token"), QStringLiteral("x")); break;
             case 6: o.remove(QStringLiteral("width")); break;
-            case 7: o.insert(QStringLiteral("format_version"), 7); break;
+            case 7: o.insert(QStringLiteral("format_version"), 8); break;
             case 8: o.insert(QStringLiteral("format_version"), 0); break;
             case 9: o.remove(QStringLiteral("format_version")); break;
             case 10: setInText(o, QStringLiteral("align"), QStringLiteral("justify")); break;

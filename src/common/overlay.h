@@ -40,14 +40,24 @@ inline constexpr int kSaturationMax = 200; // Prozent
 inline constexpr int kGlowMax = 100;       // Prozent
 inline constexpr int kBarHeightMin = 4;
 inline constexpr int kBarHeightMax = 100;
+// Art "color_area" (P17, Plan Abschnitt 2)
+inline constexpr int kColorAreaBorderMin = 1;
+inline constexpr int kColorAreaBorderMax = 500;
+inline constexpr int kColorAreaRadiusMax = 2000;
+// Kasten beim Hinzufügen (P17, Entscheid Lotse 9): innen 640 x 360 bei Rand 12
+inline constexpr int kColorAreaDefaultWidth = 664;
+inline constexpr int kColorAreaDefaultHeight = 384;
 
-enum class SourceKind { Text, Image, Video, Chat, Background };
+enum class SourceKind { Text, Image, Video, Chat, Background, ColorArea };
 enum class TextAlign { Left, Center, Right };
 enum class ChatPlatforms { Twitch, YouTube, Both };
 enum class HueMode { Vote, Fixed };
+enum class ChatNewestAt { Bottom, Top };
+enum class ColorAreaShape { Frame, Fill };
 
-// Namen wie in der Datei: "text", "image", "video", "chat", "background" bzw. "left", "center",
-// "right" bzw. "twitch", "youtube", "both" bzw. "vote", "fixed"
+// Namen wie in der Datei: "text", "image", "video", "chat", "background", "color_area" bzw.
+// "left", "center", "right" bzw. "twitch", "youtube", "both" bzw. "vote", "fixed" bzw. "bottom",
+// "top" bzw. "frame", "fill"
 QString sourceKindName(SourceKind kind);
 bool sourceKindFromName(const QString &name, SourceKind *kind);
 QString textAlignName(TextAlign align);
@@ -56,6 +66,10 @@ QString chatPlatformsName(ChatPlatforms platforms);
 bool chatPlatformsFromName(const QString &name, ChatPlatforms *platforms);
 QString hueModeName(HueMode mode);
 bool hueModeFromName(const QString &name, HueMode *mode);
+QString chatNewestAtName(ChatNewestAt newestAt);
+bool chatNewestAtFromName(const QString &name, ChatNewestAt *newestAt);
+QString colorAreaShapeName(ColorAreaShape shape);
+bool colorAreaShapeFromName(const QString &name, ColorAreaShape *shape);
 
 // Eigenschaften der Art "text" (TX-01 bis TX-05)
 struct TextProperties
@@ -85,6 +99,9 @@ struct ChatProperties
     QString textColor = QStringLiteral("#F4F4F5FF"); // #RRGGBBAA
     bool shadow = true;
     bool platformIcon = true;
+    // Wo neue Nachrichten erscheinen (P17): unten (ältere wandern nach oben, wie bis Format 6)
+    // oder oben (ältere wandern nach unten). Format 6 und älter: unten.
+    ChatNewestAt newestAt = ChatNewestAt::Bottom;
 
     bool operator==(const ChatProperties &) const = default;
 };
@@ -100,6 +117,19 @@ struct BackgroundProperties
     int barHeight = 12;   // Pixel, 4 bis 100
 
     bool operator==(const BackgroundProperties &) const = default;
+};
+
+// Eigenschaften der Art "color_area" (P17, Plan Abschnitt 2). Die Werte sind die Standardwerte
+// beim Hinzufügen. Keine Farbe im Format: Die Farbe kommt immer vom Regler.
+struct ColorAreaProperties
+{
+    ColorAreaShape shape = ColorAreaShape::Frame; // Rahmen (innen durchsichtig) oder volle Fläche
+    int border = 12;  // Randbreite in Pixeln, 1 bis 500; nur bei Frame wirksam, bleibt bei Fill
+    int radius = 16;  // Radius der äusseren Ecke in Pixeln, 0 bis 2000; wirksam höchstens die
+                      // halbe kürzere Seite
+    bool glow = false; // Glow mit Lichtlauf
+
+    bool operator==(const ColorAreaProperties &) const = default;
 };
 
 struct Source
@@ -121,6 +151,7 @@ struct Source
     TextProperties text; // nur bei SourceKind::Text
     ChatProperties chat;             // nur bei SourceKind::Chat (P16)
     BackgroundProperties background; // nur bei SourceKind::Background (P16)
+    ColorAreaProperties colorArea;   // nur bei SourceKind::ColorArea (P17)
     QString file;       // nur bei Image und Video: Verweis "media/<sha256>.<endung>"
     bool loop = false;   // nur bei Video: am Ende wieder von vorne, Standard nicht wiederholen
     // Nur bei Video (P09, Entscheid 9): am Ende das letzte Bild stehen lassen. Ohne beides wird
@@ -160,6 +191,7 @@ QString validateColor(const QString &color);
 QString validateTextProperties(const TextProperties &text);
 QString validateChatProperties(const ChatProperties &chat);
 QString validateBackgroundProperties(const BackgroundProperties &background);
+QString validateColorAreaProperties(const ColorAreaProperties &colorArea);
 QString validateSource(const Source &source);
 // Prüft das ganze Overlay einschliesslich aller Quellen und eindeutiger Kennungen.
 QString validateOverlay(const Overlay &overlay);
@@ -234,12 +266,12 @@ QString rotationDisplay(int tenthDegrees);
 // die Datei angezeigt wird (Bild mit EXIF-Ausrichtung). Liest der Kern und schickt sie mit dem
 // Overlay mit (docs/08-kern-schnittstelle.md); nicht Teil der Overlay-Datei.
 using MediaSizes = QHash<QString, QSize>;
-// Originalgrösse einer Quelle: Bild und Video aus sizes, Text, Chat, Hintergrund und unbekannte
-// Dateien nullopt.
+// Originalgrösse einer Quelle: Bild und Video aus sizes, Text, Chat, Hintergrund, Farbfläche und
+// unbekannte Dateien nullopt.
 std::optional<QSize> originalSize(const Source &source, const MediaSizes &sizes);
 
 // Dateien in media/, auf die eine Quelle verweist (P16): Text die Schrift, Bild und Video die
-// Datei, Chat beide Schriften (ohne doppelte), Hintergrund keine.
+// Datei, Chat beide Schriften (ohne doppelte), Hintergrund und Farbfläche keine.
 QStringList sourceMediaReferences(const Source &source);
 
 // Standardlage eines neuen Chats (P16, Plan Abschnitt 2): rechts unten 520 × 640; ist das Overlay
@@ -247,5 +279,9 @@ QStringList sourceMediaReferences(const Source &source);
 inline constexpr int kChatDefaultWidth = 520;
 inline constexpr int kChatDefaultHeight = 640;
 QRect chatSourceDefaultRect(int overlayWidth, int overlayHeight);
+
+// Standardlage einer neuen Farbfläche (P17, Plan Abschnitt 2): 664 × 384 mittig; ist das Overlay
+// schmaler oder niedriger, die Grösse des Overlays bei 0, 0.
+QRect colorAreaSourceDefaultRect(int overlayWidth, int overlayHeight);
 
 } // namespace dss

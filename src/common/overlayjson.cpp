@@ -68,7 +68,8 @@ QJsonObject sourceToJson(const Source &source)
                              {QStringLiteral("fade_after_s"), c.fadeAfterS},
                              {QStringLiteral("text_color"), c.textColor},
                              {QStringLiteral("shadow"), c.shadow},
-                             {QStringLiteral("platform_icon"), c.platformIcon}});
+                             {QStringLiteral("platform_icon"), c.platformIcon},
+                             {QStringLiteral("newest_at"), chatNewestAtName(c.newestAt)}});
         break;
     }
     case SourceKind::Background: {
@@ -80,6 +81,15 @@ QJsonObject sourceToJson(const Source &source)
                              {QStringLiteral("glow"), b.glow},
                              {QStringLiteral("bar"), b.bar},
                              {QStringLiteral("bar_height"), b.barHeight}});
+        break;
+    }
+    case SourceKind::ColorArea: {
+        const ColorAreaProperties &a = source.colorArea;
+        o.insert(QStringLiteral("color_area"),
+                 QJsonObject{{QStringLiteral("shape"), colorAreaShapeName(a.shape)},
+                             {QStringLiteral("border"), a.border},
+                             {QStringLiteral("radius"), a.radius},
+                             {QStringLiteral("glow"), a.glow}});
         break;
     }
     }
@@ -208,14 +218,18 @@ bool sourceFromJson(const QJsonObject &object, const QString &path, int version,
     const QString kindName = r.string(QStringLiteral("kind"));
     if (!r.ok())
         return false;
-    // chat und background gibt es erst ab Version 6 (P16); vorher sind sie unbekannt.
+    // chat und background gibt es erst ab Version 6 (P16), color_area erst ab Version 7 (P17);
+    // vorher sind sie unbekannt.
     if (!sourceKindFromName(kindName, &source->kind)
         || (version < 6
-            && (source->kind == SourceKind::Chat || source->kind == SourceKind::Background))) {
+            && (source->kind == SourceKind::Chat || source->kind == SourceKind::Background))
+        || (version < 7 && source->kind == SourceKind::ColorArea)) {
         r.fail(QStringLiteral("kind"),
                QStringLiteral("unbekannte Art «%1», erlaubt sind %2")
-                   .arg(kindName, version >= 6 ? QStringLiteral("text, image, video, chat, background")
-                                               : QStringLiteral("text, image, video")));
+                   .arg(kindName,
+                        version >= 7   ? QStringLiteral("text, image, video, chat, background, color_area")
+                        : version >= 6 ? QStringLiteral("text, image, video, chat, background")
+                                       : QStringLiteral("text, image, video")));
         return false;
     }
     const QString kindKey = sourceKindName(source->kind);
@@ -288,11 +302,14 @@ bool sourceFromJson(const QJsonObject &object, const QString &path, int version,
             p.check(QStringLiteral("file"), validateMediaReference(source->file));
     } else if (source->kind == SourceKind::Chat) {
         ChatProperties &c = source->chat;
-        p.allowOnly({QStringLiteral("platforms"), QStringLiteral("font_file"),
-                     QStringLiteral("name_font_file"), QStringLiteral("font_size"),
-                     QStringLiteral("max_messages"), QStringLiteral("fade_after_s"),
-                     QStringLiteral("text_color"), QStringLiteral("shadow"),
-                     QStringLiteral("platform_icon")});
+        QStringList chatKeys{QStringLiteral("platforms"), QStringLiteral("font_file"),
+                             QStringLiteral("name_font_file"), QStringLiteral("font_size"),
+                             QStringLiteral("max_messages"), QStringLiteral("fade_after_s"),
+                             QStringLiteral("text_color"), QStringLiteral("shadow"),
+                             QStringLiteral("platform_icon")};
+        if (version >= 7)
+            chatKeys << QStringLiteral("newest_at");
+        p.allowOnly(chatKeys);
         const QString platforms = p.string(QStringLiteral("platforms"));
         if (p.ok() && !chatPlatformsFromName(platforms, &c.platforms))
             p.fail(QStringLiteral("platforms"),
@@ -305,6 +322,13 @@ bool sourceFromJson(const QJsonObject &object, const QString &path, int version,
         c.textColor = p.string(QStringLiteral("text_color"));
         c.shadow = p.boolean(QStringLiteral("shadow"));
         c.platformIcon = p.boolean(QStringLiteral("platform_icon"));
+        // newest_at gibt es erst ab Version 7 (P17); vorher gilt bottom.
+        if (version >= 7) {
+            const QString newestAt = p.string(QStringLiteral("newest_at"));
+            if (p.ok() && !chatNewestAtFromName(newestAt, &c.newestAt))
+                p.fail(QStringLiteral("newest_at"),
+                       QStringLiteral("unbekannt «%1», erlaubt sind bottom, top").arg(newestAt));
+        }
         if (p.ok())
             p.check(QString(), validateChatProperties(c));
     } else if (source->kind == SourceKind::Background) {
@@ -322,6 +346,19 @@ bool sourceFromJson(const QJsonObject &object, const QString &path, int version,
         b.barHeight = p.integer(QStringLiteral("bar_height"));
         if (p.ok())
             p.check(QString(), validateBackgroundProperties(b));
+    } else if (source->kind == SourceKind::ColorArea) {
+        ColorAreaProperties &a = source->colorArea;
+        p.allowOnly({QStringLiteral("shape"), QStringLiteral("border"), QStringLiteral("radius"),
+                     QStringLiteral("glow")});
+        const QString shape = p.string(QStringLiteral("shape"));
+        if (p.ok() && !colorAreaShapeFromName(shape, &a.shape))
+            p.fail(QStringLiteral("shape"),
+                   QStringLiteral("unbekannt «%1», erlaubt sind frame, fill").arg(shape));
+        a.border = p.integer(QStringLiteral("border"));
+        a.radius = p.integer(QStringLiteral("radius"));
+        a.glow = p.boolean(QStringLiteral("glow"));
+        if (p.ok())
+            p.check(QString(), validateColorAreaProperties(a));
     } else {
         p.allowOnly({QStringLiteral("file")});
         source->file = p.string(QStringLiteral("file"));
