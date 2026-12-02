@@ -1056,6 +1056,65 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 3000);
     }
 
+    // P17 F4: Seite «Farbfläche» (Checkliste Quellen): Werte aus der Quelle, Änderungen gehen an
+    // den Kern, «Randbreite» grau bei «Fläche», «Jetzt» aus color_vote.
+    void colorAreaProperties()
+    {
+        if (!DSS_APP_EDITING)
+            QSKIP("Schalter DSS_APP_EDITING ist aus");
+        selectOverlayNamed(QStringLiteral("Test Szene"));
+        auto *list = child<SourceList>("sourceList");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 3000);
+        child<QToolButton>("sourceAdd")->menu()->actions().at(5)->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 4, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(list->currentRow(), 0, 3000);
+        QCOMPARE(sourceAtRow(0).kind, SourceKind::ColorArea);
+        QTRY_COMPARE_WITH_TIMEOUT(child<QStackedWidget>("propertyPages")->currentIndex(), 6, 3000);
+
+        auto *shape = child<QComboBox>("colorAreaShape");
+        auto *border = child<QSpinBox>("colorAreaBorder");
+        auto *radius = child<QSpinBox>("colorAreaRadius");
+        auto *glow = child<QCheckBox>("colorAreaGlow");
+        auto *now = child<QLabel>("colorAreaNow");
+        QTRY_VERIFY_WITH_TIMEOUT(shape->isEnabled() && border->isEnabled(), 3000);
+        // Einträge und Standardwerte (Plan P17, Abschnitt 2)
+        QCOMPARE(shape->count(), 2);
+        QCOMPARE(shape->itemText(0), QStringLiteral("Rahmen"));
+        QCOMPARE(shape->itemText(1), QStringLiteral("Fläche"));
+        QCOMPARE(shape->currentData().toInt(), int(ColorAreaShape::Frame));
+        QCOMPARE(border->value(), 12);
+        QCOMPARE(border->minimum(), 1);
+        QCOMPARE(border->maximum(), 500);
+        QCOMPARE(border->suffix(), QStringLiteral(" px"));
+        QCOMPARE(radius->value(), 16);
+        QCOMPARE(radius->minimum(), 0);
+        QCOMPARE(radius->maximum(), 2000);
+        QCOMPARE(glow->text(), QStringLiteral("Glow (läuft um den Rahmen)"));
+        QVERIFY(!glow->isChecked());
+        QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
+
+        // Änderungen gehen an den Kern
+        border->setValue(20);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).colorArea.border, 20, 3000);
+        radius->setValue(0);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).colorArea.radius, 0, 3000);
+        glow->click();
+        QTRY_VERIFY_WITH_TIMEOUT(sourceAtRow(0).colorArea.glow, 3000);
+        choose(shape, shape->findData(int(ColorAreaShape::Fill)));
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(0).colorArea.shape, ColorAreaShape::Fill, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!border->isEnabled(), 3000);
+        QVERIFY(radius->isEnabled() && glow->isEnabled());
+        QCOMPARE(sourceAtRow(0).colorArea.border, 20); // bleibt bei «Fläche» gespeichert
+        choose(shape, shape->findData(int(ColorAreaShape::Frame)));
+        QTRY_VERIFY_WITH_TIMEOUT(sourceAtRow(0).colorArea.shape == ColorAreaShape::Frame && border->isEnabled(), 3000);
+        QCOMPARE(border->value(), 20);
+
+        // Wieder entfernen, damit die übrigen Prüfungen die drei Quellen vorfinden
+        answerDialog([](QWidget *dialog) { clickButton(dialog, QStringLiteral("Entfernen")); });
+        child<QToolButton>("sourceRemove")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 3000);
+    }
+
     void sourceSelectionFollowsMark()
     {
         // P10b: Gewählt ist die markierte Zeile, nicht die aktuelle. In 6 von 50 Läufen war nach

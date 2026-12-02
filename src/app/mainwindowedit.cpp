@@ -221,6 +221,11 @@ void MainWindow::connectEditing()
                           [this](const dss::SourceChanges &c, const QString &field) {
                               updateSelectedSource(c, field);
                           });
+    // P17 F4: Seite «Farbfläche»; «Jetzt» folgt color_vote (Verbindung darunter).
+    connectColorAreaPage(d.colorArea, this,
+                         [this](const dss::SourceChanges &c, const QString &field) {
+                             updateSelectedSource(c, field);
+                         });
     connect(m_client, &dss::CoreClient::colorVoteChanged, this, &MainWindow::refreshProperties);
     connect(m_client, &dss::CoreClient::backgroundFilesChanged, this, &MainWindow::refreshProperties);
 

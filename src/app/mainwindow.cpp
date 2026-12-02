@@ -1682,6 +1682,11 @@ void MainWindow::refreshProperties()
                                                    m_client->isConnected(),
                                                    dss::userBackgroundDir()));
     }
+    if (source && source->kind == dss::SourceKind::ColorArea) { // P17 F4
+        showColorAreaSource(d.colorArea, source->colorArea, pending);
+        showColorAreaView(d.colorArea, dss::colorAreaPageView(source->colorArea, m_client->colorVote(),
+                                                              m_client->isConnected()));
+    }
     refreshActions();
 }
 
@@ -1742,6 +1747,9 @@ void MainWindow::refreshActions()
     enableBackgroundPage(d.background, edit && source,
                          source && dss::backgroundPageView(source->background, {}, {}, false, {})
                                        .barHeightEnabled);
+    // P17 F4: «Randbreite» ist bei «Fläche» ausgegraut.
+    enableColorAreaPage(d.colorArea, edit && source,
+                        source && dss::colorAreaPageView(source->colorArea, {}, false).borderEnabled);
     m_controlDock.overlayWidth->setEnabled(edit && overlay);
     m_controlDock.overlayHeight->setEnabled(edit && overlay);
 #if DSS_APP_BROWSER_SOURCE

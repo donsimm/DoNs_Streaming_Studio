@@ -55,6 +55,7 @@ add_library(dss_common STATIC
   backgroundview.h backgroundview.cpp # P16 B7: Ansicht der Seite «Hintergrund» im Dock
   reglerstate.h reglerstate.cpp # P17 G3: gemeinsame Rechnung des Reglers für die Zeichner
   colorarea.h colorarea.cpp # P17 F1: Geometrie der Farbfläche (Umriss, Randlinie, Lichtlauf)
+  colorareaview.h colorareaview.cpp # P17 F4: Ansicht der Seite «Farbfläche» im Dock
 )
 # P14 f2: Platzhalterbild des Overlays «Chat-Bot», beim Bau von dss-platzhalterbild gezeichnet (Qt
 # Gui nur in diesem Werkzeug, dss_common bleibt ohne) und als Qt-Ressource

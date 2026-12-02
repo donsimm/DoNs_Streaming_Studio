@@ -721,3 +721,4 @@ if(DSS_BUILD_APP AND DSS_APP_RENDERER)
   target_link_libraries(tst_farbflaechezeichner PRIVATE dss_render dss_warnings Qt6::Test)
   add_test(NAME tst_farbflaechezeichner COMMAND tst_farbflaechezeichner)
 endif()
+dss_add_test(tst_farbflaechenansicht) # P17 A (F4): Ansicht der Seite «Farbfläche» im Dock, ohne Qt Widgets
