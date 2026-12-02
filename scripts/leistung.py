@@ -25,6 +25,10 @@ Tonausgang, B mit virtueller Senke), Vorgabe 30 min je Durchgang; Ablauf und wei
 scripts/tonleistung.py:
   python3 scripts/leistung.py --ton [--dauer-min 30] [--build build] [--out DIR]
 
+--chat (P16): Lastprobe mit zwei Chat-Quellen (20 Nachrichten je Sekunde) und einer Hintergrund-Quelle
+(Übergang alle 5 s), Editor und Seite in Qt WebEngine offen; Ablauf in scripts/chatleistung.py:
+  python3 scripts/leistung.py --chat [--build build] [--out DIR]
+
 Quellen: pidstat(1), mpstat(1): https://sysstat.github.io/ (sysstat 12.7.5),
 nvidia-smi --help-query-gpu.
 """
@@ -100,6 +104,9 @@ def main():
     if "--ton" in sys.argv[1:]:
         import tonleistung
         return tonleistung.main([a for a in sys.argv[1:] if a != "--ton"])
+    if "--chat" in sys.argv[1:]:
+        import chatleistung
+        return chatleistung.main([a for a in sys.argv[1:] if a != "--chat"])
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", default=os.path.join(ROOT, "build"))
     ap.add_argument("--out", default=os.path.join(ROOT, "build", "leistung"))

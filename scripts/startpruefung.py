@@ -60,7 +60,9 @@ CORE_EXPECTED = [" gestartet, Qt ", " Overlays geladen", "Verbindung offen: ",
                  "Ton: Ton (ton-video): Zustand no_target",
                  # P14: Aktionen und Ton des Chat-Bots (zweiter Ausgang über PipeWire)
                  "Aktionen: ", "Ton Chat-Bot: Ton (ton-aktionen): verbunden, libpipewire ",
-                 "Ton Chat-Bot: Ton (ton-aktionen): Zustand no_target"]
+                 "Ton Chat-Bot: Ton (ton-aktionen): Zustand no_target",
+                 # P16: Stand der Farbwahl; ohne Einlösung schreibt der Kern keine Datei
+                 "Farbwahl: keine Datei, leerer Stand"]
 # Zeilen, die vorkommen dürfen, aber nicht müssen (P15 Prüfstufe «Baustein»):
 # nur beim ersten Start im leeren Datenordner (P14) und die Emote-Zeile des Fensters, sobald die
 # Emote-Listen innerhalb der Laufzeit geladen sind (Twitch-Anbindung P13)
