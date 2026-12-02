@@ -586,7 +586,7 @@ private slots:
         QCOMPARE(titles(transform), QStringList{QStringLiteral("Transformation")});
         const QStringList kinds = {QString(), QStringLiteral("Bild"), QStringLiteral("Video"),
                                    QStringLiteral("Text"), QStringLiteral("Chat"),
-                                   QStringLiteral("Hintergrund")};
+                                   QStringLiteral("Hintergrund"), QStringLiteral("Farbfläche")};
         QCOMPARE(pages->count(), kinds.size());
         for (int i = 1; i < pages->count(); ++i)
             QCOMPARE(titles(pages->widget(i)), QStringList{kinds.at(i)});
@@ -934,7 +934,8 @@ private slots:
         for (const QAction *a : actions)
             texts.append(a->text());
         QCOMPARE(texts, (QStringList{QStringLiteral("Bild …"), QStringLiteral("Video …"), QStringLiteral("Text"),
-                                     QStringLiteral("Chat"), QStringLiteral("Hintergrund")}));
+                                     QStringLiteral("Chat"), QStringLiteral("Hintergrund"),
+                                     QStringLiteral("Farbfläche")}));
         auto *pages = child<QStackedWidget>("propertyPages");
         // Hinweis unter dem Namen im Dock «Eigenschaften» (#hintLabel gibt es mehrmals im Fenster)
         auto *hint = child<QWidget>("propertiesForm")->findChild<QLabel *>(QStringLiteral("hintLabel"));
