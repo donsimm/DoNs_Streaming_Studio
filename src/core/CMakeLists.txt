@@ -1,10 +1,12 @@
 # dss-core: Kern (Hintergrundprogramm), ohne Fenster
 # P13: obsevents (Adapter OBS → Ereignisfluss)
 # P14 b3: actionservice (Aktionssystem im Kern); angelegt nur mit DSS_CORE_ACTIONS
+# P16 B: colorcore (Hintergrund und Farbwahl, Teil von CoreService)
 qt_add_executable(dss-core main.cpp coreservice.h coreservice.cpp obsevents.h obsevents.cpp
   actionservice.h actionservice.cpp
   chatcore.h chatcore.cpp # P16 A3: Chat-Quellen, Emotes und GIFs im Kern
-  youtubecore.cpp) # P16 A12: youtube_status auch ohne YouTube (enabled false)
+  youtubecore.cpp # P16 A12: youtube_status auch ohne YouTube (enabled false)
+  colorcore.cpp) # P16 B2/B6: Hintergrund-Bilder und Farbwahl im Kern
 target_link_libraries(dss-core PRIVATE dss_common dss_obs dss_events dss_actions dss_warnings Qt6::Network)
 target_compile_definitions(dss-core PRIVATE DSS_CORE_ACTIONS=$<BOOL:${DSS_CORE_ACTIONS}>)
 # Watchdog von systemd (P10a, Punkt 41, Schalter DSS_CORE_WATCHDOG)

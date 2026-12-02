@@ -440,6 +440,7 @@ function connect() {
   });
   source.addEventListener('overlay', (event) => apply(JSON.parse(event.data)));
   source.addEventListener('chat', (event) => window.dssChat.update(JSON.parse(event.data))); // P16 A7
+  source.addEventListener('hue', (event) => { const v = JSON.parse(event.data); window.dssBackground.setVote(v.hue, v.from_hue, v.elapsed_ms); }); // P16 B6
   source.addEventListener('live', (event) => {
     live = JSON.parse(event.data);
     window.dssState.live += 1;

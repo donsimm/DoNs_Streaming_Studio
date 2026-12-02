@@ -108,6 +108,7 @@ CoreService::CoreService(dss::OverlayStore *store, const QString &socketPath,
     m_events = new dss::events::EventBus(this);
     m_windowEvents = m_events->subscribe(this, dss::events::eventTypeNames(),
                                          [this](const dss::events::Event &event) { onEvent(event); });
+    setupBackgroundFiles(); // P16 B2 (colorcore.cpp)
 }
 
 CoreService::~CoreService()
@@ -202,6 +203,8 @@ bool CoreService::savePending(QString *error)
 {
     // P14 b3: Variablen und Zuschauer des Aktionssystems
     if (m_actions && !m_actions->savePending(error))
+        return false;
+    if (!saveColorVote(error)) // P16 B6 (colorcore.cpp)
         return false;
     if (!m_store->hasPendingWrites())
         return true;
@@ -448,6 +451,8 @@ void CoreService::handleMessage(QLocalSocket *socket, Client &client, const QJso
         send(socket, youtubeStatusMessage()); // P16 A12
         send(socket, audioOutputsMessage());
         send(socket, cameraServiceMessage()); // P15 d2
+        send(socket, backgroundFilesMessage()); // P16 B2 (colorcore.cpp)
+        send(socket, colorVoteMessage());       // P16 B6 (colorcore.cpp)
         send(socket, dss::overlayLiveMessage(m_live->all())); // P14 d
         send(socket, overlayChatMessage());                   // P16 A5
         // P14 b3: Aktionssystem (actions_config, actions_status)
@@ -500,6 +505,8 @@ void CoreService::handleMessage(QLocalSocket *socket, Client &client, const QJso
         handleActionsRequest(socket, message);
     } else if (type == QLatin1String(dss::msg::kCameraCall)) {
         handleCameraCall(socket, message);
+    } else if (type == QLatin1String(dss::msg::kColorVoteReset) || type == QLatin1String(dss::msg::kColorRewardsCreate)) {
+        handleColorVoteRequest(socket, message); // P16 B6 (colorcore.cpp)
     } else if (type == QLatin1String(dss::msg::kTwitchLoginStart) || type == QLatin1String(dss::msg::kTwitchLoginCancel)
                || type == QLatin1String(dss::msg::kTwitchLogout)) {
         handleTwitchRequest(socket, message);
@@ -586,6 +593,7 @@ void CoreService::setOverlayServer(dss::OverlayServer *server)
 #if DSS_CORE_OVERLAY_SERVER
     m_overlayServer = server;
     server->setLiveState(m_live); // P14 d
+    connectBackgroundFiles();     // P16 B2 (colorcore.cpp)
     connect(server, &dss::OverlayServer::statusChanged, this,
             [this] { broadcast(serverStatusMessage()); });
     connect(server, &dss::OverlayServer::pageOpened, this, &CoreService::onPageOpened);
@@ -854,6 +862,7 @@ void CoreService::setTwitchService(dss::twitch::TwitchService *twitch)
     connect(twitch, &dss::twitch::TwitchService::stateChanged, this, &CoreService::onTwitchChanged);
     applyTwitchSettings();
     onTwitchChanged();
+    connectColorVoteTwitch(); // P16 B6 (colorcore.cpp)
 }
 #endif
 
@@ -1257,7 +1266,8 @@ void CoreService::handleSettingsUpdate(QLocalSocket *socket, const QJsonObject &
                                          update.obsHost,       update.obsPort,        update.audioRoutes,
                                          update.twitchEnabled, update.twitchClientId, update.cameraEnabled,
                                          update.cameraHost,    update.cameraPort,     update.youtubeEnabled,
-                                         update.youtubeClientId, update.youtubeQuota};
+                                         update.youtubeClientId, update.youtubeQuota,
+                                         update.colorVoteCost, update.colorVoteHalfLifeMinutes}; // P16 B6
     if (update.twitchClientSecret && !m_twitch) {
         reject(QStringLiteral("Der Kern kann das Client Secret nicht ablegen (ohne Twitch gebaut)."));
         return;
@@ -1356,7 +1366,8 @@ void CoreService::finishSettingsUpdate(QLocalSocket *socket, const dss::Settings
                                          update.obsHost,       update.obsPort,        update.audioRoutes,
                                          update.twitchEnabled, update.twitchClientId, update.cameraEnabled,
                                          update.cameraHost,    update.cameraPort,     update.youtubeEnabled,
-                                         update.youtubeClientId, update.youtubeQuota};
+                                         update.youtubeClientId, update.youtubeQuota,
+                                         update.colorVoteCost, update.colorVoteHalfLifeMinutes}; // P16 B6
     const dss::CoreSettings before = m_settings->settings();
     QString error;
     if (!change.isEmpty() && !m_settings->change(change, &error)) {
@@ -1373,6 +1384,7 @@ void CoreService::finishSettingsUpdate(QLocalSocket *socket, const dss::Settings
     applyTwitchSettings();
     applyCameraSettings();
     applyYouTubeSettings(); // P16 A12
+    applyColorVoteSettings(); // P16 B6 (colorcore.cpp)
     // P12b b3: ebenso ein durch eine fremde Verbindung gesperrter Ausgang
     if (!update.audioRoutes.isEmpty())
         applyAudioSettings();
@@ -1403,6 +1415,7 @@ void CoreService::handleSettingsReset(QLocalSocket *socket, const QJsonObject &m
     applyTwitchSettings();
     applyCameraSettings();
     applyYouTubeSettings(); // P16 A12
+    applyColorVoteSettings(); // P16 B6 (colorcore.cpp)
     applyAudioSettings();
     send(socket, dss::changeResultMessage(
                      {requestId, true, QUuid(), QString(), QString(),

@@ -18,19 +18,6 @@
 
 namespace {
 
-// Zahlenfeld wie pixelBox in docks.cpp (Suffix mit Leerzeichen, keepValueVisible, ohne
-// keyboardTracking); docks.cpp bleibt in Spur A unverändert (Plan P16, Abschnitt 8.2).
-// https://doc.qt.io/qt-6.8/qabstractspinbox.html#keyboardTracking-prop
-QSpinBox *numberBox(int minimum, int maximum, const QString &suffix, QWidget *parent)
-{
-    auto *spin = new QSpinBox(parent);
-    keepValueVisible(spin);
-    spin->setRange(minimum, maximum);
-    spin->setSuffix(suffix);
-    spin->setKeyboardTracking(false);
-    return spin;
-}
-
 void setSpin(QSpinBox *spin, int value, bool pending)
 {
     const QSignalBlocker block(spin);

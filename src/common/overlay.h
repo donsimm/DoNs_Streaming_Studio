@@ -211,6 +211,13 @@ struct SourceChanges
     std::optional<QString> chatTextColor; // #RRGGBBAA
     std::optional<bool> chatShadow;
     std::optional<bool> chatPlatformIcon;
+    // P16 B7: nur Hintergrund (Plan P16, Abschnitt 2), Grenzen wie in BackgroundProperties
+    std::optional<HueMode> hueMode;
+    std::optional<int> hue;
+    std::optional<int> saturation;
+    std::optional<int> glow;
+    std::optional<bool> bar;
+    std::optional<int> barHeight;
 
     bool isEmpty() const;
     bool operator==(const SourceChanges &) const = default;

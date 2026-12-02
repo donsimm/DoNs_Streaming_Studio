@@ -39,6 +39,10 @@ constexpr char kYouTubeSection[] = "youtube";
 constexpr char kYouTubeEnabledKey[] = "aktiv";
 constexpr char kYouTubeClientIdKey[] = "client-id";
 constexpr char kYouTubeQuotaKey[] = "kontingent";
+// P16 B6: Farbwahl mit Kanalpunkten (Plan P16, 5.3)
+constexpr char kColorVoteSection[] = "farbwahl";
+constexpr char kColorVoteCostKey[] = "kosten";
+constexpr char kColorVoteHalfLifeKey[] = "halbwertszeit_min";
 constexpr char kYes[] = "ja";
 constexpr char kNo[] = "nein";
 // P12b b3: Abschnitt je Zweck des Tons (kAudioPurposes)
@@ -164,6 +168,22 @@ QString validateCameraCombination(bool enabled, const QString &host)
     return {};
 }
 
+QString validateColorVoteCost(int cost)
+{
+    if (cost < kColorVoteMinCost || cost > kColorVoteMaxCost)
+        return QStringLiteral("Kosten der Farbwahl %1 ungültig, erlaubt sind %2 bis %3 Kanalpunkte.")
+            .arg(cost).arg(kColorVoteMinCost).arg(kColorVoteMaxCost);
+    return {};
+}
+
+QString validateColorVoteHalfLife(int minutes)
+{
+    if (minutes < kColorVoteMinHalfLifeMinutes || minutes > kColorVoteMaxHalfLifeMinutes)
+        return QStringLiteral("Halbwertszeit der Farbwahl %1 min ungültig, erlaubt sind %2 bis %3 min.")
+            .arg(minutes).arg(kColorVoteMinHalfLifeMinutes).arg(kColorVoteMaxHalfLifeMinutes);
+    return {};
+}
+
 QString validateObsCombination(bool enabled, const QString &host)
 {
     if (enabled && host.isEmpty())
@@ -251,7 +271,8 @@ bool parseCoreSettings(const QByteArray &text, const CoreSettings &defaults, Cor
             section = line.mid(1, line.size() - 2).trimmed();
             if (section != QLatin1String(kSection) && section != QLatin1String(kObsSection)
                 && section != QLatin1String(kTwitchSection) && section != QLatin1String(kCameraSection)
-                && section != QLatin1String(kYouTubeSection) && audioPurposeOfSection(section).isEmpty())
+                && section != QLatin1String(kYouTubeSection) && section != QLatin1String(kColorVoteSection)
+                && audioPurposeOfSection(section).isEmpty())
                 return fail(QStringLiteral("unbekannter Abschnitt [%1]").arg(section));
             continue;
         }
@@ -354,6 +375,24 @@ bool parseCoreSettings(const QByteArray &text, const CoreSettings &defaults, Cor
             } else {
                 return fail(QStringLiteral("unbekannte Angabe «%1»").arg(key));
             }
+        } else if (section == QLatin1String(kColorVoteSection)) { // P16 B6
+            bool number = false;
+            const int n = value.toInt(&number);
+            if (key == QLatin1String(kColorVoteCostKey)) {
+                if (!number)
+                    return fail(QStringLiteral("Kosten «%1» sind keine ganze Zahl").arg(value));
+                if (const QString e = validateColorVoteCost(n); !e.isEmpty())
+                    return fail(e);
+                s.colorVoteCost = n;
+            } else if (key == QLatin1String(kColorVoteHalfLifeKey)) {
+                if (!number)
+                    return fail(QStringLiteral("Halbwertszeit «%1» ist keine ganze Zahl").arg(value));
+                if (const QString e = validateColorVoteHalfLife(n); !e.isEmpty())
+                    return fail(e);
+                s.colorVoteHalfLifeMinutes = n;
+            } else {
+                return fail(QStringLiteral("unbekannte Angabe «%1»").arg(key));
+            }
         } else if (key == QLatin1String(kPortKey)) {
             bool number = false;
             const int port = value.toInt(&number);
@@ -413,7 +452,10 @@ QByteArray serializeCoreSettings(const CoreSettings &settings)
             "# [youtube]: aktiv ja oder nein, Client-ID der App bei Google, kontingent: Tagesgrenze in\n"
             "# Einheiten (" + QByteArray::number(kYouTubeQuotaMin) + " bis " + QByteArray::number(kYouTubeQuotaMax)
             + "). Token und Client Secret stehen nicht hier, sondern verschlüsselt in\n"
-            "# youtube-token.cred und youtube-client-secret.cred.\n";
+            "# youtube-token.cred und youtube-client-secret.cred.\n"
+            "# [farbwahl]: kosten der sechs Belohnungen «Farbe: …» in Kanalpunkten und halbwertszeit_min\n"
+            "# (" + QByteArray::number(kColorVoteMinHalfLifeMinutes) + " bis "
+            + QByteArray::number(kColorVoteMaxHalfLifeMinutes) + "), nach der eine Stimme noch halb zählt.\n";
     text += '[' + QByteArray(kSection) + "]\n";
     text += QByteArray(kPortKey) + '=' + QByteArray::number(settings.port) + '\n';
     text += QByteArray(kAddressKey) + '=' + settings.homeAddress.toUtf8() + '\n';
@@ -438,6 +480,9 @@ QByteArray serializeCoreSettings(const CoreSettings &settings)
     text += QByteArray(kYouTubeEnabledKey) + '=' + (settings.youtubeEnabled ? kYes : kNo) + '\n';
     text += QByteArray(kYouTubeClientIdKey) + '=' + settings.youtubeClientId.toUtf8() + '\n';
     text += QByteArray(kYouTubeQuotaKey) + '=' + QByteArray::number(settings.youtubeQuota) + '\n';
+    text += '[' + QByteArray(kColorVoteSection) + "]\n";
+    text += QByteArray(kColorVoteCostKey) + '=' + QByteArray::number(settings.colorVoteCost) + '\n';
+    text += QByteArray(kColorVoteHalfLifeKey) + '=' + QByteArray::number(settings.colorVoteHalfLifeMinutes) + '\n';
     return text;
 }
 
@@ -655,6 +700,17 @@ std::optional<CoreSettings> CoreSettingsStore::applied(const CoreSettingsChange 
         next.youtubeEnabled = *change.youtubeEnabled;
     if (const QString e = validateYouTubeCombination(next.youtubeEnabled, next.youtubeClientId); !e.isEmpty())
         return fail(e);
+    // P16 B6
+    if (change.colorVoteCost) {
+        if (const QString e = validateColorVoteCost(*change.colorVoteCost); !e.isEmpty())
+            return fail(e);
+        next.colorVoteCost = *change.colorVoteCost;
+    }
+    if (change.colorVoteHalfLifeMinutes) {
+        if (const QString e = validateColorVoteHalfLife(*change.colorVoteHalfLifeMinutes); !e.isEmpty())
+            return fail(e);
+        next.colorVoteHalfLifeMinutes = *change.colorVoteHalfLifeMinutes;
+    }
     for (auto it = change.audioRoutes.constBegin(); it != change.audioRoutes.constEnd(); ++it) {
         if (!next.audioRoutes.contains(it.key()))
             return fail(QStringLiteral("Unbekannter Zweck des Tons «%1».").arg(it.key()));

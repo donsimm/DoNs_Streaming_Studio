@@ -8,6 +8,7 @@
 class QAbstractSpinBox;
 class QGridLayout;
 class QLabel;
+class QSpinBox;
 class QToolButton;
 class QWidget;
 
@@ -22,6 +23,16 @@ QToolButton *symbolButton(const QString &symbolFile, const QString &fallback,
 // Zahlenfeld nie schmaler als sein sizeHint (längster Wert mit Einheit), damit der Wert
 // neben den Pfeilknöpfen ganz sichtbar bleibt (P06). Ändert nur die Mindestbreite.
 void keepValueVisible(QAbstractSpinBox *spin);
+
+// Ganzzahlfeld mit Einheit (Suffix mit Leerzeichen, zum Beispiel « s»), keepValueVisible, ohne
+// keyboardTracking: Es meldet einen Wert erst nach Enter, beim Verlassen oder mit den Pfeilen, nicht
+// bei jeder Ziffer. P16 V1: pixelBox aus docks.cpp hierher, ersetzt die Kopien der beiden Spuren
+// (numberBox in chatproperties.cpp, barHeightBox in backgroundproperties.cpp).
+// https://doc.qt.io/qt-6.8/qabstractspinbox.html#keyboardTracking-prop
+QSpinBox *numberBox(int minimum, int maximum, const QString &suffix, QWidget *parent);
+// Ganze Pixel der Overlay-Auflösung (CLAUDE.md Regel 11), Einheit « px».
+inline constexpr int kPixelBoxMax = 100000;
+QSpinBox *pixelBox(int value, int minimum, QWidget *parent, int maximum = kPixelBoxMax);
 
 // Zahl mit Komma und ohne Nullen am Ende, «8,5 s» statt «8,500 s» (Entscheid des Nutzers,
 // 2026-11-16; Komma wie durationText und mediaDurationText). Die Nachkommastellen bleiben

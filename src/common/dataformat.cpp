@@ -5,6 +5,7 @@
 #include "dataformat.h"
 #include "dataformattesting.h"
 
+#include "colorvote.h"
 #include "datalock.h"
 #include "medialibrary.h"
 #include "overlayjson.h"
@@ -106,6 +107,19 @@ Scan scan(const QString &dataDir)
         else if (f.version > format.version)
             s.status.newer.append(describe(f));
         else if (!format.check(f.data, &error))
+            s.status.unreadable.append(f.relative + QStringLiteral(": ") + error);
+    }
+
+    // Stand der Farbwahl (P16 B5, Plan 5.3), nur eine Version: streng lesen wie beim Laden
+    if (QFile::exists(dataDir + QLatin1Char('/') + QLatin1String(kColorVoteFileName))) {
+        const FileFormat f = readFormat(dataDir, QString::fromLatin1(kColorVoteFileName));
+        ColorVoteData data;
+        QString error;
+        if (f.version == 0)
+            s.status.unreadable.append(f.relative + QStringLiteral(": ") + f.problem);
+        else if (f.version > kColorVoteFormatVersion)
+            s.status.newer.append(describe(f));
+        else if (!parseColorVote(f.data, &data, &error))
             s.status.unreadable.append(f.relative + QStringLiteral(": ") + error);
     }
 

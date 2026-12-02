@@ -468,7 +468,7 @@ int main(int argc, char *argv[])
     if (QFileInfo(actionOptions.inUseSocket).absoluteFilePath() == QFileInfo(socketPath).absoluteFilePath())
         actionOptions.inUseSocket.clear(); // nie sich selbst prüfen
     actionOptions.testEvents = parser.isSet(testEventsOption);
-    actionOptions.demoEvents = parser.isSet(demoOption);
+    actionOptions.demoEvents = parser.isSet(demoOption); // auch P16 B9 (dss-cli probelauf-farbe)
     actionOptions.demoEmotes = [&chatCore] { return chatCore.demoEmoteNames(); };
     if (actionOptions.demoEvents)
         qWarning("Probelauf: demo_event erlaubt (--vorfuehrung)");

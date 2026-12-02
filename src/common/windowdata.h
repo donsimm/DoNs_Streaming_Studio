@@ -116,6 +116,9 @@ struct SettingsForm
     QString youtubeClientSecret;            // leer = behalten
     bool deleteYouTubeClientSecret = false; // Knopf «Secret löschen»; ein neues Secret geht vor
     int youtubeQuota = kYouTubeQuotaDefault;
+    // P16 B8: Farbwahl mit Kanalpunkten
+    int colorVoteCost = kColorVoteDefaultCost;
+    int colorVoteHalfLifeMinutes = kColorVoteDefaultHalfLifeMinutes;
 };
 // obsInError: Der OBS-Knopf ist rot. Dann geht auch ein unverändertes Formular an den Kern, denn
 // «OK» versucht es nach einem Abbruch durch OBS neu (P10c, Plan 1.7).

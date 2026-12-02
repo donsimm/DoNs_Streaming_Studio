@@ -214,6 +214,13 @@ void MainWindow::connectEditing()
         c.muted = checked;
         updateSelectedSource(c, QStringLiteral("muted"));
     });
+    // P16 B7: Seite «Hintergrund»; «Jetzt» und Hinweis folgen color_vote und background_files.
+    connectBackgroundPage(d.background, this,
+                          [this](const dss::SourceChanges &c, const QString &field) {
+                              updateSelectedSource(c, field);
+                          });
+    connect(m_client, &dss::CoreClient::colorVoteChanged, this, &MainWindow::refreshProperties);
+    connect(m_client, &dss::CoreClient::backgroundFilesChanged, this, &MainWindow::refreshProperties);
 
     // Auflösung des Overlays im Dock «Steuerung» (P09, Entscheid 5)
     connect(m_controlDock.overlayWidth, &QSpinBox::valueChanged, this,

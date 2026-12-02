@@ -210,6 +210,57 @@ public:
     QString rejectNextShoutout;
     QSet<QString> nonModerators; // Konten, die im Kanal nicht moderieren: Ansage 403
 
+    // P16 B6: Belohnungen mit Kanalpunkten und ihre Einlösungen (Quellen in src/twitch/helixrewards.h).
+    // broadcaster_id muss das Konto des Tokens sein (sonst 403). Ändern, Einlösungen lesen und
+    // erledigen nur für Belohnungen derselben Client-ID (sonst 403); erledigen nur UNFULFILLED (sonst
+    // 404). only_manageable_rewards=true: nur Belohnungen dieser Client-ID.
+    struct Reward
+    {
+        QString id;
+        QString title;
+        int cost = 0;
+        QString clientId;  // App, die sie angelegt hat
+        QJsonObject body;  // Körper von POST (Prüfung im Test)
+    };
+    struct RewardRedemption
+    {
+        QString id;
+        QString rewardId;
+        int cost = 0;
+        QString status = QStringLiteral("UNFULFILLED");
+        QDateTime redeemedAt;
+    };
+    QList<Reward> rewards;
+    QList<RewardRedemption> redemptions;
+    QList<WriteRecord> rewardPatches; // angenommene PATCH …/custom_rewards
+    QStringList fulfilled;            // erledigte Einlösungen in Reihenfolge
+    int redemptionPageSize = 50;      // kleiner: Seiten mit pagination.cursor
+    // Belohnung eines anderen Programms mit diesem Titel anlegen (fremd)
+    QString addForeignReward(const QString &title, int cost)
+    {
+        const QString id = random("fremd-");
+        rewards.append({id, title, cost, QStringLiteral("andereapp"), {}});
+        return id;
+    }
+    // Einlösung ab dem Ereignis channel.channel_points_custom_reward_redemption.add (Datei
+    // reward_redemption.json mit eigener Kennung, Belohnung und Kosten)
+    QJsonObject redemptionNotification(const QString &redemptionId, const QString &rewardId, int cost,
+                                       const QJsonObject &file) const
+    {
+        QJsonObject f = file;
+        QJsonObject payload = f.value(QStringLiteral("payload")).toObject();
+        QJsonObject event = payload.value(QStringLiteral("event")).toObject();
+        event.insert(QStringLiteral("id"), redemptionId);
+        QJsonObject reward = event.value(QStringLiteral("reward")).toObject();
+        reward.insert(QStringLiteral("id"), rewardId);
+        reward.insert(QStringLiteral("cost"), cost);
+        event.insert(QStringLiteral("reward"), reward);
+        event.insert(QStringLiteral("redeemed_at"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        payload.insert(QStringLiteral("event"), event);
+        f.insert(QStringLiteral("payload"), payload);
+        return f;
+    }
+
     void addUser(const QString &id, const QString &login, const QString &displayName, const QString &game = {})
     {
         users.insert(login, {{QStringLiteral("id"), id},
@@ -764,6 +815,8 @@ private:
                                 {QStringLiteral("max_total_cost"), 10000}});
         } else if (request.path == QLatin1String("/helix/chat/messages") && request.method == "POST") {
             handleChatMessage(socket, request, *token);
+        } else if (request.path.startsWith(QLatin1String("/helix/channel_points/custom_rewards"))) {
+            handleRewards(socket, request, *token);
         } else {
             error(socket, 404, QStringLiteral("not found"));
         }
@@ -851,6 +904,111 @@ private:
         }
         announcements.append({request.query, body, token.user.id, QDateTime::currentDateTimeUtc()});
         reply(socket, 204, {});
+    }
+
+    // P16 B6: Create/Get/Update Custom Reward, Get Custom Reward Redemption, Update Redemption Status
+    void handleRewards(QTcpSocket *socket, const TwitchHttpRequest &request, const Token &token)
+    {
+        const QString client = QString::fromUtf8(request.headers.value("client-id"));
+        if (request.query.queryItemValue(QStringLiteral("broadcaster_id")) != token.user.id || token.user.id.isEmpty()) {
+            error(socket, 403, QStringLiteral("The broadcaster_id must match the user ID in the access token"));
+            return;
+        }
+        const auto rewardObject = [](const Reward &r) {
+            return QJsonObject{{QStringLiteral("id"), r.id}, {QStringLiteral("title"), r.title}, {QStringLiteral("cost"), r.cost}};
+        };
+        const auto findReward = [this](const QString &id) -> Reward * {
+            for (Reward &r : rewards) {
+                if (r.id == id)
+                    return &r;
+            }
+            return nullptr;
+        };
+        const bool redemptionPath = request.path == QLatin1String("/helix/channel_points/custom_rewards/redemptions");
+        if (!redemptionPath && request.path != QLatin1String("/helix/channel_points/custom_rewards")) {
+            error(socket, 404, QStringLiteral("not found"));
+            return;
+        }
+        const QJsonObject body = QJsonDocument::fromJson(request.body).object();
+        if (!redemptionPath && request.method == "GET") {
+            const bool manageable = request.query.queryItemValue(QStringLiteral("only_manageable_rewards")) == QLatin1String("true");
+            QJsonArray data;
+            for (const Reward &r : std::as_const(rewards)) {
+                if (!manageable || r.clientId == client)
+                    data.append(rewardObject(r));
+            }
+            reply(socket, 200, {{QStringLiteral("data"), data}});
+        } else if (!redemptionPath && request.method == "POST") {
+            const QString title = body.value(QStringLiteral("title")).toString();
+            const int cost = body.value(QStringLiteral("cost")).toInt();
+            if (title.isEmpty() || title.size() > 45 || cost < 1) {
+                error(socket, 400, QStringLiteral("Missing or invalid parameter"));
+                return;
+            }
+            if (std::any_of(rewards.cbegin(), rewards.cend(), [&](const Reward &r) { return r.title == title; })) {
+                error(socket, 400, QStringLiteral("CREATE_CUSTOM_REWARD_DUPLICATE_REWARD"));
+                return;
+            }
+            rewards.append({random("belohnung-"), title, cost, client, body});
+            reply(socket, 200, {{QStringLiteral("data"), QJsonArray{rewardObject(rewards.last())}}});
+        } else if (!redemptionPath && request.method == "PATCH") {
+            Reward *r = findReward(request.query.queryItemValue(QStringLiteral("id")));
+            if (!r || r->clientId != client) {
+                error(socket, r ? 403 : 404, QStringLiteral("The client ID must match the client that created the reward"));
+                return;
+            }
+            if (body.contains(QStringLiteral("cost")))
+                r->cost = body.value(QStringLiteral("cost")).toInt();
+            rewardPatches.append({request.query, body, token.user.id, QDateTime::currentDateTimeUtc()});
+            reply(socket, 200, {{QStringLiteral("data"), QJsonArray{rewardObject(*r)}}});
+        } else if (redemptionPath && request.method == "GET") {
+            Reward *r = findReward(request.query.queryItemValue(QStringLiteral("reward_id")));
+            if (!r || r->clientId != client) {
+                error(socket, r ? 403 : 404, QStringLiteral("The client ID must match the client that created the reward"));
+                return;
+            }
+            const QString status = request.query.queryItemValue(QStringLiteral("status"));
+            QList<RewardRedemption> matching;
+            for (const RewardRedemption &e : std::as_const(redemptions)) {
+                if (e.rewardId == r->id && (status.isEmpty() || e.status == status))
+                    matching.append(e);
+            }
+            const int start = request.query.queryItemValue(QStringLiteral("after")).toInt();
+            QJsonArray data;
+            for (int i = start; i < matching.size() && i < start + redemptionPageSize; ++i) {
+                const RewardRedemption &e = matching[i];
+                data.append(QJsonObject{{QStringLiteral("id"), e.id},
+                                        {QStringLiteral("status"), e.status},
+                                        {QStringLiteral("redeemed_at"), e.redeemedAt.toString(Qt::ISODateWithMs)},
+                                        {QStringLiteral("reward"), QJsonObject{{QStringLiteral("id"), e.rewardId},
+                                                                                {QStringLiteral("title"), r->title},
+                                                                                {QStringLiteral("cost"), e.cost}}}});
+            }
+            QJsonObject pagination;
+            if (start + redemptionPageSize < matching.size())
+                pagination.insert(QStringLiteral("cursor"), QString::number(start + redemptionPageSize));
+            reply(socket, 200, {{QStringLiteral("data"), data}, {QStringLiteral("pagination"), pagination}});
+        } else if (redemptionPath && request.method == "PATCH") {
+            Reward *r = findReward(request.query.queryItemValue(QStringLiteral("reward_id")));
+            if (!r || r->clientId != client) {
+                error(socket, r ? 403 : 404, QStringLiteral("The client ID must match the client that created the reward"));
+                return;
+            }
+            const QString id = request.query.queryItemValue(QStringLiteral("id"));
+            for (RewardRedemption &e : redemptions) {
+                if (e.id == id && e.rewardId == r->id && e.status == QLatin1String("UNFULFILLED")) {
+                    e.status = body.value(QStringLiteral("status")).toString();
+                    if (e.status == QLatin1String("FULFILLED"))
+                        fulfilled.append(id);
+                    reply(socket, 200, {{QStringLiteral("data"), QJsonArray{QJsonObject{{QStringLiteral("id"), id},
+                                                                                         {QStringLiteral("status"), e.status}}}}});
+                    return;
+                }
+            }
+            error(socket, 404, QStringLiteral("redemption not found or not UNFULFILLED"));
+        } else {
+            error(socket, 404, QStringLiteral("not found"));
+        }
     }
 
     QTcpServer *m_server = nullptr;

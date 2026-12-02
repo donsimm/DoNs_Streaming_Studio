@@ -65,6 +65,13 @@ QString peerText(const QTcpSocket *socket)
 
 const QList<std::pair<QByteArray, QByteArray>> kNoStore = {{"Cache-Control", "no-store"}};
 
+// P16 B2: Overlay mit Hintergrund-Quelle (bekommt die Bilder des Nutzers)?
+bool hasBackgroundSource(const Overlay &overlay)
+{
+    return std::any_of(overlay.sources.cbegin(), overlay.sources.cend(),
+                       [](const Source &s) { return s.kind == SourceKind::Background; });
+}
+
 // P14 d: Pfad der Seite für ein Bild des Laufzustands («live-bilder/x» im Datenordner → «live/x»)
 QString livePagePath(const QString &reference)
 {
@@ -424,6 +431,17 @@ void OverlayServer::handleOverlay(QTcpSocket *socket, Connection &c, const HttpR
             return;
         }
     }
+    if (rest.startsWith(QLatin1String("hintergrund/")) && m_backgroundFiles) {
+        // P16 B2: Bilder des Nutzers, nur an Overlays mit Hintergrund-Quelle; der Name enthält die
+        // Prüfsumme, darum Cache-Control wie media/.
+        const QString path = hasBackgroundSource(*m_store->overlay(overlayId))
+                                 ? m_backgroundFiles->pathFor(rest)
+                                 : QString();
+        if (!path.isEmpty()) {
+            sendFile(socket, c, request, path, {}, true);
+            return;
+        }
+    }
     if (rest.startsWith(QLatin1String("live/"))) {
         // P14 d: geladene Profilbilder, nur solange der Laufzustand dieses Overlays sie zeigt
         const QString name = rest.mid(5);
@@ -622,6 +640,7 @@ void OverlayServer::startEvents(QTcpSocket *socket, Connection &c, const QUuid &
                      .toJson(QJsonDocument::Compact);
     sendLiveEvent(socket, c);
     sendChatEvent(socket, c); // P16 A5: nur mit Chat-Quelle
+    sendHueEvent(socket, c); // P16 B6
     qInfo("Browserquelle verbunden: %s von %s", qPrintable(browserSourceLogPath(c.address)),
           qPrintable(c.peer));
     updateStatus();
@@ -650,6 +669,22 @@ void OverlayServer::sendLiveEvent(QTcpSocket *socket, Connection &c)
         return;
     c.lastLive = data;
     socket->write("event: live\ndata: " + data + "\n\n");
+}
+
+void OverlayServer::sendHueEvent(QTcpSocket *socket, const Connection &c)
+{
+    const Overlay *o = m_store->overlay(c.overlayId);
+    if (!m_hue || !o || !hasBackgroundSource(*o))
+        return;
+    socket->write("event: hue\ndata: " + QJsonDocument(m_hue()).toJson(QJsonDocument::Compact) + "\n\n");
+}
+
+void OverlayServer::hueChanged()
+{
+    for (auto it = m_connections.cbegin(); it != m_connections.cend(); ++it) {
+        if ((*it)->events)
+            sendHueEvent(it.key(), **it);
+    }
 }
 
 void OverlayServer::liveChanged(const QUuid &overlayId)
@@ -702,6 +737,7 @@ void OverlayServer::checkStreams(const QUuid &overlayId)
             continue;
         }
         sendOverlayEvent(it.key(), c);
+        sendHueEvent(it.key(), c); // P16 B6: auch für eine neu hinzugefügte Hintergrund-Quelle
     }
     // Erst nach der Schleife: disconnectFromHost kann disconnected() sofort auslösen.
     for (QTcpSocket *socket : std::as_const(close))
@@ -841,9 +877,42 @@ QJsonObject OverlayServer::pageData(const QUuid &overlayId)
                                                {QStringLiteral("leading"), m.leading}});
         }
     }
-    return {{QStringLiteral("overlay"), overlayToJson(*o)},
-            {QStringLiteral("media"), media},
-            {QStringLiteral("fonts"), fonts}};
+    QJsonObject data{{QStringLiteral("overlay"), overlayToJson(*o)},
+                     {QStringLiteral("media"), media},
+                     {QStringLiteral("fonts"), fonts}};
+    if (hasBackgroundSource(*o)) {
+        // P16 B2: Verweise auf die Bilder des Nutzers; null = fehlt oder ungültig (Grundfarbe).
+        QJsonObject background;
+        for (BackgroundFileKind kind : kBackgroundFileKinds) {
+            const QString reference = m_backgroundFiles
+                                          ? backgroundFileReference(kind, m_backgroundFiles->info().at(kind))
+                                          : QString();
+            background.insert(backgroundFileKey(kind),
+                              reference.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(reference));
+        }
+        data.insert(QStringLiteral("background"), background);
+    }
+    return data;
+}
+
+void OverlayServer::setBackgroundFiles(BackgroundFileWatcher *files)
+{
+    if (m_backgroundFiles)
+        disconnect(m_backgroundFiles, nullptr, this, nullptr);
+    m_backgroundFiles = files;
+    if (!files)
+        return;
+    connect(files, &BackgroundFileWatcher::changed, this, [this] {
+        // Neue Verweise an die Seiten der Overlays mit Hintergrund-Quelle
+        QSet<QUuid> ids;
+        for (const auto &c : std::as_const(m_connections)) {
+            const Overlay *o = c->events ? m_store->overlay(c->overlayId) : nullptr;
+            if (o && hasBackgroundSource(*o))
+                ids.insert(c->overlayId);
+        }
+        for (const QUuid &id : std::as_const(ids))
+            checkStreams(id);
+    });
 }
 
 QJsonObject OverlayServer::liveData(const QUuid &overlayId)

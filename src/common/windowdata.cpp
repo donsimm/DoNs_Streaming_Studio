@@ -201,10 +201,15 @@ std::optional<SettingsUpdate> settingsUpdateFromForm(const CoreSettings &current
         update.youtubeClientSecret = QString();
     if (form.youtubeQuota != current.youtubeQuota)
         update.youtubeQuota = form.youtubeQuota;
+    if (form.colorVoteCost != current.colorVoteCost) // P16 B8
+        update.colorVoteCost = form.colorVoteCost;
+    if (form.colorVoteHalfLifeMinutes != current.colorVoteHalfLifeMinutes)
+        update.colorVoteHalfLifeMinutes = form.colorVoteHalfLifeMinutes;
     if (!update.port && !update.homeAddress && !update.obsEnabled && !update.obsHost && !update.obsPort
         && !update.obsPassword && !update.twitchEnabled && !update.twitchClientId && !update.twitchClientSecret
         && !update.cameraEnabled && !update.cameraHost && !update.cameraPort && !update.youtubeEnabled
-        && !update.youtubeClientId && !update.youtubeClientSecret && !update.youtubeQuota) {
+        && !update.youtubeClientId && !update.youtubeClientSecret && !update.youtubeQuota && !update.colorVoteCost
+        && !update.colorVoteHalfLifeMinutes) {
         if (!form.obsEnabled || !obsInError)
             return std::nullopt;
         update.obsEnabled = form.obsEnabled;

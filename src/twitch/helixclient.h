@@ -59,6 +59,8 @@ public:
     void post(TokenSource *token, const QString &path, const QJsonObject &body, Done done,
               const QUrlQuery &query = {});
     void deleteResource(TokenSource *token, const QString &path, const QUrlQuery &query, Done done);
+    // P16 B6: Belohnungen und Einlösungen ändern (helixrewards.h)
+    void patch(TokenSource *token, const QString &path, const QUrlQuery &query, const QJsonObject &body, Done done);
 
 private:
     struct Call

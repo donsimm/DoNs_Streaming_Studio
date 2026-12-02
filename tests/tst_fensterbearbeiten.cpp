@@ -31,6 +31,7 @@
 #include "sourcerenderer.h"
 #endif
 #include "symbols.h"
+#include "twitchtestserver.h"
 #include "theme.h"
 #include "version.h"
 #include "windowedit.h"
@@ -974,6 +975,78 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(list->count(), row == 4 ? 4 : 3, 3000);
         }
         QCOMPARE(checked(m_scene).sources.size(), before.sources.size());
+    }
+
+    // P16 B7: Seite «Hintergrund» (Checkliste Quellen): Werte aus der Quelle, Änderungen gehen an
+    // den Kern, «Höhe der Leiste» grau ohne Leiste, «Jetzt» aus color_vote, Hinweis aus
+    // background_files (der Kern des Tests hat keine Bilder).
+    void backgroundProperties()
+    {
+        if (!DSS_APP_EDITING)
+            QSKIP("Schalter DSS_APP_EDITING ist aus");
+        selectOverlayNamed(QStringLiteral("Test Szene"));
+        auto *list = child<SourceList>("sourceList");
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 3000);
+        child<QToolButton>("sourceAdd")->menu()->actions().at(4)->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 4, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(list->currentRow(), 3, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(child<QStackedWidget>("propertyPages")->currentIndex(), 5, 3000);
+
+        auto *mode = child<QComboBox>("backgroundHueMode");
+        auto *hue = child<QSlider>("backgroundHue");
+        auto *saturation = child<QSlider>("backgroundSaturation");
+        auto *glow = child<QSlider>("backgroundGlow");
+        auto *bar = child<QCheckBox>("backgroundBar");
+        auto *barHeight = child<QSpinBox>("backgroundBarHeight");
+        auto *now = child<QLabel>("backgroundNow");
+        QTRY_VERIFY_WITH_TIMEOUT(hue->isEnabled() && barHeight->isEnabled(), 3000);
+        // Standardwerte (Plan P16, Abschnitt 2)
+        QCOMPARE(mode->currentData().toInt(), int(HueMode::Vote));
+        QCOMPARE(hue->value(), 195);
+        QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("195 °"));
+        QCOMPARE(saturation->value(), 50);
+        QCOMPARE(child<QLabel>("backgroundSaturationValue")->text(), QStringLiteral("50 %"));
+        QCOMPARE(glow->value(), 20);
+        QVERIFY(bar->isChecked());
+        QCOMPARE(barHeight->value(), 12);
+        QCOMPARE(barHeight->suffix(), QStringLiteral(" px"));
+        QCOMPARE(hue->toolTip(), QStringLiteral("Farbton, solange niemand gewählt hat"));
+        QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
+        auto *hint = child<QStackedWidget>("propertyPages")->widget(5)->findChild<QLabel *>(QStringLiteral("hintLabel"));
+        QVERIFY(hint);
+        QTRY_VERIFY_WITH_TIMEOUT(hint->text().startsWith(QStringLiteral(
+                                     "Bilder fehlen: bild.jpg, maske-wellen.png, maske-glow.png in ")),
+                                 5000);
+        QCOMPARE(hint->property("state").toString(), QStringLiteral("warning"));
+
+        // Änderungen gehen an den Kern
+        choose(mode, mode->findData(int(HueMode::Fixed)));
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.hueMode, HueMode::Fixed, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("fest"), 3000);
+        QVERIFY(hue->toolTip().isEmpty());
+        hue->setFocus();
+        QTest::keyClick(hue, Qt::Key_End);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.hue, 359, 3000);
+        QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("359 °"));
+        saturation->setFocus();
+        QTest::keyClick(saturation, Qt::Key_PageUp); // eine Seite: 10 %
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.saturation, 60, 3000);
+        glow->setFocus();
+        QTest::keyClick(glow, Qt::Key_Home);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.glow, 0, 3000);
+        barHeight->setValue(24);
+        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.barHeight, 24, 3000);
+        bar->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!sourceAtRow(3).background.bar, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!barHeight->isEnabled(), 3000);
+        QVERIFY(hue->isEnabled());
+        bar->click();
+        QTRY_VERIFY_WITH_TIMEOUT(sourceAtRow(3).background.bar && barHeight->isEnabled(), 3000);
+
+        // Wieder entfernen, damit die übrigen Prüfungen die drei Quellen vorfinden
+        answerDialog([](QWidget *dialog) { clickButton(dialog, QStringLiteral("Entfernen")); });
+        child<QToolButton>("sourceRemove")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 3, 3000);
     }
 
     void sourceSelectionFollowsMark()
@@ -2172,7 +2245,8 @@ private slots:
         QVERIFY(enabled && clientId && secret && deleteSecret && channelState && botState && channelLogin
                 && channelLogout && channelStack && botStack && status && ok && problem);
         QVERIFY(dialog->findChild<QLabel *>(QStringLiteral("settingsTwitchBotHint")));
-        QCOMPARE(dialog->findChildren<QLabel *>(QStringLiteral("propertySectionTitle")).size(), 4); // P15: Kamera-Dienst, P16: YouTube
+        // P15: Kamera-Dienst, P16 A12: YouTube, P16 B8: Farbwahl
+        QCOMPARE(dialog->findChildren<QLabel *>(QStringLiteral("propertySectionTitle")).size(), 5);
         QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled() && enabled->isEnabled(), 3000);
         QVERIFY(!enabled->isChecked());
         QCOMPARE(clientId->text(), QString());
@@ -2390,7 +2464,7 @@ private slots:
         for (QLabel *l : dialog->findChildren<QLabel *>(QStringLiteral("propertySectionTitle")))
             titles << l->text();
         QCOMPARE(titles, (QStringList{QStringLiteral("OBS"), QStringLiteral("Twitch"), QStringLiteral("YouTube"),
-                                      QStringLiteral("Kamera-Dienst")}));
+                                      QStringLiteral("Kamera-Dienst"), QStringLiteral("Farbwahl mit Kanalpunkten")}));
         QCOMPARE(enabled->text(), QStringLiteral("Mit dem Kamera-Dienst verbinden"));
         QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled() && enabled->isEnabled(), 3000);
         QVERIFY(host->isEnabled() && port->isEnabled());
@@ -2443,6 +2517,133 @@ private slots:
                                      && m_check->settings()->settings.cameraHost.isEmpty(), 3000);
         QTRY_VERIFY_WITH_TIMEOUT(m_client->cameraService()
                                      && m_client->cameraService()->state == QStringLiteral("off"), 3000);
+    }
+
+    // P16 B8: Bereich «Farbwahl mit Kanalpunkten» mit eigenem Kern gegen den Twitch-Testserver (nie
+    // Twitch). «Auf Twitch anlegen …» schickt color_rewards_create erst nach der Rückfrage; neue
+    // Kosten gelten mit «OK» auch für die angelegten Belohnungen.
+    void settingsDialogColorVote()
+    {
+        testhelp::TwitchTestServer server;
+        server.deviceInterval = 1;
+        QVERIFY(server.start());
+        QTemporaryDir data;
+        const auto runtime = testhelp::runtimeDir();
+        QVERIFY(data.isValid() && runtime->isValid());
+        QVERIFY(testhelp::writeEmptyActions(data.path()));
+        const QString socket = runtime->filePath(QStringLiteral("kern.sock"));
+        const QString home = testhelp::testConfigHome();
+        QFile ini(home + QStringLiteral("/dons-streaming-studio-entwicklung/kern.ini"));
+        QVERIFY(ini.open(QIODevice::Append));
+        ini.write("[twitch]\naktiv=ja\nclient-id=testclient\n");
+        ini.close();
+        std::unique_ptr<QProcess> core = testhelp::startCore(
+            data.path(), socket, home, {QStringLiteral("--twitch-testserver"), server.baseUrl().toString()});
+        QString log;
+        QVERIFY2(testhelp::waitForLog(core.get(), QStringLiteral("Verbindung offen"), &log), qPrintable(log));
+        {
+            CoreClient::Options o;
+            o.socketPath = socket;
+            o.program = QStringLiteral("dss-app");
+            o.version = version();
+            CoreClient client(o);
+            MainWindow window(darkTheme(), false, &client);
+            window.resize(1280, 800);
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            client.start();
+            QTRY_VERIFY_WITH_TIMEOUT(client.isConnected() && client.colorVote() && client.twitchStatus(), 5000);
+            if (!client.twitchStatus()->enabled) {
+                window.close();
+                core->waitForFinished(3000);
+                QSKIP("Kern ohne Twitch gebaut (DSS_CORE_TWITCH aus)");
+            }
+
+            window.findChild<QAction *>(QStringLiteral("settingsAction"))->trigger();
+            QDialog *dialog = nullptr;
+            QTRY_VERIFY_WITH_TIMEOUT((dialog = window.findChild<QDialog *>(QStringLiteral("settingsDialog")))
+                                         && dialog->isVisible(), 3000);
+            auto *cost = dialog->findChild<QSpinBox *>(QStringLiteral("settingsColorVoteCost"));
+            auto *halfLife = dialog->findChild<QSpinBox *>(QStringLiteral("settingsColorVoteHalfLife"));
+            auto *create = dialog->findChild<QPushButton *>(QStringLiteral("settingsColorRewardsCreate"));
+            auto *reset = dialog->findChild<QPushButton *>(QStringLiteral("settingsColorVoteReset"));
+            auto *ok = dialog->findChild<QPushButton *>(QStringLiteral("settingsOk"));
+            auto *problem = dialog->findChild<QLabel *>(QStringLiteral("settingsProblem"));
+            QLabel *rewards = nullptr;
+            QLabel *points = nullptr;
+            for (QLabel *l : dialog->findChildren<QLabel *>(QStringLiteral("hintLabel"))) {
+                if (l->property("controlKey").toString() == QStringLiteral("settingsColorRewards"))
+                    rewards = l;
+                else if (l->property("controlKey").toString() == QStringLiteral("settingsColorVotePoints"))
+                    points = l;
+            }
+            QVERIFY(cost && halfLife && create && reset && ok && problem && rewards && points);
+            QTRY_VERIFY_WITH_TIMEOUT(ok->isEnabled() && cost->isEnabled(), 3000);
+            QCOMPARE(cost->value(), 250);
+            QCOMPARE(cost->suffix(), QStringLiteral(" Punkte"));
+            QCOMPARE(halfLife->value(), 30);
+            QCOMPARE(halfLife->suffix(), QStringLiteral(" min"));
+            QCOMPARE(rewards->text(), QStringLiteral("nicht angelegt"));
+            QCOMPARE(points->text(), QStringLiteral("noch keine Stimme"));
+            QVERIFY(!create->autoDefault() && !reset->autoDefault());
+            QVERIFY(!create->isEnabled());
+            QCOMPARE(create->toolTip(), QStringLiteral("Zuerst den Kanal im Bereich «Twitch» anmelden"));
+            QVERIFY(!reset->isEnabled());
+            QCOMPARE(reset->toolTip(), QStringLiteral("Noch keine Stimme"));
+
+            // Kanal anmelden: Knopf frei
+            QVERIFY(client.sendTwitchAccountRequest(msg::kTwitchLoginStart, QStringLiteral("channel")) != 0);
+            const testhelp::TwitchTestUser channel{QStringLiteral("100000001"), QStringLiteral("testkanal")};
+            QVERIFY(QTest::qWaitFor([&] { return server.approveLatest(channel); }, 5000));
+            QTRY_VERIFY_WITH_TIMEOUT(create->isEnabled(), 5000);
+
+            // Rückfrage mit «Abbrechen»: nichts geht an den Kern, nichts auf Twitch
+            const int rewardsHeight = rewards->height();
+            QString question;
+            answerDialog([&question](QWidget *box) {
+                if (auto *b = qobject_cast<QMessageBox *>(box))
+                    question = b->text();
+                clickButton(box, QStringLiteral("Abbrechen"));
+            });
+            create->click();
+            QCOMPARE(question, QStringLiteral("Sechs Belohnungen «Farbe: Rot» bis «Farbe: Violett» zu je 250 Punkten "
+                                              "auf deinem Twitch-Kanal anlegen?"));
+            QTest::qWait(500);
+            QVERIFY(server.rewards.isEmpty());
+            QCOMPARE(rewards->text(), QStringLiteral("nicht angelegt"));
+
+            // «Anlegen»: sechs Belohnungen, Zustand «6 angelegt», Knopf danach gesperrt
+            answerDialog([](QWidget *box) { clickButton(box, QStringLiteral("Anlegen")); });
+            create->click();
+            QTRY_COMPARE_WITH_TIMEOUT(server.rewards.size(), 6, 5000);
+            QTRY_COMPARE_WITH_TIMEOUT(rewards->text(), QStringLiteral("6 angelegt"), 5000);
+            QCOMPARE(rewards->property("state").toString(), QStringLiteral("normal"));
+            QCOMPARE(rewards->height(), rewardsHeight);
+            QVERIFY(!create->isEnabled());
+            QCOMPARE(create->toolTip(), QStringLiteral("Alle sechs Belohnungen sind schon da"));
+            QVERIFY(problem->text().isEmpty());
+            // Bild für den Prüfer (nur mit DSS_TEST_BILDER)
+            if (const QString dir = qEnvironmentVariable("DSS_TEST_BILDER"); !dir.isEmpty()) {
+                dialog->findChild<QScrollArea *>(QStringLiteral("settingsScroll"))->ensureWidgetVisible(reset);
+                QTest::qWait(200);
+                dialog->grab().save(dir + QStringLiteral("/einstellungen-farbwahl.png"));
+            }
+
+            // Kosten und Halbwertszeit mit «OK»: im Kern und auf Twitch
+            cost->setValue(300);
+            halfLife->setValue(45);
+            QTest::mouseClick(ok, Qt::LeftButton);
+            QTRY_VERIFY_WITH_TIMEOUT(!dialog->isVisible(), 3000);
+            QTRY_VERIFY_WITH_TIMEOUT(client.settings() && client.settings()->settings.colorVoteCost == 300
+                                         && client.settings()->settings.colorVoteHalfLifeMinutes == 45, 3000);
+            QTRY_VERIFY_WITH_TIMEOUT(std::all_of(server.rewards.cbegin(), server.rewards.cend(),
+                                                 [](const auto &r) { return r.cost == 300; }), 5000);
+            window.close(); // bittet den Kern, sich zu beenden (einziges Fenster)
+        }
+        if (core->state() != QProcess::NotRunning && !core->waitForFinished(3000)) {
+            core->terminate();
+            core->waitForFinished(3000);
+        }
     }
 
     // P10, Punkt 77: Dialog mit einem eigenen Kern, dessen kern.ini ungültig ist: «OK» ausgegraut,

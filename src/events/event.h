@@ -23,7 +23,8 @@ struct Event
 };
 
 // P16 A9: Marke des Probelaufs in data (dss-core --vorfuehrung, demo_event). Darf an jedem Typ
-// stehen, nur mit dem Wert true; das Aktionssystem übergeht solche Ereignisse.
+// stehen, nur mit dem Wert true; das Aktionssystem übergeht solche Ereignisse. P16 B9: Solche
+// Ereignisse gehen nie nach Twitch (kein PATCH der Farbwahl).
 inline constexpr char kDemoField[] = "demo";
 bool isDemo(const Event &event);
 

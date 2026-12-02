@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QSet>
 
 #include <cmath>
@@ -686,6 +687,22 @@ QJsonObject sourceChangesToJson(const SourceChanges &c)
         ch.insert(QStringLiteral("platform_icon"), *c.chatPlatformIcon);
     if (!ch.isEmpty())
         o.insert(QStringLiteral("chat"), ch);
+    // P16 B7: changes.background, Namen wie in der Overlay-Datei
+    QJsonObject b;
+    if (c.hueMode)
+        b.insert(QStringLiteral("hue_mode"), hueModeName(*c.hueMode));
+    if (c.hue)
+        b.insert(QStringLiteral("hue"), *c.hue);
+    if (c.saturation)
+        b.insert(QStringLiteral("saturation"), *c.saturation);
+    if (c.glow)
+        b.insert(QStringLiteral("glow"), *c.glow);
+    if (c.bar)
+        b.insert(QStringLiteral("bar"), *c.bar);
+    if (c.barHeight)
+        b.insert(QStringLiteral("bar_height"), *c.barHeight);
+    if (!b.isEmpty())
+        o.insert(QStringLiteral("background"), b);
     return o;
 }
 
@@ -752,7 +769,8 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
                            QStringLiteral("width"), QStringLiteral("height"),
                            QStringLiteral("rotation"), QStringLiteral("flip_horizontal"),
                            QStringLiteral("flip_vertical"), QStringLiteral("visible"),
-                           QStringLiteral("video"), QStringLiteral("text"), QStringLiteral("chat")},
+                           QStringLiteral("video"), QStringLiteral("text"), QStringLiteral("chat"),
+                           QStringLiteral("background")},
                        QStringLiteral("changes."), error)
         || !optionalStringChange(o, QStringLiteral("name"), &c.name, error)
         || !optionalIntChange(o, QStringLiteral("x"), &c.x, error)
@@ -831,6 +849,34 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
                 return false;
             }
             c.chatPlatforms = p;
+        }
+    }
+    // P16 B7
+    if (o.contains(QStringLiteral("background"))) {
+        if (!o.value(QStringLiteral("background")).isObject()) {
+            *error = QStringLiteral("Feld changes.background muss ein Objekt sein");
+            return false;
+        }
+        const QJsonObject b = o.value(QStringLiteral("background")).toObject();
+        std::optional<QString> hueMode;
+        if (!onlyKnownKeys(b, {QStringLiteral("hue_mode"), QStringLiteral("hue"),
+                               QStringLiteral("saturation"), QStringLiteral("glow"),
+                               QStringLiteral("bar"), QStringLiteral("bar_height")},
+                           QStringLiteral("changes.background."), error)
+            || !optionalStringChange(b, QStringLiteral("hue_mode"), &hueMode, error)
+            || !optionalIntChange(b, QStringLiteral("hue"), &c.hue, error)
+            || !optionalIntChange(b, QStringLiteral("saturation"), &c.saturation, error)
+            || !optionalIntChange(b, QStringLiteral("glow"), &c.glow, error)
+            || !optionalBoolChange(b, QStringLiteral("bar"), &c.bar, error)
+            || !optionalIntChange(b, QStringLiteral("bar_height"), &c.barHeight, error))
+            return false;
+        if (hueMode) {
+            HueMode m = HueMode::Vote;
+            if (!hueModeFromName(*hueMode, &m)) {
+                *error = QStringLiteral("Feld changes.background.hue_mode muss vote oder fixed sein");
+                return false;
+            }
+            c.hueMode = m;
         }
     }
     *changes = c;
@@ -1166,6 +1212,9 @@ QJsonObject settingsMessage(const SettingsInfo &info)
     o.insert(QStringLiteral("youtube_quota"), info.settings.youtubeQuota);
     o.insert(QStringLiteral("youtube_quota_min"), info.youtubeQuotaMin);
     o.insert(QStringLiteral("youtube_quota_max"), info.youtubeQuotaMax);
+    // P16 B
+    o.insert(QStringLiteral("color_vote_cost"), info.settings.colorVoteCost);
+    o.insert(QStringLiteral("color_vote_half_life_min"), info.settings.colorVoteHalfLifeMinutes);
     return o;
 }
 
@@ -1187,7 +1236,12 @@ bool parseSettings(const QJsonObject &message, SettingsInfo *info, QString *erro
         || !requireBool(message, QStringLiteral("twitch_client_secret_set"), &i.twitchClientSecretSet, error)
         || !requireBool(message, QStringLiteral("camera_enabled"), &i.settings.cameraEnabled, error)
         || !requireString(message, QStringLiteral("camera_host"), &i.settings.cameraHost, error)
-        || !requireIntField(message, QStringLiteral("camera_port"), 0, maxPort, &i.settings.cameraPort, error))
+        || !requireIntField(message, QStringLiteral("camera_port"), 0, maxPort, &i.settings.cameraPort, error)
+        // P16 B
+        || !requireIntField(message, QStringLiteral("color_vote_cost"), kColorVoteMinCost, kColorVoteMaxCost,
+                            &i.settings.colorVoteCost, error)
+        || !requireIntField(message, QStringLiteral("color_vote_half_life_min"), kColorVoteMinHalfLifeMinutes,
+                            kColorVoteMaxHalfLifeMinutes, &i.settings.colorVoteHalfLifeMinutes, error))
         return false;
     // P16 A
     constexpr int quotaMax = std::numeric_limits<int>::max();
@@ -1283,6 +1337,11 @@ QJsonObject settingsUpdateMessage(const SettingsUpdate &update)
         o.insert(QStringLiteral("youtube_client_secret"), *update.youtubeClientSecret);
     if (update.youtubeQuota)
         o.insert(QStringLiteral("youtube_quota"), *update.youtubeQuota);
+    // P16 B
+    if (update.colorVoteCost)
+        o.insert(QStringLiteral("color_vote_cost"), *update.colorVoteCost);
+    if (update.colorVoteHalfLifeMinutes)
+        o.insert(QStringLiteral("color_vote_half_life_min"), *update.colorVoteHalfLifeMinutes);
     if (!update.audioRoutes.isEmpty()) {
         QJsonObject routes;
         for (auto it = update.audioRoutes.constBegin(); it != update.audioRoutes.constEnd(); ++it) {
@@ -1414,6 +1473,16 @@ bool parseSettingsUpdate(const QJsonObject &message, SettingsUpdate *update, QSt
             return false;
         u.youtubeQuota = quota;
     }
+    // P16 B: Bereich prüft der Kern (validateColorVoteCost, validateColorVoteHalfLife)
+    for (const auto &[key, target] : {std::pair{QStringLiteral("color_vote_cost"), &u.colorVoteCost},
+                                      std::pair{QStringLiteral("color_vote_half_life_min"), &u.colorVoteHalfLifeMinutes}}) {
+        if (!message.contains(key))
+            continue;
+        int value = 0;
+        if (!requireIntField(message, key, std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), &value, error))
+            return false;
+        *target = value;
+    }
     // P12b b3: je Zweck ein Objekt mit output und/oder offset_ms (mindestens eines)
     if (message.contains(QStringLiteral("audio_routes"))) {
         const QJsonValue routes = message.value(QStringLiteral("audio_routes"));
@@ -1448,7 +1517,7 @@ bool parseSettingsUpdate(const QJsonObject &message, SettingsUpdate *update, QSt
     if (!u.port && !u.homeAddress && !u.obsEnabled && !u.obsHost && !u.obsPort && !u.obsPassword
         && u.audioRoutes.isEmpty() && !u.twitchEnabled && !u.twitchClientId && !u.twitchClientSecret
         && !u.cameraEnabled && !u.cameraHost && !u.cameraPort && !u.youtubeEnabled && !u.youtubeClientId
-        && !u.youtubeClientSecret && !u.youtubeQuota) {
+        && !u.youtubeClientSecret && !u.youtubeQuota && !u.colorVoteCost && !u.colorVoteHalfLifeMinutes) {
         *error = QStringLiteral("update_settings ohne Wert");
         return false;
     }
@@ -2597,6 +2666,149 @@ QJsonObject youtubeRequestMessage(const char *type, qint64 requestId)
 }
 
 bool parseYouTubeRequest(const QJsonObject &message, qint64 *requestId, QString *error)
+{
+    return requireInt(message, QStringLiteral("request_id"), 0, qint64(1) << 53, requestId, error);
+}
+
+// P16 B2: background_files
+QJsonObject backgroundFilesMessage(const BackgroundFilesInfo &info)
+{
+    const auto textOrNull = [](const QString &text) {
+        return text.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text);
+    };
+    QJsonObject o = typed(msg::kBackgroundFiles);
+    for (BackgroundFileKind kind : kBackgroundFileKinds) {
+        const BackgroundFileInfo &f = info.at(kind);
+        o.insert(backgroundFileKey(kind), QJsonObject{{QStringLiteral("present"), f.present},
+                                                      {QStringLiteral("sha256"), textOrNull(f.sha256)},
+                                                      {QStringLiteral("width"), f.width},
+                                                      {QStringLiteral("height"), f.height},
+                                                      {QStringLiteral("error"), textOrNull(f.error)}});
+    }
+    return o;
+}
+
+bool parseBackgroundFiles(const QJsonObject &message, BackgroundFilesInfo *info, QString *error)
+{
+    static const QRegularExpression sha256(QStringLiteral("^[0-9a-f]{64}$"));
+    BackgroundFilesInfo result;
+    for (BackgroundFileKind kind : kBackgroundFileKinds) {
+        const QString key = backgroundFileKey(kind);
+        const QJsonValue v = message.value(key);
+        if (!v.isObject()) {
+            *error = QStringLiteral("Feld %1 fehlt oder ist kein Objekt").arg(key);
+            return false;
+        }
+        const QJsonObject o = v.toObject();
+        BackgroundFileInfo &f = result.at(kind);
+        if (!requireBool(o, QStringLiteral("present"), &f.present, error)
+            || !requireIntField(o, QStringLiteral("width"), 0, kBackgroundFileMaxSide, &f.width, error)
+            || !requireIntField(o, QStringLiteral("height"), 0, kBackgroundFileMaxSide, &f.height, error))
+            return false;
+        for (const auto &[name, text] : {std::pair{QStringLiteral("sha256"), &f.sha256},
+                                         std::pair{QStringLiteral("error"), &f.error}}) {
+            const QJsonValue t = o.value(name);
+            if (t.isString() && !t.toString().isEmpty()) {
+                *text = t.toString();
+            } else if (!t.isNull()) {
+                *error = QStringLiteral("Feld %1.%2 fehlt oder ist weder Text noch null").arg(key, name);
+                return false;
+            }
+        }
+        // Gültig: Prüfsumme und Masse; fehlt oder ungültig: nichts davon; Meldung nur, wenn vorhanden.
+        const bool consistent = f.valid() ? sha256.match(f.sha256).hasMatch() && f.width > 0 && f.height > 0
+                                          : f.sha256.isEmpty() && f.width == 0 && f.height == 0
+                                                && (f.present || f.error.isEmpty());
+        if (!consistent) {
+            *error = QStringLiteral("Feld %1 widersprüchlich (present, sha256, width, height, error)").arg(key);
+            return false;
+        }
+    }
+    *info = result;
+    return true;
+}
+
+// P16 B6: color_vote, color_vote_reset, color_rewards_create
+QJsonObject colorVoteMessage(const ColorVoteInfo &info)
+{
+    QJsonObject o = typed(msg::kColorVote);
+    o.insert(QStringLiteral("hue"), info.hue ? QJsonValue(*info.hue) : QJsonValue(QJsonValue::Null));
+    o.insert(QStringLiteral("from_hue"), info.fromHue);
+    o.insert(QStringLiteral("transition_ms"), double(info.transitionMs));
+    o.insert(QStringLiteral("elapsed_ms"), double(info.elapsedMs));
+    QJsonObject points;
+    for (auto it = info.points.constBegin(); it != info.points.constEnd(); ++it)
+        points.insert(it.key(), double(it.value()));
+    o.insert(QStringLiteral("points"), points);
+    QJsonObject rewards;
+    for (auto it = info.rewards.constBegin(); it != info.rewards.constEnd(); ++it)
+        rewards.insert(it.key(), QJsonObject{{QStringLiteral("state"), it->state},
+                                             {QStringLiteral("message"), it->message.isEmpty()
+                                                                             ? QJsonValue(QJsonValue::Null)
+                                                                             : QJsonValue(it->message)}});
+    o.insert(QStringLiteral("rewards"), rewards);
+    o.insert(QStringLiteral("half_life_min"), info.halfLifeMinutes);
+    o.insert(QStringLiteral("cost"), info.cost);
+    o.insert(QStringLiteral("file_error"), info.fileError.isEmpty() ? QJsonValue(QJsonValue::Null)
+                                                                    : QJsonValue(info.fileError));
+    return o;
+}
+
+bool parseColorVoteMessage(const QJsonObject &message, ColorVoteInfo *info, QString *error)
+{
+    constexpr qint64 maxMs = qint64(1) << 53;
+    ColorVoteInfo i;
+    if (!optionalNumber(message, QStringLiteral("hue"), &i.hue, error)
+        || !requireInt(message, QStringLiteral("transition_ms"), 0, maxMs, &i.transitionMs, error)
+        || !requireInt(message, QStringLiteral("elapsed_ms"), 0, maxMs, &i.elapsedMs, error)
+        || !requireIntField(message, QStringLiteral("half_life_min"), 0, std::numeric_limits<int>::max(),
+                            &i.halfLifeMinutes, error)
+        || !requireIntField(message, QStringLiteral("cost"), 0, std::numeric_limits<int>::max(), &i.cost, error)
+        || !optionalTextField(message, QStringLiteral("file_error"), &i.fileError, error))
+        return false;
+    const QJsonValue from = message.value(QStringLiteral("from_hue"));
+    if (!from.isDouble() || from.toDouble() < 0 || from.toDouble() >= 360 || (i.hue && *i.hue >= 360)) {
+        *error = QStringLiteral("hue oder from_hue nicht im Bereich 0 bis unter 360");
+        return false;
+    }
+    i.fromHue = from.toDouble();
+    const QJsonValue points = message.value(QStringLiteral("points"));
+    const QJsonValue rewards = message.value(QStringLiteral("rewards"));
+    if (!points.isObject() || !rewards.isObject()) {
+        *error = QStringLiteral("Feld points oder rewards fehlt oder ist kein Objekt");
+        return false;
+    }
+    for (VoteColor color : kVoteColors) {
+        const QString key = voteColorKey(color);
+        qint64 p = 0;
+        if (!requireInt(points.toObject(), key, 0, maxMs, &p, error))
+            return false;
+        i.points.insert(key, p);
+        const QJsonObject r = rewards.toObject().value(key).toObject();
+        ColorRewardInfo reward;
+        if (!requireString(r, QStringLiteral("state"), &reward.state, error)
+            || !optionalTextField(r, QStringLiteral("message"), &reward.message, error))
+            return false;
+        static const QStringList states{QString::fromLatin1(kRewardMissing), QString::fromLatin1(kRewardCreated),
+                                        QString::fromLatin1(kRewardForeign), QString::fromLatin1(kRewardError)};
+        if (!states.contains(reward.state)) {
+            *error = QStringLiteral("rewards.%1.state «%2» unbekannt").arg(key, reward.state);
+            return false;
+        }
+        i.rewards.insert(key, reward);
+    }
+    *info = i;
+    return true;
+}
+
+QJsonObject colorVoteRequestMessage(const char *type, qint64 requestId)
+{
+    QJsonObject o = typed(type);
+    o.insert(QStringLiteral("request_id"), double(requestId));
+    return o;
+}
+
+bool parseColorVoteRequest(const QJsonObject &message, qint64 *requestId, QString *error)
 {
     return requireInt(message, QStringLiteral("request_id"), 0, qint64(1) << 53, requestId, error);
 }

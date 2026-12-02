@@ -13,6 +13,7 @@
 #include <QPointer>
 #include <QSet>
 
+#include <memory>
 #include <optional>
 
 class QLocalServer;
@@ -21,6 +22,7 @@ class QTimer;
 class ActionService;
 class ChatCore;
 class YouTubeCore;
+struct ColorCoreState; // P16 B6, colorcore.cpp
 
 namespace dss {
 class ActionSound;
@@ -260,6 +262,30 @@ private:
     // P10c: Werte aus den Einstellungen an die Verbindung zu OBS.
     void applyObsSettings(bool passwordChanged = false);
     QJsonObject obsStatusMessage() const;
+    // P16 B2 (colorcore.cpp): Bilder des Hintergrunds prüfen, background_files, an den Server geben
+    void setupBackgroundFiles();
+    QJsonObject backgroundFilesMessage() const;
+    void connectBackgroundFiles();
+    // P16 B6 (colorcore.cpp): Farbwahl mit Kanalpunkten. setupColorVote liest farbwahl.json und hört
+    // auf twitch.reward_redeemed; colorVoteMessage für hello; handleColorVoteRequest für
+    // color_vote_reset und color_rewards_create; applyColorVoteSettings nach jeder Änderung der
+    // Einstellungen ([farbwahl]); connectColorVoteTwitch in setTwitchService (Nachholen beim Anmelden).
+    void setupColorVote();
+    QJsonObject colorVoteMessage() const;
+    void handleColorVoteRequest(QLocalSocket *socket, const QJsonObject &message);
+    void applyColorVoteSettings();
+    void connectColorVoteTwitch();
+    bool saveColorVote(QString *error);
+    void onColorRedeemed(const dss::events::Event &event);
+    // Neu rechnen (Einlösung, Takt, Zurücksetzen): neues Ziel beginnt einen Übergang; color_vote an
+    // alle, wenn sich etwas geändert hat, «event: hue» an die Seiten bei neuem Ziel.
+    void recalcColorVote(bool force = false);
+    QJsonObject hueData() const;
+    void onColorTwitchChanged();
+    void syncColorRewards();
+    void catchUpRedemptions();
+    void createColorRewards(QLocalSocket *socket, qint64 requestId);
+    void fulfillColorRedemption(const QString &rewardId, const QString &redemptionId);
     void onObsChanged();
     // P10c, E-29: Quellen in OBS. Antwort als change_result, sobald OBS geantwortet hat.
     QJsonObject obsSourcesMessage() const;
@@ -291,6 +317,8 @@ private:
     QString m_socketPath;
     dss::CoreSettingsStore *m_settings = nullptr;
     dss::OverlayServer *m_overlayServer = nullptr;
+    dss::BackgroundFileWatcher *m_backgroundFiles = nullptr; // P16 B2
+    std::shared_ptr<ColorCoreState> m_color;                 // P16 B6 (colorcore.cpp)
     dss::OverlayLiveState *m_live = nullptr; // P14 d
     ChatCore *m_chat = nullptr;              // P16 A5
     dss::obs::ObsConnection *m_obs = nullptr;

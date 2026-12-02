@@ -1,8 +1,12 @@
 # 08 – Schnittstelle Kern–Fenster
 
-Stand: 2026-11-17 (P14 b3, t und d zusammengeführt, z1b, e2-2; P15 d2, e4, f1, f2a ohne neue Version). Version der Schnittstelle: **21** (seit P16 A5). Massgebend ist der Code: Nachrichten in `src/common/protocol.h/.cpp` (Aktionssystem in `src/common/actionprotocol.h/.cpp`, Kern-Seite in `src/core/actionservice.cpp`, seit P14 b3; Kamera-Dienst in `src/common/cameraprotocol.h/.cpp`, Verbindung in `src/camera/`, seit P15 d2), Kern in `src/core/coreservice.cpp`, Ereignisfluss und Typenliste in `src/events/` (seit P13), Fenster-Seite in `src/common/coreclient.cpp`, verzögertes Speichern in `src/common/savescheduler.h/.cpp`, Overlay-Server in `src/server/`, Seite der Browserquelle in `web/`, Anbindung an OBS in `src/obs/`, Ton der Videos in `src/core/videoaudio.cpp`, `src/audio/` und `src/media/audiodecoder.cpp` (seit P12b). Tests: `tst_protocol` und `tst_aenderungen` (alle Nachrichten lesen und schreiben, Abweisungen, Zusammenfassen, ohne Qt Gui), `tst_kernverbindung` und `tst_bearbeiten` (Kern als eigener Prozess, Zusammenspiel, zwei Fenster, Neustart), `tst_kerneinstellungen` (kern.ini ohne Kern), `tst_medienliste` (`medien.json` ohne Kern, seit P10b), `tst_medien` (Medienliste, Videoformate und `dss-cli` mit Kern als eigenem Prozess), `tst_uebernehmen` (Übernehmen von Dateien im eigenen Thread), `tst_overlayserver` (Overlay-Server ohne Fenster), `tst_browserquelle` (Seite in Qt WebEngine über die Adresse im Heimnetz, Stufe 1), `tst_obsprotokoll`, `tst_obsverbindung`, `tst_obspasswort`, `tst_obsquellen` (Anbindung an OBS gegen einen Testserver auf `127.0.0.1`, seit P10c), `tst_tondecoder`, `tst_tonmischer` (ohne Gerät), `tst_tonausgang` (PipeWire mit einer virtuellen Senke), `tst_kernton` (Kern als eigener Prozess mit Ersatzausgang, seit P12b), `tst_ereignisfluss` (Fluss ohne Kern, seit P13), `tst_kernaktionen` (Aktionssystem mit Kern und `dss-cli` als eigenen Prozessen, seit P14 b3), `tst_zuschauerimport` (Zuschauer-Import ohne Kern, seit P14 z1b auch über Kern, `dss-cli` und `scripts/zuschauer-import.sh`), `tst_laufzustand` (Laufzustand, Platzhalter, Profilbilder gegen einen Testserver auf `127.0.0.1`, Kern und `dss-cli live…`, seit P14 d), `tst_kameradienst` (Verbindung zum Kamera-Dienst ohne Kern) und `tst_kernkamera` (Nachrichten, feste Liste, Kern und `dss-cli kamera-…` gegen den Kamera-Dienst in der Attrappe auf `127.0.0.1`, seit P15 d2); dazu `scripts/tonpruefung.py` (ganzer Weg Seite → Kern → PipeWire, unhörbar, nicht in `ctest`).
+Stand: 2026-11-17 (P14 b3, t und d zusammengeführt, z1b, e2-2; P15 d2, e4, f1, f2a ohne neue Version). Version der Schnittstelle: **22** (seit P16 V1: Spur A brachte 21, Spur B 22; 22 enthält alles aus 21). Massgebend ist der Code: Nachrichten in `src/common/protocol.h/.cpp` (Aktionssystem in `src/common/actionprotocol.h/.cpp`, Kern-Seite in `src/core/actionservice.cpp`, seit P14 b3; Kamera-Dienst in `src/common/cameraprotocol.h/.cpp`, Verbindung in `src/camera/`, seit P15 d2), Kern in `src/core/coreservice.cpp`, Ereignisfluss und Typenliste in `src/events/` (seit P13), Fenster-Seite in `src/common/coreclient.cpp`, verzögertes Speichern in `src/common/savescheduler.h/.cpp`, Overlay-Server in `src/server/`, Seite der Browserquelle in `web/`, Anbindung an OBS in `src/obs/`, Ton der Videos in `src/core/videoaudio.cpp`, `src/audio/` und `src/media/audiodecoder.cpp` (seit P12b). Tests: `tst_protocol` und `tst_aenderungen` (alle Nachrichten lesen und schreiben, Abweisungen, Zusammenfassen, ohne Qt Gui), `tst_kernverbindung` und `tst_bearbeiten` (Kern als eigener Prozess, Zusammenspiel, zwei Fenster, Neustart), `tst_kerneinstellungen` (kern.ini ohne Kern), `tst_medienliste` (`medien.json` ohne Kern, seit P10b), `tst_medien` (Medienliste, Videoformate und `dss-cli` mit Kern als eigenem Prozess), `tst_uebernehmen` (Übernehmen von Dateien im eigenen Thread), `tst_overlayserver` (Overlay-Server ohne Fenster), `tst_browserquelle` (Seite in Qt WebEngine über die Adresse im Heimnetz, Stufe 1), `tst_obsprotokoll`, `tst_obsverbindung`, `tst_obspasswort`, `tst_obsquellen` (Anbindung an OBS gegen einen Testserver auf `127.0.0.1`, seit P10c), `tst_tondecoder`, `tst_tonmischer` (ohne Gerät), `tst_tonausgang` (PipeWire mit einer virtuellen Senke), `tst_kernton` (Kern als eigener Prozess mit Ersatzausgang, seit P12b), `tst_ereignisfluss` (Fluss ohne Kern, seit P13), `tst_kernaktionen` (Aktionssystem mit Kern und `dss-cli` als eigenen Prozessen, seit P14 b3), `tst_zuschauerimport` (Zuschauer-Import ohne Kern, seit P14 z1b auch über Kern, `dss-cli` und `scripts/zuschauer-import.sh`), `tst_laufzustand` (Laufzustand, Platzhalter, Profilbilder gegen einen Testserver auf `127.0.0.1`, Kern und `dss-cli live…`, seit P14 d), `tst_kameradienst` (Verbindung zum Kamera-Dienst ohne Kern) und `tst_kernkamera` (Nachrichten, feste Liste, Kern und `dss-cli kamera-…` gegen den Kamera-Dienst in der Attrappe auf `127.0.0.1`, seit P15 d2); dazu `scripts/tonpruefung.py` (ganzer Weg Seite → Kern → PipeWire, unhörbar, nicht in `ctest`).
 
 Seit P08 kann das Fenster über die Schnittstelle **ändern** (Abschnitt «Änderungen»). Jede Änderung geht als Nachricht an den Kern; nur der Kern schreibt Dateien (K-03). Der **Token** eines Overlays steht seit P10 nur in der Adresse der Browserquelle (`browser_source`), und die bekommt nur die Verbindung, die danach fragt; geändert wird er mit `new_token`. In Overlays, Listen und im Protokoll steht er nie (CLAUDE.md Regel 12).
+
+### Version 22 (P16 B2)
+
+Neu ist `background_files` (Kern → Fenster, Abschnitt «Hintergrund und Farbwahl»); ein Fenster der Version 20 kennt die Nachricht nicht. Die Seite bekommt die Bilder des Nutzers unter `…/hintergrund/` (Abschnitt «Overlay-Server»). Spur B setzt die Nummer gleich auf 22, 21 ist für Spur A vergeben (Plan P16, 3.1); nach dem Zusammenführen enthält 22 auch alles aus 21. Darum stieg die Version. Seit P16 B6 gibt es `color_vote` (Kern → Fenster, nach `hello` und bei jeder Änderung an alle), `color_vote_reset`, `color_rewards_create`, die Felder `color_vote_*` in `settings` und `update_settings` und für die Seite `event: hue`; seit P16 B7 kennt `update_source` das Objekt `changes.background` (Abschnitt «Hintergrund und Farbwahl»). Seit P16 V1 ist Spur A zusammengeführt: Ein Kern der Version 22 hat alles aus Version 21; der Probelauf Farbe (`dss-cli probelauf-farbe`) geht über `demo_event` aus P16 A9.
 
 ### Version 21 (P16 A5)
 
@@ -173,7 +177,7 @@ Fenster                                 Kern
 ```
 
 1. Beide Seiten schicken ihr `hello` sofort nach dem Verbinden, ohne auf die andere zu warten.
-2. Das Fenster gilt als verbunden, sobald das `hello` des Kerns mit `protocol_version` = 21 da ist. Bei einer anderen Version trennt das Fenster und zeigt «Kern hat Schnittstelle Version X, das Fenster kennt Version 21».
+2. Das Fenster gilt als verbunden, sobald das `hello` des Kerns mit `protocol_version` = 22 da ist. Bei einer anderen Version trennt das Fenster und zeigt «Kern hat Schnittstelle Version X, das Fenster kennt Version 22».
 3. Der Kern prüft das `hello` des Fensters. Bei einer anderen Version schickt er `error` mit `protocol_version` und trennt. Andere Nachrichten vor dem `hello` beantwortet er mit `error` `hello_missing` und übergeht sie.
 4. Nach dem `hello` schickt der Kern `overlay_list`, `media_list` (seit Version 10; hat sie sich seit der letzten geändert, zum Beispiel weil eine Datei in `media/` fehlt, an alle), `import_progress` (nur während einer Übernahme), `connections`, `server_status`, `obs_status`, `obs_sources` (beide seit Version 11), `audio_outputs` (seit Version 12), `camera_service` (seit Version 19, P15 d2), `actions_config` und `actions_status` (seit Version 15, P14 b3), `overlay_live` (seit Version 16, P14 d), `overlay_chat` (seit Version 21, P16 A5) und, falls schon gemessen, die letzte `stats`.
 5. Danach schickt der Kern jede Sekunde `stats`, bei Änderungen `overlay_changed`, `overlay_removed`, `overlay_list`, `media_list` (wenn sich die Medienliste geändert hat, auch durch eine Änderung an einem Overlay: «verwendet in»), `import_progress` und (wenn eine neue Schriftdatei dazukam) `font_list` an **alle** begrüssten Verbindungen.
@@ -724,6 +728,11 @@ Objekt `changes` (nur angegebene Felder ändern sich, mindestens eines; unbekann
 | `chat.fade_after_s` | ganze Zahl | nur Chat: Ausblenden nach Sekunden, 0 bis 3600, 0 = nie |
 | `chat.text_color` | Text | nur Chat: `#RRGGBBAA` |
 | `chat.shadow`, `chat.platform_icon` | true/false | nur Chat: Schatten, Symbol der Plattform vor dem Namen |
+| `background.hue_mode` | Text | nur Hintergrund, seit Version 22 (P16 B7): `vote` (Kanalpunkte) oder `fixed` |
+| `background.hue` | ganze Zahl | nur Hintergrund, seit Version 22: Farbton 0 bis 359 |
+| `background.saturation`, `background.glow` | ganze Zahl | nur Hintergrund, seit Version 22: Prozent, 0 bis 200 bzw. 0 bis 100 |
+| `background.bar` | true/false | nur Hintergrund, seit Version 22: Farbleiste zeigen |
+| `background.bar_height` | ganze Zahl | nur Hintergrund, seit Version 22: Höhe der Leiste in Pixeln, 4 bis 100 |
 
 Grenzen und Meldungen kommen aus dem Modell (`docs/06-overlay-format.md`). Eine Eigenschaft, die es bei der Art der Quelle nicht gibt, wird abgewiesen («Wiederholen gibt es nur bei Quellen der Art Video.»).
 
@@ -826,6 +835,9 @@ port=8093
 aktiv=nein
 client-id=
 kontingent=10000
+[farbwahl]
+kosten=250
+halbwertszeit_min=30
 ```
 
 | Wert | Festlegung |
@@ -848,6 +860,8 @@ kontingent=10000
 | `[youtube] aktiv` | seit P16 A12: `ja` oder `nein`, Standard `nein`. «Mit YouTube verbinden» im Dialog; braucht die Client-ID |
 | `[youtube] client-id` | seit P16 A12: Client-ID der App bei Google (Typ «Desktop-App»). Buchstaben, Ziffern, `.`, `_`, `-`, höchstens 128 Zeichen (`kYouTubeClientIdMaxLength`), leer erlaubt. Schreibweise mit Bindestrich wie `[twitch] client-id`. Eine neue Client-ID lädt die Anbindung neu (eine laufende Anmeldung endet). Das Client Secret steht nicht hier, sondern in `youtube-client-secret.cred` |
 | `[youtube] kontingent` | seit P16 A12: Tagesgrenze in Einheiten, 100 bis 1 000 000, Standard 10 000 (`kYouTubeQuotaDefault`). Ab 95 % hält der Kern die Abfragen bis zum nächsten Tag nach Pazifikzeit an (`YouTubeQuota`) |
+| `[farbwahl] kosten` | seit P16 B6: Kosten der sechs Belohnungen «Farbe: …» in Kanalpunkten, 1 bis 1 000 000, Standard 250 (Abschnitt «Hintergrund und Farbwahl») |
+| `[farbwahl] halbwertszeit_min` | seit P16 B6: Halbwertszeit des Gewichts in Minuten, 1 bis 1440, Standard 30 |
 
 Ein Abschnitt je Zweck: `[ton-video]` (Kennung des Zwecks in der Schnittstelle: `video`) und seit P14 t `[ton-aktionen]` (`aktionen`, Töne des Chat-Bots, Plan P14 Abschnitt 4.3). Weitere Zwecke (Musikplayer) kommen als eigene Abschnitte dazu (Antwort 2 des Nutzers vom 2026-11-09). Ein Kern vor P14 t liest eine `kern.ini` mit `[ton-aktionen]` nicht («unbekannter Abschnitt»). Programme vor P12b lesen eine `kern.ini` mit `[ton-video]` nicht («unbekannter Abschnitt»); das betrifft nur das Zurückgehen auf eine ältere Version.
 
@@ -876,6 +890,7 @@ Antwort auf `get_settings` und nach jeder Änderung an **alle** begrüssten Verb
 | `youtube_enabled`, `youtube_client_id`, `youtube_quota` | wahr/falsch, Text, ganze Zahl | Abschnitt `[youtube]`, seit Version 21 (P16 A12) |
 | `youtube_client_secret_set` | wahr/falsch | Ein Client Secret von Google ist gespeichert; der Wert geht nie an ein Fenster, seit Version 21 |
 | `youtube_quota_min`, `youtube_quota_max` | ganze Zahlen | gültiger Bereich des Kontingents (100, 1 000 000), seit Version 21 |
+| `color_vote_cost`, `color_vote_half_life_min` | ganze Zahlen | Abschnitt `[farbwahl]`, seit Version 22 (P16 B6); auch in `update_settings` |
 
 ```json
 {"audio_offset_max_ms":500,"audio_offset_min_ms":-500,"audio_routes":{"aktionen":{"offset_ms":0,"output":""},"video":{"offset_ms":0,"output":""}},"camera_enabled":false,"camera_host":"","camera_port":8093,"file":"/home/benutzer/.config/dons-streaming-studio-entwicklung/kern.ini","home_address":"<Adresse im Heimnetz>","obs_enabled":false,"obs_host":"","obs_password_set":false,"obs_port":4455,"port":8081,"port_max":32767,"port_min":1024,"settings_error":null,"twitch_client_id":"","twitch_client_secret_set":false,"twitch_enabled":false,"type":"settings","youtube_client_id":"","youtube_client_secret_set":false,"youtube_enabled":false,"youtube_quota":10000,"youtube_quota_max":1000000,"youtube_quota_min":100}
@@ -1005,6 +1020,57 @@ Jedes Ereignis des Dienstes an alle, unverändert: `name` (`status`, `config`, `
 
 **Werkzeug:** `dss-cli kamera-status` (Zustand, Meldung, `status` als JSON), `kamera-preset ID` und `licht-preset ID` (`POST camera-presets/ID/recall` bzw. `light-presets/ID/recall`), `kamera-aufruf METHODE PFAD [JSON]` (Pfad mit oder ohne `/api/v1/`, Methode auch klein; dieselbe feste Liste, sonst Exit-Code 2). Ausgabe: `body` als JSON; Exit-Code 1 bei `status` 0 oder ausserhalb 200–299.
 
+## Hintergrund und Farbwahl (P16 B, seit Version 22)
+
+Code im Kern: `src/core/colorcore.cpp` (Teil von `CoreService`); Prüfen der Bilder in `src/common/backgroundfiles.h/.cpp` (ohne Qt Gui). Tests: `tst_overlayserver` (Prüfen, Liefern, Nachführen), `tst_protocol` (Nachricht), `tst_configpaths` (Ort). Seit B6: `tst_kernfarbwahl` (Kern als Prozess gegen den Testserver von Twitch), `tst_kerneinstellungen` (`[farbwahl]`), `tst_overlayserver` (`event: hue`), `tst_protocol` (`color_vote`), Helix in `src/twitch/helixrewards.h/.cpp`, Modell in `src/common/colorvote.h/.cpp`.
+
+### Bilder des Nutzers (P16 B2)
+
+Ort: `~/.config/dons-streaming-studio/hintergrund/` (`userBackgroundDir()`, `src/common/configpaths.h`) für beide Versionen, nur lesen, wie `symbole/`. Dateien: `bild.jpg` (JPEG), `maske-wellen.png` und `maske-glow.png` (PNG mit Alpha: Farbtyp 4 oder 6 oder Chunk `tRNS`). Sie kommen nie ins Repo. Der Kern prüft beim Start und alle 10 s; eine Datei wird nur neu gelesen, wenn sich Änderungszeit oder Grösse geändert haben. Geprüft werden die ersten Bytes (nicht die Endung), höchstens 20 MiB, Masse 1 bis 8192 Pixel je Seite (JPEG aus dem ersten `SOFn`, PNG aus `IHDR`). Quellen: PNG https://www.w3.org/TR/png-3/, JPEG ITU-T T.81 https://www.w3.org/Graphics/JPEG/itu-t81.pdf. Protokoll (Info): «Hintergrund: bild.jpg 1920 × 1080, SHA-256 …», «… fehlt», bei ungültiger Datei eine Warnung mit der Meldung.
+
+### `background_files` (Kern → Fenster)
+
+Nach `hello` und bei jeder Änderung an alle:
+
+```json
+{"type":"background_files",
+ "image":{"present":true,"sha256":"<64 Zeichen 0-9a-f>","width":1920,"height":1080,"error":null},
+ "waves":{"present":true,"sha256":null,"width":0,"height":0,"error":"maske-wellen.png: PNG ohne Alpha (Maske braucht Durchsichtigkeit)"},
+ "glow":{"present":false,"sha256":null,"width":0,"height":0,"error":null}}
+```
+
+Gültig ist eine Datei mit `present` true und `error` null; nur dann stehen `sha256`, `width` und `height` (je über 0). Fehlt sie, ist alles leer; ist sie ungültig, steht nur die Meldung. Widersprüchliche Angaben weist `parseBackgroundFiles` ab. Fehlt eine Datei oder ist sie ungültig, zeichnen beide Zeichner die Grundfarbe `#0d0b0a` und die Leiste (Plan P16, 5.1).
+
+### Farbwahl mit Kanalpunkten (P16 B6)
+
+Sechs Belohnungen «Farbe: Rot», «Orange», «Grün», «Türkis», «Blau», «Violett» (Farbton 25, 60, 145, 195, 255, 305 Grad, OKLCH). Jede Einlösung legt ihre Kosten auf ihre Farbe; das Gewicht verblasst mit der Halbwertszeit. Ziel «Spitze mit Nachbarn» (Plan P16, 5.3). Neu gerechnet bei jeder Einlösung und jede Minute; ein neues Ziel gilt erst ab 2 Grad Änderung und beginnt einen Übergang von 4 s ab dem gerade gezeigten Farbton (das erste Ziel ohne früheres: ohne Übergang).
+
+- **Stand:** `<Datenordner>/farbwahl.json` (Format in `colorvote.h`), atomar, 1 s nach einer Änderung und beim Beenden. Ungültige Datei: Meldung im Protokoll und in `color_vote.file_error`, leerer Stand, die Datei wird nie überschrieben; Zurücksetzen und Anlegen werden dann abgewiesen.
+- **Einstellungen:** `kern.ini [farbwahl]` mit `kosten` (1 bis 1 000 000, Standard 250) und `halbwertszeit_min` (1 bis 1440, Standard 30); in `settings` und `update_settings` als `color_vote_cost` und `color_vote_half_life_min`. Neue Kosten gehen bei «OK» auch an die Belohnungen auf Twitch, die das Studio angelegt hat (nur wo die Kosten dort anders sind).
+- **Einlösungen:** `twitch.reward_redeemed` mit der Kennung einer der sechs Belohnungen wird gezählt (Zeitpunkt des Ereignisses), danach bei eigenen Belohnungen auf Twitch erledigt (`FULFILLED`), auch wenn die Einlösung schon gezählt war. Fremde Belohnungen (gleicher Titel, von einem anderen Programm angelegt) zählen, werden aber nicht erledigt: Twitch erlaubt das nur der App, die die Belohnung angelegt hat.
+- **Nachholen:** Sobald der Kanal angemeldet ist, liest der Kern je eigene Belohnung die offenen Einlösungen (`UNFULFILLED`, bis 10 Seiten zu 50), zählt sie mit ihrem Zeitpunkt und erledigt sie. Die letzten 500 gezählten Kennungen verhindern doppeltes Zählen.
+- **Anlegen** nur auf `color_rewards_create` (Knopf des Nutzers): Zuerst alle Belohnungen des Kanals; was es mit bekannter Kennung schon gibt, bleibt; gleicher Titel ohne bekannte Kennung gilt als fremd; die übrigen legt der Kern an (Kosten aus `[farbwahl]`, `background_color` = Farbe der Leiste, Text «Färbt den Hintergrund. Der Regler wandert dorthin, wo am meisten Kanalpunkte liegen.», ohne Eingabe, `should_redemptions_skip_request_queue` false).
+- **Helix** (Token des Kanals, Recht `channel:manage:redemptions`): `GET`/`POST`/`PATCH /helix/channel_points/custom_rewards`, `GET`/`PATCH /helix/channel_points/custom_rewards/redemptions`. Quellen in `src/twitch/helixrewards.h`.
+- **`dss-cli farbwahl`** zeigt Ziel, Punkte je Farbe, Belohnungen, Kosten und Halbwertszeit; **`dss-cli farbwahl-zuruecksetzen`** leert Punkte und Ziel ohne Rückfrage (Exit-Code 4, wenn der Kern nicht läuft).
+- **Probelauf (P16 B9):** `dss-cli probelauf-farbe FARBE [PUNKTE] [--anzahl N] [--abstand MS]` legt nachgestellte `twitch.reward_redeemed` mit `"demo": true` in `data` auf den Fluss (Kennung der Belohnung `vorfuehrung-<Farbe>`, zum Beispiel `vorfuehrung-red`; ohne PUNKTE die Kosten aus `[farbwahl]`). Nur mit `dss-core --vorfuehrung`. Einlösungen mit `demo` zählt der Kern wie echte (auch mit diesen festen Kennungen), erledigt sie aber nie auf Twitch (kein `PATCH`). Die Marke `demo` ist bei jedem Typ erlaubt, nur mit dem Wert `true`. Seit P16 V1 geht der Probelauf über `demo_event` aus P16 A9 (Abschnitt «Chat-Quelle», «Probelauf»), das nur `--vorfuehrung` erlaubt.
+
+### `color_vote` (Kern → Fenster)
+
+Nach `hello` und bei jeder Änderung an alle (Punkte ganzzahlig gerundet; das Verblassen ändert sie höchstens einmal pro Minute):
+
+```json
+{"type":"color_vote","hue":145.0,"from_hue":25.0,"transition_ms":4000,"elapsed_ms":1200,
+ "points":{"red":250,"orange":0,"green":250,"turquoise":0,"blue":0,"violet":0},
+ "rewards":{"red":{"state":"created","message":null},"green":{"state":"foreign","message":null},…},
+ "half_life_min":30,"cost":250,"file_error":null}
+```
+
+`hue` ist `null` ohne Stimme (dann gilt der Farbton der Quelle). `rewards.<farbe>.state`: `missing` (keine), `created` (vom Studio), `foreign` (fremd, wird nicht erledigt), `error` (Anlegen gescheitert, `message` mit dem Grund). `message` kann auch bei `created` stehen (Kosten nicht geändert).
+
+### `color_vote_reset` und `color_rewards_create` (Fenster → Kern)
+
+Je `{"type": …, "request_id": N}`, Antwort `change_result`. `color_vote_reset` leert Gewichte und Ziel (die Rückfrage stellt das Fenster); Belohnungen und gezählte Kennungen bleiben. `color_rewards_create` braucht den angemeldeten Kanal (sonst `rejected`, «Der Kanal ist nicht bei Twitch angemeldet.»); scheitert eine Farbe, ist `ok` false und `message` nennt Farbe und Grund.
+
 ## Anbindung an OBS (P10c, T-05, E-29)
 
 Code: `src/obs/` (`dss_obs`, ohne Qt Gui, bindet `protocol.h` nicht ein). Protokoll obs-websocket 5.x, RPC 1, Unterprotokoll `obswebsocket.json`, über Qt WebSockets. Quelle: https://raw.githubusercontent.com/obsproject/obs-websocket/master/docs/generated/protocol.md. Geprüft in `ctest` gegen einen Testserver auf `127.0.0.1` (`tests/obstestserver.h`), gegen das echte OBS nur im Handtest.
@@ -1042,7 +1108,9 @@ Alles liegt unter `/o/<adresse>/<token>/` (`<adresse>` aus der Overlay-Datei, `<
 | `…/events` (Chat) | GET | seit P16 A5: nur in Overlays mit Chat-Quelle nach `overlay` und `live` und bei jeder Änderung `event: chat` mit `data: {"sources": {"<quelle>": {"messages": […]}}}`, je Quelle wie in `overlay_chat`, aber ohne `images` (Abschnitt «Chat-Quelle»). Jede Änderung schickt neu (`age_ms` ist jedes Mal anders) |
 | `…/chat-bild/<key>` | GET, HEAD | seit P16 A3: Emote oder GIF einer Nachricht, `<key>` = SHA-256 der echten Adresse (64 Zeichen hex, klein), nur in Overlays mit Chat-Quelle und nur, solange eine Nachricht das Bild zeigt und es geladen ist (sonst 404). Typ nach den ersten Bytes; Emotes `Cache-Control: max-age=86400`, GIFs `no-store` (nur im Arbeitsspeicher des Kerns) |
 | `…/symbol/twitch-farbig.svg`, `…/symbol/youtube-farbig.svg` | GET, HEAD | seit P16 A3: Plattform-Symbol, zuerst aus `~/.config/dons-streaming-studio/symbole/`, dann das mitgelieferte; nur in Overlays mit Chat-Quelle, andere Namen 404 |
+| `…/events` (Farbwahl) | GET | seit P16 B6: nur an Overlays mit Hintergrund-Quelle, beim Verbinden, nach jeder Änderung des Overlays und bei jedem neuen Ziel `event: hue` mit `data: {"hue": Zahl|null, "from_hue", "transition_ms", "elapsed_ms"}` (Abschnitt «Hintergrund und Farbwahl»); die Seite gibt es an `dssBackground.setVote` |
 | `…/live/<sha256>.<png\|jpg>` | GET, HEAD | seit P14 d: Profilbild des Laufzustands aus `<Datenordner>/live-bilder/`, nur solange der Laufzustand dieses Overlays es benutzt (sonst 404), Ausrichtung neutralisiert wie bei `media/`, `Cache-Control` wie `media/`. Eine Datei aus `media/`, die nur der Laufzustand benutzt, liefert `…/media/…` in dieser Zeit ebenfalls |
+| `…/hintergrund/<sha256>.<jpg\|png>` | GET, HEAD | seit P16 B2: Bilder des Nutzers für die Hintergrund-Quelle (Abschnitt «Hintergrund und Farbwahl»), nur an Overlays mit einer Hintergrund-Quelle, nur der aktuelle gültige Stand (sonst 404), `Range` und `Cache-Control` wie `media/`, Bytes unverändert. Wurde die Datei seit der letzten Prüfung geändert (Änderungszeit oder Grösse), prüft der Kern sofort neu und liefert unter dem alten Namen nichts mehr. In `event: overlay` steht dazu `"background": {"image", "waves", "glow"}` je `"hintergrund/…"` oder `null` (fehlt oder ungültig), nur bei Overlays mit Hintergrund-Quelle; ändert sich ein Bild, bekommen deren Seiten das Overlay neu |
 | `…/events/<page>` | GET | seit P12b b4: wie `…/events`, dazu kennt der Server die Seite (`<page>` = `[a-z0-9]{8,32}`, von der Seite beim Laden gewählt). Beginn und Ende der Verbindung gehen an den Kern (Stopp «Seite getrennt», Rückfall `obs_active`). Ungültige Adresse: `event: gone` wie `…/events`. Nur dorthin schickt der Kern `event: obs_active` mit `data: {"active": true|false}` (unten, «Ton der Videos») |
 | `…/clock` | POST | seit P12b b4: Meldungen der Uhr der Seite in OBS (unten, «Ton der Videos»). Antworten: 204 angenommen, 400 falsche Daten (auch eine Quelle, die keine Videoquelle dieses Overlays ist), 413 zu gross (über 2048 Byte), 429 über der Grenze, 404 falscher Token, 405 andere Methode |
 | `…/report` | POST | Meldung der Seite (zum Beispiel «Video nicht abspielbar: «name» (media/…) (Fehler 4 …)»), höchstens 20 pro Minute, 300 Zeichen, Steuerzeichen ersetzt; Protokoll «Browserquelle /o/<adresse>/… meldet: …»; Antwort 204 |

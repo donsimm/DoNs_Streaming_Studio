@@ -1,0 +1,193 @@
+// P16 B7: Ansichtslogik der Seite «Hintergrund» im Dock «Eigenschaften» ohne Qt Widgets
+// (CLAUDE.md Regel 9, Checkliste docs/archiv/prompts/P16-quellen-checkliste.md): Zeile «Jetzt»,
+// Hinweis zu den Bildern, Freigabe «Höhe der Leiste», Tooltip des Farbtons.
+
+#include "backgroundview.h"
+
+#include <QDir>
+#include <QTest>
+
+using namespace dss;
+
+namespace {
+
+BackgroundFilesInfo allValid()
+{
+    BackgroundFilesInfo info;
+    for (BackgroundFileInfo &f : info.files) {
+        f.present = true;
+        f.sha256 = QString(64, QLatin1Char('a'));
+        f.width = 64;
+        f.height = 36;
+    }
+    return info;
+}
+
+} // namespace
+
+class TestBackgroundView : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void nearestColor()
+    {
+        QCOMPARE(nearestVoteColorName(195), QStringLiteral("Türkis"));
+        QCOMPARE(nearestVoteColorName(170), QStringLiteral("Grün")); // Gleichstand (je 25): die frühere in der Liste
+        QCOMPARE(nearestVoteColorName(171), QStringLiteral("Türkis"));
+        QCOMPARE(nearestVoteColorName(160), QStringLiteral("Grün"));
+        QCOMPARE(nearestVoteColorName(350), QStringLiteral("Rot"));     // über 0/360: 35 zu Rot, 45 zu Violett
+        QCOMPARE(nearestVoteColorName(0), QStringLiteral("Rot"));
+        QCOMPARE(nearestVoteColorName(330), QStringLiteral("Violett")); // 25 zu Violett, 55 zu Rot
+    }
+
+    void nowText()
+    {
+        BackgroundProperties b;
+        ColorVoteInfo vote;
+        QCOMPARE(backgroundNowText(b, vote, false), QStringLiteral("–"));
+        QCOMPARE(backgroundNowText(b, std::nullopt, true), QStringLiteral("–"));
+        QCOMPARE(backgroundNowText(b, vote, true), QStringLiteral("noch keine Stimme"));
+        vote.hue = 195.0;
+        QCOMPARE(backgroundNowText(b, vote, true), QStringLiteral("Türkis, 195 °"));
+        vote.hue = 359.6; // gerundet 360 → 0
+        QCOMPARE(backgroundNowText(b, vote, true), QStringLiteral("Rot, 0 °"));
+        vote.hue = 132.4;
+        QCOMPARE(backgroundNowText(b, vote, true), QStringLiteral("Grün, 132 °"));
+        b.hueMode = HueMode::Fixed;
+        QCOMPARE(backgroundNowText(b, vote, true), QStringLiteral("fest"));
+        QCOMPARE(backgroundNowText(b, std::nullopt, false), QStringLiteral("fest"));
+    }
+
+    void filesHint()
+    {
+        const QString dir = QDir::homePath() + QStringLiteral("/.config/dons-streaming-studio/hintergrund");
+        QCOMPARE(backgroundFilesHint(std::nullopt, dir), QString());
+        BackgroundFilesInfo info = allValid();
+        QCOMPARE(backgroundFilesHint(info, dir), QString());
+        info.at(BackgroundFileKind::Glow) = {};
+        QCOMPARE(backgroundFilesHint(info, dir),
+                 QStringLiteral("Bilder fehlen: maske-glow.png in ~/.config/dons-streaming-studio/hintergrund/"));
+        info.at(BackgroundFileKind::Image) = {};
+        info.at(BackgroundFileKind::Waves) = {.present = true, .sha256 = {}, .width = 0, .height = 0,
+                                              .error = QStringLiteral("maske-wellen.png: PNG ohne Alpha")};
+        QCOMPARE(backgroundFilesHint(info, dir),
+                 QStringLiteral("Bilder fehlen: bild.jpg, maske-glow.png in "
+                                "~/.config/dons-streaming-studio/hintergrund/\n"
+                                "maske-wellen.png: PNG ohne Alpha"));
+        // Ordner ausserhalb des Heimordners bleibt ganz
+        info = allValid();
+        info.at(BackgroundFileKind::Image) = {};
+        QCOMPARE(backgroundFilesHint(info, QStringLiteral("/tmp/x/hintergrund")),
+                 QStringLiteral("Bilder fehlen: bild.jpg in /tmp/x/hintergrund/"));
+    }
+
+    void pageView()
+    {
+        BackgroundProperties b;
+        BackgroundFilesInfo files;
+        BackgroundPageView v = backgroundPageView(b, ColorVoteInfo(), files, true, QStringLiteral("/d"));
+        QCOMPARE(v.nowText, QStringLiteral("noch keine Stimme"));
+        QVERIFY(v.hint.startsWith(QStringLiteral("Bilder fehlen: bild.jpg, maske-wellen.png, maske-glow.png")));
+        QCOMPARE(v.hueToolTip, QStringLiteral("Farbton, solange niemand gewählt hat"));
+        QVERIFY(v.barHeightEnabled);
+        // Ohne Verbindung kein Hinweis (Stand unbekannt)
+        v = backgroundPageView(b, std::nullopt, files, false, QStringLiteral("/d"));
+        QCOMPARE(v.nowText, QStringLiteral("–"));
+        QVERIFY(v.hint.isEmpty());
+        b.hueMode = HueMode::Fixed;
+        b.bar = false;
+        v = backgroundPageView(b, std::nullopt, allValid(), true, QStringLiteral("/d"));
+        QCOMPARE(v.nowText, QStringLiteral("fest"));
+        QVERIFY(v.hint.isEmpty());
+        QVERIFY(v.hueToolTip.isEmpty());
+        QVERIFY(!v.barHeightEnabled);
+    }
+
+    // P16 B8: Bereich «Farbwahl mit Kanalpunkten» im Dialog «Einstellungen»
+    void colorVoteSettings()
+    {
+        TwitchStatusInfo twitch;
+        twitch.enabled = true;
+        ColorVoteInfo vote;
+        for (VoteColor c : kVoteColors)
+            vote.rewards.insert(voteColorKey(c), {QString::fromLatin1(kRewardMissing), {}});
+
+        // Ohne Verbindung bzw. ohne Twitch im Kern: grau
+        ColorVoteSettingsView v = colorVoteSettingsView(vote, twitch, false);
+        QVERIFY(!v.sectionEnabled && !v.createEnabled && !v.resetEnabled);
+        QCOMPARE(v.rewardsText, QStringLiteral("–"));
+        QCOMPARE(v.createToolTip, QStringLiteral("Keine Verbindung zum Kern"));
+        TwitchStatusInfo noTwitch;
+        v = colorVoteSettingsView(vote, noTwitch, true);
+        QVERIFY(!v.sectionEnabled && !v.createEnabled && !v.resetEnabled);
+        QCOMPARE(v.createToolTip, QStringLiteral("Der Kern ist ohne Twitch gebaut"));
+
+        // Kanal nicht angemeldet: nicht angelegt, Knopf gesperrt mit Grund
+        v = colorVoteSettingsView(vote, twitch, true);
+        QVERIFY(v.sectionEnabled);
+        QCOMPARE(v.rewardsText, QStringLiteral("nicht angelegt"));
+        QCOMPARE(v.rewardsState, QString());
+        QVERIFY(!v.createEnabled);
+        QCOMPARE(v.createToolTip, QStringLiteral("Zuerst den Kanal im Bereich «Twitch» anmelden"));
+        QCOMPARE(v.pointsText, QStringLiteral("noch keine Stimme"));
+        QVERIFY(!v.resetEnabled);
+        QCOMPARE(colorRewardsCreateQuestion(vote, 250),
+                 QStringLiteral("Sechs Belohnungen «Farbe: Rot» bis «Farbe: Violett» zu je 250 Punkten auf deinem "
+                                "Twitch-Kanal anlegen?"));
+
+        // Angemeldet: frei; Grün fremd, Rest angelegt
+        twitch.channel.login = QStringLiteral("testkanal");
+        twitch.channel.state = QStringLiteral("ok");
+        v = colorVoteSettingsView(vote, twitch, true);
+        QVERIFY(v.createEnabled);
+        for (VoteColor c : kVoteColors)
+            vote.rewards[voteColorKey(c)].state = QString::fromLatin1(kRewardCreated);
+        vote.rewards[QStringLiteral("green")].state = QString::fromLatin1(kRewardForeign);
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.rewardsText, QStringLiteral("nicht vom Studio angelegt: Grün. Einlösungen zählen, werden aber "
+                                               "nicht als erledigt markiert"));
+        QCOMPARE(v.rewardsState, QStringLiteral("warning"));
+        QVERIFY(!v.createEnabled);
+        QCOMPARE(v.createToolTip, QStringLiteral("Alle sechs Belohnungen sind schon da"));
+        vote.rewards[QStringLiteral("green")].state = QString::fromLatin1(kRewardCreated);
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.rewardsText, QStringLiteral("6 angelegt"));
+        QCOMPARE(v.rewardsState, QStringLiteral("normal"));
+
+        // Fehler beim Anlegen und fehlende: rot, Knopf frei, Rückfrage nennt nur diese
+        vote.rewards[QStringLiteral("blue")] = {QString::fromLatin1(kRewardError), QStringLiteral("HTTP 400")};
+        vote.rewards[QStringLiteral("orange")].state = QString::fromLatin1(kRewardMissing);
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.rewardsText, QStringLiteral("nicht angelegt: Blau: HTTP 400"));
+        QCOMPARE(v.rewardsState, QStringLiteral("error"));
+        QVERIFY(v.createEnabled);
+        QCOMPARE(colorRewardsCreateQuestion(vote, 300),
+                 QStringLiteral("Belohnungen «Farbe: Orange», «Farbe: Blau» zu je 300 Punkten auf deinem Twitch-Kanal anlegen?"));
+        vote.rewards[QStringLiteral("blue")].state = QString::fromLatin1(kRewardCreated);
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.rewardsText, QStringLiteral("5 angelegt, es fehlen: Orange"));
+        QCOMPARE(v.rewardsState, QStringLiteral("warning"));
+
+        // Stand: stärkste zuerst, Gleichstand in der Reihenfolge der Farben, ohne Nullen
+        vote.points = {{QStringLiteral("red"), 120}, {QStringLiteral("turquoise"), 900},
+                       {QStringLiteral("blue"), 120}, {QStringLiteral("violet"), 0}};
+        QCOMPARE(colorVotePointsText(vote), QStringLiteral("Türkis 900 · Rot 120 · Blau 120"));
+        v = colorVoteSettingsView(vote, twitch, true);
+        QCOMPARE(v.pointsState, QStringLiteral("normal"));
+        QVERIFY(v.resetEnabled);
+        QCOMPARE(v.resetToolTip, QStringLiteral("Löscht alle Punkte (mit Rückfrage)"));
+
+        // farbwahl.json ungültig: beide Knöpfe gesperrt, Meldung rot
+        vote.fileError = QStringLiteral("Zeile 1: kein JSON");
+        v = colorVoteSettingsView(vote, twitch, true);
+        QVERIFY(!v.createEnabled && !v.resetEnabled);
+        QCOMPARE(v.pointsText, QStringLiteral("farbwahl.json ist ungültig: Zeile 1: kein JSON"));
+        QCOMPARE(v.pointsState, QStringLiteral("error"));
+        QCOMPARE(colorVoteResetQuestion(), QStringLiteral("Abstimmung zurücksetzen? Alle Punkte verfallen, der "
+                                                          "Hintergrund zeigt wieder seinen eigenen Farbton."));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestBackgroundView)
+#include "tst_hintergrundansicht.moc"

@@ -42,6 +42,10 @@ QString emoteCoreCacheDir(Edition edition = buildEdition());
 // (docs/archiv/04-erledigte-punkte.md, «Entschieden nach P06»).
 QString userSymbolDir();
 
+// Bilder des Nutzers für die Hintergrund-Quelle (P16 B2, Plan Abschnitt 5.1):
+// ~/.config/dons-streaming-studio/hintergrund für beide Versionen, nur lesen, wie userSymbolDir().
+QString userBackgroundDir();
+
 // Pfad der ersten vorhandenen Datei fileName in dirs (in dieser Reihenfolge), leer, wenn
 // keiner der Ordner sie enthält. fileName ist ein reiner Dateiname ohne «/».
 QString findSymbolFile(const QString &fileName, const QStringList &dirs);

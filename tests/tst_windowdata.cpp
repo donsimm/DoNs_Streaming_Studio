@@ -237,6 +237,27 @@ private slots:
         QVERIFY(!settingsUpdateFromForm(current, f, true));
     }
 
+    // P16 B8: Bereich «Farbwahl mit Kanalpunkten», nur geänderte Werte
+    void settingsFormColorVote()
+    {
+        CoreSettings current{8081, QStringLiteral("192.0.2.9")};
+        SettingsForm f;
+        f.port = 8081;
+        f.address = QStringLiteral("192.0.2.9");
+        QVERIFY(!settingsUpdateFromForm(current, f, false));
+        f.colorVoteCost = 300;
+        std::optional<SettingsUpdate> u = settingsUpdateFromForm(current, f, false);
+        QVERIFY(u && !u->port && !u->colorVoteHalfLifeMinutes);
+        QCOMPARE(u->colorVoteCost, std::optional<int>(300));
+        current.colorVoteCost = 300;
+        f.colorVoteHalfLifeMinutes = 45;
+        u = settingsUpdateFromForm(current, f, false);
+        QVERIFY(u && !u->colorVoteCost);
+        QCOMPARE(u->colorVoteHalfLifeMinutes, std::optional<int>(45));
+        current.colorVoteHalfLifeMinutes = 45;
+        QVERIFY(!settingsUpdateFromForm(current, f, false));
+    }
+
     // P13: Bereich «Twitch»; Client-ID und Secret sind Platzhalter, keine echten Werte.
     void settingsFormTwitch()
     {

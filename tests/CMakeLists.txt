@@ -649,3 +649,27 @@ if(DSS_CORE_YOUTUBE)
   add_dependencies(tst_kernyoutube dss-core)
   add_test(NAME tst_kernyoutube COMMAND tst_kernyoutube)
 endif()
+# P16 B
+dss_add_test(tst_hintergrundfarbe) # B1: Farbrechnung der Hintergrund-Quelle, ohne Qt Gui
+dss_add_test(tst_farbwahl) # B5: Abstimmung über die Farbe, farbwahl.json, ohne Qt Gui
+dss_add_test(tst_hintergrundansicht) # B7: Ansicht der Seite «Hintergrund» im Dock, ohne Qt Widgets
+# B3: Zeichner der Hintergrund-Quelle im Editor, ohne Fenster (QImage, kein Qt Widgets)
+if(DSS_BUILD_APP AND DSS_APP_RENDERER)
+  qt_add_executable(tst_hintergrundzeichner tst_hintergrundzeichner.cpp)
+  target_link_libraries(tst_hintergrundzeichner PRIVATE dss_render dss_warnings Qt6::Test)
+  add_test(NAME tst_hintergrundzeichner COMMAND tst_hintergrundzeichner)
+endif()
+# B6: Farbwahl im Kern (dss-core als Prozess gegen den Testserver von Twitch, dss-cli farbwahl)
+if(DSS_CORE_TWITCH)
+  qt_add_executable(tst_kernfarbwahl tst_kernfarbwahl.cpp twitchtestserver.h prozesshilfe.h)
+  target_link_libraries(tst_kernfarbwahl PRIVATE dss_common dss_warnings Qt6::Test Qt6::Network Qt6::WebSockets)
+  target_compile_definitions(tst_kernfarbwahl PRIVATE DSS_CORE_BIN="$<TARGET_FILE:dss-core>"
+    DSS_CLI_BIN="$<TARGET_FILE:dss-cli>" DSS_TEST_TWITCH_DIR="${CMAKE_CURRENT_SOURCE_DIR}/daten/twitch")
+  add_dependencies(tst_kernfarbwahl dss-core dss-cli)
+  add_test(NAME tst_kernfarbwahl COMMAND tst_kernfarbwahl)
+endif()
+# B8: Bereich «Farbwahl» im Dialog «Einstellungen» gegen den Testserver von Twitch
+if(TARGET tst_fensterbearbeiten)
+  target_sources(tst_fensterbearbeiten PRIVATE twitchtestserver.h)
+  target_link_libraries(tst_fensterbearbeiten PRIVATE Qt6::Network Qt6::WebSockets)
+endif()

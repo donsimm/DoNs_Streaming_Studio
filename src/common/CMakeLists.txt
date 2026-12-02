@@ -49,6 +49,10 @@ add_library(dss_common STATIC
   cameraview.h cameraview.cpp # P15 e1: Ansichtslogik des Reiters «Kameras»
   chatfeed.h chatfeed.cpp # P16 A2: Nachrichten einer Chat-Quelle im Kern
   chatlayout.h chatlayout.cpp # P16 A4: Zeilenumbruch der Chat-Quelle im Kern
+  backgroundcolors.h backgroundcolors.cpp # P16 B1: Farbrechnung der Hintergrund-Quelle
+  backgroundfiles.h backgroundfiles.cpp # P16 B2: Bilder des Nutzers für den Hintergrund
+  colorvote.h colorvote.cpp # P16 B5: Abstimmung über die Farbe, farbwahl.json
+  backgroundview.h backgroundview.cpp # P16 B7: Ansicht der Seite «Hintergrund» im Dock
 )
 # P14 f2: Platzhalterbild des Overlays «Chat-Bot», beim Bau von dss-platzhalterbild gezeichnet (Qt
 # Gui nur in diesem Werkzeug, dss_common bleibt ohne) und als Qt-Ressource

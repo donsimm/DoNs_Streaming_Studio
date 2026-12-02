@@ -2,6 +2,8 @@
 // «Text», «Videofarbe», «WebM» und «Gesamt» zur Laufzeit an (OverlayStore, Medien aus
 // tests/daten/bildvergleich/, ../exif/, Schriften), startet einen eigenen Kern und vergleicht je
 // Overlay das Bild der Seite in Qt WebEngine (Chromium) mit dem Zeichner des Editors (dss_render).
+// hintergrund (P16 B4): Overlay «Hintergrund» mit Bildern des Nutzers (zur Laufzeit erzeugt), fester
+// Farbton, Mitte eines Übergangs, Regler am Rand; dazu die Stopps aus C++ gegen web/hintergrund.js.
 // Masszahlen je Bereich und Quellenart nach tests/bildvergleich.h. Seite–Editor muss in jedem
 // Bereich unter der Grenze bleiben (kKindLimits je Quellenart, kKnown je Fall, siehe dort); sonst
 // scheitert der Test mit Bereich und Zahlen, Seite, Editor und Differenzbild liegen in der Ausgabe.
@@ -54,6 +56,7 @@
 //     https://doc.qt.io/qt-6.8/qt.html#WindowType-enum, https://doc.qt.io/qt-6.8/qt.html#WidgetAttribute-enum
 //   QWebSocketHandshakeOptions https://doc.qt.io/qt-6.8/qwebsockethandshakeoptions.html
 
+#include "backgroundcolors.h"
 #include "bildvergleich.h"
 #include "chatlayout.h"
 #include "emotestub.h"
@@ -154,6 +157,8 @@ const QHash<QString, Limit> kKindLimits = {
     {QStringLiteral("Video"), {1.6, 6, 7}},  // 1.250 (bildwechsel.mp4), 4, 5.37 % (Gesamt, Video BT.709 1280x720)
     // P16 A7, gemessen am 2026-12-01 (Bericht A7, Rückmeldung an Lotse), gleiche Reserve:
     {QStringLiteral("Chat"), {2.1, 12, 19}},  // 1.640 (ohne Schatten), 9 (mit Schatten), 14.44 % (ohne Schatten)
+    // P16 B4, gemessen am 2026-12-01 mit 10 Läufen (Rückmeldung B4 an Lotse), gleiche Reserve:
+    {QStringLiteral("Hintergrund"), {0.6, 9, 1}}, // 0.426 (fester Farbton), 7 (Regler am Rand), 0.00 %
 };
 
 // Bekannte Werte je Fall («Overlay|Bereich»), ebenfalls aus den 30 Läufen mit derselben Reserve:
@@ -189,6 +194,7 @@ const QHash<QString, Limit> kKnown = {
     {QStringLiteral("WebM|ganzes Overlay"), {1.7, 49, 29}},                  // 1.295, 39, 22.60 %
     {QStringLiteral("Gesamt|ganzes Overlay"), {0.8, 49, 6}},                 // 0.618, 39, 4.73 %
     {QStringLiteral("Chat|ganzes Overlay"), {2.0, 12, 18}},                  // 1.524, 9, 14.01 % (P16 A7)
+    {QStringLiteral("Hintergrund|ganzes Overlay"), {0.5, 9, 1}},             // 0.341, 7, 0.00 % (P16 B4)
 };
 
 // Nur notieren (Entscheid des Nutzers 2026-11-08): HEVC spielt kein Browser ab, ohne Grenze.
@@ -214,6 +220,7 @@ struct TestOverlay
     QRect lastFrame;        // K-05: bildwechsel.mp4, letztes Bild Grau 128
     bool live = false;      // P14 d: nur in laufzustand(), mit Laufzustand gezeichnet
     bool chat = false;      // P16 A7: nur in chat(), mit Nachrichten vom Kern
+    bool background = false; // P16 B4: nur in hintergrund(), mit Bildern des Nutzers und Abstimmung
 };
 
 // P16 A7: Bilder des Chats. Adressen wie die echten (der Kern leitet sie mit --emote-testserver zum
@@ -333,6 +340,41 @@ QJsonObject youTubeChatMessageEvent(const QString &messageId, const QString &cha
             {QStringLiteral("time"), QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
             {QStringLiteral("origin_id"), QString()},
             {QStringLiteral("data"), data}};
+}
+
+// P16 B4: Abstimmung der Quelle «Mitte eines Übergangs»: von 60 nach 250 Grad, 2000 ms alt (Uhr fest)
+constexpr double kVoteFrom = 60;
+constexpr double kVoteHue = 250;
+constexpr qint64 kVoteElapsedMs = 2000;
+
+// P16 B4: Bilder des Nutzers für die Hintergrund-Quelle (Plan 5.1), zur Laufzeit erzeugt: weiche
+// Verläufe mit wenigen harten Kanten, damit das Skalieren («cover») beider Zeichner wenig abweicht.
+// bild.jpg mit grauem Verlauf (overlay wirkt auf mittleres Grau, kaum auf Rot, Grün, Blau, Weiss),
+// maske-wellen.png mit Wellen im Alpha, maske-glow.png in halber Grösse wie in der Vorlage.
+bool writeBackgroundImages(const QString &dir)
+{
+    if (!QDir().mkpath(dir))
+        return false;
+    QImage image(960, 540, QImage::Format_RGB32);
+    QImage waves(960, 540, QImage::Format_ARGB32);
+    for (int y = 0; y < 540; ++y) {
+        for (int x = 0; x < 960; ++x) {
+            const double v = 40 + 180.0 * x / 959;
+            image.setPixel(x, y, qRgb(int(v), int(v * 0.9 + 20.0 * y / 539), int(v * 0.8)));
+            const double a = 0.5 + 0.5 * std::sin(2 * M_PI * x / 320.0 + y / 50.0);
+            waves.setPixel(x, y, qRgba(255, 255, 255, int(std::lround(255 * a))));
+        }
+    }
+    QImage glow(480, 270, QImage::Format_ARGB32);
+    for (int y = 0; y < 270; ++y) {
+        for (int x = 0; x < 480; ++x) {
+            const double d = std::hypot((x - 300) / 120.0, (y - 120) / 80.0);
+            glow.setPixel(x, y, qRgba(255, 255, 255, int(std::lround(255 * std::exp(-d * d)))));
+        }
+    }
+    return image.save(dir + QStringLiteral("/bild.jpg"), "JPEG", 95)
+           && waves.save(dir + QStringLiteral("/maske-wellen.png"), "PNG")
+           && glow.save(dir + QStringLiteral("/maske-glow.png"), "PNG");
 }
 
 // Absichtlicher Fehler «BT.601 statt BT.709» (deckende Farbe): nach Y'CbCr mit BT.709 und mit BT.601
@@ -813,6 +855,7 @@ private:
     QTemporaryDir m_cache; // XDG_CACHE_HOME des Kerns (Zwischenspeicher emotes-kern)
     std::unique_ptr<emotestub::HttpStub> m_emotes;
     ChatImages m_chatImages;
+    QString m_backgroundDir; // P16 B4: Bilder des Nutzers im Ordner der Einstellungen des Kerns
 
     QVariant js(const QString &code)
     {
@@ -1046,6 +1089,51 @@ private:
             QVERIFY2(store.updateSource(o->id, s, c, &error), qPrintable(error));
             m_chatSources.append(s);
             o->regions.append({region, QStringLiteral("Chat"), box});
+        }
+
+        // P16 B4 (Plan 5.2): Hintergrund mit drei Quellen, fester Farbton, Mitte eines Übergangs
+        // (Abstimmung kVoteFrom → kVoteHue, Uhr fest in hintergrund()) und Regler am Rand (Farbton
+        // 357, Regler an beiden Rändern; Sättigung 200 mit Schicht «Kräftig»). Die Bilder liegen im
+        // Ordner der Einstellungen des Kerns (XDG_CONFIG_HOME), wie userBackgroundDir().
+        m_backgroundDir = m_config.filePath(QStringLiteral("dons-streaming-studio/hintergrund"));
+        QVERIFY(writeBackgroundImages(m_backgroundDir));
+        {
+            Overlay bg;
+            bg.id = QUuid::createUuid();
+            bg.name = QStringLiteral("Hintergrund");
+            bg.width = 960;
+            bg.height = 540;
+            const auto add = [&](const QString &name, const QRect &r, HueMode mode, int hue, int saturation, int glow,
+                                 int barHeight) {
+                Source s;
+                s.id = QUuid::createUuid();
+                s.kind = SourceKind::Background;
+                s.name = name;
+                s.x = r.x();
+                s.y = r.y();
+                s.width = r.width();
+                s.height = r.height();
+                s.background.hueMode = mode;
+                s.background.hue = hue;
+                s.background.saturation = saturation;
+                s.background.glow = glow;
+                s.background.barHeight = barHeight;
+                bg.sources.append(s);
+            };
+            add(QStringLiteral("fester Farbton"), QRect(0, 0, 480, 270), HueMode::Fixed, 300, 150, 60, 12);
+            add(QStringLiteral("Mitte eines Übergangs"), QRect(480, 0, 480, 270), HueMode::Vote, 195, 100, 40, 12);
+            add(QStringLiteral("Regler am Rand"), QRect(0, 270, 960, 270), HueMode::Fixed, 357, 200, 100, 24);
+            QVERIFY2(store.addOverlay(bg, &error), qPrintable(error));
+            m_overlays.append(TestOverlay{});
+            o = &m_overlays.last();
+            o->name = bg.name;
+            o->id = bg.id;
+            o->size = QSize(bg.width, bg.height);
+            o->background = true;
+            for (const Source &s : std::as_const(bg.sources))
+                o->regions.append({s.name, QStringLiteral("Hintergrund"), QRect(s.x, s.y, s.width, s.height)});
+            o->regions.append({QStringLiteral("Leiste und Regler am Rand"), QStringLiteral("Hintergrund"),
+                               QRect(0, 474, 960, 66)});
         }
 
         // Weitere Formate (nur notieren): HEVC in MP4, zur Laufzeit erzeugt, dazu die Vorlage als PNG,
@@ -1392,7 +1480,7 @@ private slots:
     {
         QTest::addColumn<int>("index");
         for (int i = 0; i < m_overlays.size(); ++i)
-            if (!m_overlays.at(i).live && !m_overlays.at(i).chat)
+            if (!m_overlays.at(i).live && !m_overlays.at(i).chat && !m_overlays.at(i).background)
                 QTest::newRow(qPrintable(m_overlays.at(i).name)) << i;
     }
 
@@ -1815,6 +1903,150 @@ private slots:
                                                  + exceeded.join(QLatin1Char('\n'))));
         QVERIFY2(tooSmall.isEmpty(), qPrintable(QStringLiteral("Fehler erreicht nicht das Doppelte der Grenze: ")
                                                  + tooSmall.join(QStringLiteral(", "))));
+    }
+
+    // P16 B4 (Plan 5.2, K-06, K-07): Hintergrund-Quelle. Zuerst die Farbrechnung der Seite
+    // (web/hintergrund.js) gegen backgroundcolors.cpp: Stopps der drei Schichten und der Leiste auf
+    // ±1 je Kanal (8 Bit), Deckkraft und Übergang gleich. Dann Seite gegen Editor mit den Bildern des
+    // Nutzers aus dem Kern und derselben Abstimmung bei fester Uhr.
+    void hintergrund()
+    {
+        const auto found = std::find_if(m_overlays.cbegin(), m_overlays.cend(),
+                                        [](const TestOverlay &t) { return t.background; });
+        QVERIFY(found != m_overlays.cend());
+        const TestOverlay &o = *found;
+
+        // Der Kern hat die Bilder geprüft und alle drei gültig gemeldet (background_files)
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->backgroundFiles().has_value(), 5000);
+        const BackgroundFilesInfo files = *m_client->backgroundFiles();
+        for (const BackgroundFileKind kind : kBackgroundFileKinds)
+            QVERIFY2(files.at(kind).valid(), qPrintable(backgroundFileName(kind) + QStringLiteral(": ") + files.at(kind).error));
+
+        // Seite: Uhr fest, Abstimmung wie im Editor; warten, bis alle drei Quellen mit Bildern gezeichnet sind
+        const QString url = urlOf(o.id);
+        QVERIFY(!url.isEmpty());
+        m_view->setGeometry(3840, 0, o.size.width(), o.size.height());
+        QSignalSpy loaded(m_view.get(), &QWebEngineView::loadFinished);
+        m_view->load(QUrl(url));
+        QVERIFY(loaded.wait(15000));
+        QVERIFY(QTest::qWaitFor([&] { return js(QStringLiteral("window.dssState ? window.dssState.applied : -1")).toInt() >= 1; }, 15000));
+        js(QStringLiteral("window.dssBackground.setClock(() => 0); window.dssBackground.setVote(%1, %2, %3); true")
+               .arg(kVoteHue).arg(kVoteFrom).arg(kVoteElapsedMs));
+        QVERIFY(QTest::qWaitFor([&] {
+            return js(QStringLiteral("(() => { const c = [...document.querySelectorAll('canvas')];"
+                                     " return c.length === 3 && window.dssBackground.ready()"
+                                     " && c.every(x => x.dssState.refs.every(r => r !== null)); })()")).toBool();
+        }, 15000));
+        QTest::qWait(300);
+        const QImage page = grab();
+        QCOMPARE(page.size(), o.size);
+        const QString failed = js(QStringLiteral("window.dssState.reports.join(' | ')")).toString();
+        QVERIFY2(failed.isEmpty(), qPrintable(failed));
+
+        // Stopps C++ gegen JavaScript
+        const auto jsArray = [&](const QString &call) {
+            return QJsonDocument::fromJson(js(QStringLiteral("JSON.stringify(window.dssBackground.colors.") + call + QLatin1Char(')'))
+                                               .toString().toUtf8()).array();
+        };
+        int worst = 0;
+        const auto compareStops = [&](const QList<ColorStop> &cpp, const QJsonArray &fromPage, const QString &what) {
+            if (cpp.size() != fromPage.size())
+                return QStringLiteral("%1: %2 Stopps in C++, %3 in JavaScript").arg(what).arg(cpp.size()).arg(fromPage.size());
+            for (qsizetype i = 0; i < cpp.size(); ++i) {
+                const QJsonObject s = fromPage.at(i).toObject();
+                const QJsonObject c = s.value(QStringLiteral("color")).toObject();
+                const Rgb8 a = toRgb8(cpp.at(i).color);
+                const Rgb8 b = toRgb8({c.value(QStringLiteral("r")).toDouble(), c.value(QStringLiteral("g")).toDouble(),
+                                       c.value(QStringLiteral("b")).toDouble()});
+                const int d = std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+                worst = std::max(worst, d);
+                if (std::abs(s.value(QStringLiteral("position")).toDouble() - cpp.at(i).position) > 1e-9 || d > 1)
+                    return QStringLiteral("%1, Stopp %2: C++ %3/%4/%5, JavaScript %6/%7/%8")
+                        .arg(what).arg(i).arg(a.r).arg(a.g).arg(a.b).arg(b.r).arg(b.g).arg(b.b);
+            }
+            return QString();
+        };
+        const QList<std::pair<BackgroundLayer, QString>> layers = {
+            {BackgroundLayer::Base, QStringLiteral("base")},
+            {BackgroundLayer::Strong, QStringLiteral("strong")},
+            {BackgroundLayer::Glow, QStringLiteral("glow")}};
+        int compared = 0;
+        for (const double hue : {0.0, 25.0, 155.0, 195.0, 300.0, 357.0, 359.5}) {
+            for (const int saturation : {0, 50, 100, 150, 200}) {
+                for (const auto &[layer, name] : layers) {
+                    const QString what = QStringLiteral("layerStops(%1, %2, %3)").arg(name).arg(hue).arg(saturation);
+                    const QString e = compareStops(layerStops(layer, hue, saturation),
+                                                   jsArray(QStringLiteral("layerStops('%1', %2, %3)").arg(name).arg(hue, 0, 'g', 17).arg(saturation)),
+                                                   what);
+                    QVERIFY2(e.isEmpty(), qPrintable(e));
+                    ++compared;
+                    for (const int glow : {0, 20, 100}) {
+                        const double p = js(QStringLiteral("window.dssBackground.colors.layerOpacity('%1', %2, %3)")
+                                                .arg(name).arg(saturation).arg(glow)).toDouble();
+                        QVERIFY2(std::abs(p - layerOpacity(layer, saturation, glow)) < 1e-12,
+                                 qPrintable(QStringLiteral("layerOpacity(%1, %2, %3)").arg(name).arg(saturation).arg(glow)));
+                    }
+                }
+            }
+        }
+        const QString bar = compareStops(barStops(), jsArray(QStringLiteral("barStops()")), QStringLiteral("barStops"));
+        QVERIFY2(bar.isEmpty(), qPrintable(bar));
+        for (const double hue : {0.0, 2.0, 155.0, 357.0}) {
+            const QJsonObject c = QJsonDocument::fromJson(
+                js(QStringLiteral("JSON.stringify(window.dssBackground.colors.barColor(%1))").arg(hue)).toString().toUtf8()).object();
+            const Rgb8 b = toRgb8({c.value(QStringLiteral("r")).toDouble(), c.value(QStringLiteral("g")).toDouble(),
+                                   c.value(QStringLiteral("b")).toDouble()});
+            const Rgb8 a = toRgb8(barColor(hue));
+            QVERIFY2(std::abs(a.r - b.r) <= 1 && std::abs(a.g - b.g) <= 1 && std::abs(a.b - b.b) <= 1,
+                     qPrintable(QStringLiteral("barColor(%1)").arg(hue)));
+        }
+        const QList<std::tuple<double, double, qint64>> transitions = {
+            {60, 250, 0}, {60, 250, 1000}, {60, 250, 2000}, {60, 250, 3999}, {60, 250, 5000},
+            {350, 10, 2000}, {10, 350, 1500}, {0, 180, 2000}, {180, 0, 2000}, {359, 1, 3000}};
+        for (const auto &[from, to, elapsed] : transitions) {
+            const double p = js(QStringLiteral("window.dssBackground.colors.transitionHue(%1, %2, %3)").arg(from).arg(to).arg(elapsed)).toDouble();
+            QVERIFY2(std::abs(p - transitionHue(from, to, elapsed)) < 1e-9,
+                     qPrintable(QStringLiteral("transitionHue(%1, %2, %3): C++ %4, JavaScript %5")
+                                    .arg(from).arg(to).arg(elapsed).arg(transitionHue(from, to, elapsed)).arg(p)));
+        }
+        qInfo("Stopps C++ gegen JavaScript: %d Verläufe der Schichten und die Leiste, grösste Abweichung %d (8 Bit)",
+              compared, worst);
+
+        // Editor: Bilder aus demselben Ordner nach dem Stand des Kerns, gleiche Abstimmung und Uhr
+        m_client->requestOverlay(o.id);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->overlay(o.id).has_value(), 5000);
+        const Overlay overlay = *m_client->overlay(o.id);
+        SourceRenderer renderer;
+        renderer.setDataDir(m_client->coreHello().dataDir);
+        renderer.setOverlay(&overlay);
+        BackgroundRenderer &background = renderer.backgroundRenderer();
+        background.setFiles(m_backgroundDir, files);
+        QVERIFY(background.hasImages());
+        background.setClock([] { return qint64(0); });
+        background.setVote(kVoteHue, kVoteFrom, kVoteElapsedMs);
+        const QImage editor = renderOverlayImage(renderer, overlay);
+        QCOMPARE(editor.size(), o.size);
+
+        save(page, QStringLiteral("hintergrund-seite.png"));
+        save(editor, QStringLiteral("hintergrund-editor.png"));
+        save(bv::differenceImage(page, editor, bv::edgeMask(page, editor)), QStringLiteral("hintergrund-differenz.png"));
+        QStringList exceeded;
+        record(QStringLiteral("Seite–Editor"), o, page, editor, &exceeded);
+        QVERIFY(m_recorder.flush());
+        QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
+                                                 + exceeded.join(QLatin1Char('\n'))));
+
+        // Absichtlicher Fehler wie in absichtlicheFehler(): Übergang 200 ms weiter (Farbton rund 13
+        // Grad daneben) muss im Bereich «Mitte eines Übergangs» mindestens das Doppelte der Grenze erreichen.
+        background.setVote(kVoteHue, kVoteFrom, kVoteElapsedMs + 200);
+        const QImage wrong = renderOverlayImage(renderer, overlay);
+        const QRect middle = o.regions.at(1).rect;
+        const bv::Measure m = bv::measure(page, wrong, bv::edgeMask(page, wrong), middle);
+        const Limit *l = limitFor(o.name, o.regions.at(1).name, o.regions.at(1).kind);
+        QVERIFY(l);
+        qInfo("Absichtlicher Fehler «Übergang 200 ms weiter»: %s, %.2f-fach der Grenze", qPrintable(measureText(m)),
+              ratio(m, *l));
+        QVERIFY2(ratio(m, *l) >= 2.0, qPrintable(measureText(m)));
     }
 
     // Absichtliche Fehler (Plan P11, Abschnitt 4): Der Editor wird absichtlich falsch gezeichnet

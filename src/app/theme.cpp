@@ -333,6 +333,8 @@ QToolButton#connectionButton[state="connected"] { border-color: @stateConnected@
 #cameraStateDetail[state="error"] { color: @stateError@; }
 #hintLabel[state="warning"] { color: @stateConnecting@; }
 #hintLabel[state="error"] { color: @stateError@; }
+/* P16 B8: Zustand in normaler Textfarbe (Farbwahl im Dialog «Einstellungen»: «6 angelegt», Stand). */
+#hintLabel[state="normal"] { color: @text@; }
 /* P15 e3: Text rechts in der Titelzeile eines Bereichs («erreichbar» der Lampen, Hinweis eines
    Bereichs der Bildwerte) und Ergebnis von «Verbindung prüfen» in den Farben der Kopfzeile ohne
    Fettdruck; Marke «•» vor gemerkten Bildwerten (Entscheid 3 des Nutzers). */

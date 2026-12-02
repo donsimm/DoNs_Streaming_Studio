@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QPainter>
+#include <QSpinBox>
 #include <QStyle>
 #include <QtMath>
 #include <QToolButton>
@@ -78,6 +79,23 @@ QToolButton *symbolButton(const QString &symbolFile, const QString &fallback,
 void keepValueVisible(QAbstractSpinBox *spin)
 {
     spin->setSizePolicy(QSizePolicy::Minimum, spin->sizePolicy().verticalPolicy());
+}
+
+QSpinBox *numberBox(int minimum, int maximum, const QString &suffix, QWidget *parent)
+{
+    auto *spin = new QSpinBox(parent);
+    keepValueVisible(spin);
+    spin->setRange(minimum, maximum);
+    spin->setSuffix(suffix);
+    spin->setKeyboardTracking(false);
+    return spin;
+}
+
+QSpinBox *pixelBox(int value, int minimum, QWidget *parent, int maximum)
+{
+    QSpinBox *spin = numberBox(minimum, maximum, QStringLiteral(" px"), parent);
+    spin->setValue(value);
+    return spin;
 }
 
 void setStyleState(QWidget *w, const QString &state)

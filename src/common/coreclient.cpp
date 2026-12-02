@@ -205,6 +205,16 @@ qint64 CoreClient::sendYouTubeRequest(const char *type)
     return id;
 }
 
+qint64 CoreClient::sendColorVoteRequest(const char *type)
+{
+    if (!m_connected)
+        return 0;
+    const qint64 id = m_nextRequestId++;
+    m_colorVoteRequests.insert(id);
+    send(colorVoteRequestMessage(type, id));
+    return id;
+}
+
 qint64 CoreClient::callCamera(CameraCall call)
 {
     if (!m_connected)
@@ -677,6 +687,24 @@ void CoreClient::handleMessage(const QJsonObject &message)
         }
         m_cameraService = info;
         emit cameraServiceChanged();
+    } else if (type == QLatin1String(msg::kBackgroundFiles)) {
+        // P16 B2
+        BackgroundFilesInfo info;
+        if (!parseBackgroundFiles(message, &info, &error)) {
+            qWarning("Kern: background_files ungültig: %s", qPrintable(error));
+            return;
+        }
+        m_backgroundFiles = info;
+        emit backgroundFilesChanged();
+    } else if (type == QLatin1String(msg::kColorVote)) {
+        // P16 B6
+        ColorVoteInfo info;
+        if (!parseColorVoteMessage(message, &info, &error)) {
+            qWarning("Kern: color_vote ungültig: %s", qPrintable(error));
+            return;
+        }
+        m_colorVote = info;
+        emit colorVoteChanged();
     } else if (type == QLatin1String(msg::kCameraEvent)) {
         CameraEventInfo event;
         if (!parseCameraEvent(message, &event, &error)) {
@@ -810,6 +838,10 @@ void CoreClient::handleMessage(const QJsonObject &message)
             emit youtubeRequestFinished(result);
             return;
         }
+        if (m_colorVoteRequests.remove(result.requestId)) {
+            emit colorVoteRequestFinished(result);
+            return;
+        }
         // Abweisung eigener Abfragen (z. B. actions_unavailable): nicht ans Fenster, das sie nicht
         // geschickt hat; den Zustand zeigt actions_status.
         if (result.requestId != 0 && result.requestId == m_variablesRequest) {
@@ -904,6 +936,7 @@ void CoreClient::clearData()
     m_obsRequests.clear();
     m_twitchRequests.clear();
     m_youtubeRequests.clear();
+    m_colorVoteRequests.clear();
     m_cameraCalls.clear();
     const bool hadImports = !m_importNames.isEmpty();
     m_importNames.clear();
@@ -941,6 +974,14 @@ void CoreClient::clearData()
     if (m_cameraService) {
         m_cameraService.reset();
         emit cameraServiceChanged();
+    }
+    if (m_backgroundFiles) {
+        m_backgroundFiles.reset();
+        emit backgroundFilesChanged();
+    }
+    if (m_colorVote) { // P16 B6
+        m_colorVote.reset();
+        emit colorVoteChanged();
     }
     if (m_actionsStatus) {
         m_actionsStatus.reset();

@@ -37,20 +37,6 @@ QDockWidget *dock(const QString &title, const QString &objectName, QWidget *cont
     return d;
 }
 
-// Ganze Pixel der Overlay-Auflösung (CLAUDE.md Regel 11). Ohne keyboardTracking meldet das Feld
-// einen Wert erst nach Enter, beim Verlassen oder mit den Pfeilen, nicht bei jeder Ziffer.
-// https://doc.qt.io/qt-6.8/qabstractspinbox.html#keyboardTracking-prop
-QSpinBox *pixelBox(int value, int minimum, QWidget *parent)
-{
-    auto *spin = new QSpinBox(parent);
-    keepValueVisible(spin);
-    spin->setRange(minimum, 100000);
-    spin->setValue(value);
-    spin->setSuffix(QStringLiteral(" px"));
-    spin->setKeyboardTracking(false);
-    return spin;
-}
-
 // Feste Namen für den Test des Fensters (tst_fensterbearbeiten).
 void nameWidgets(std::initializer_list<std::pair<QObject *, const char *>> widgets)
 {

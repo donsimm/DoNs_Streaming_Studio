@@ -48,6 +48,11 @@ QString userSymbolDir()
     return configDir(Edition::Installed) + QStringLiteral("/symbole");
 }
 
+QString userBackgroundDir()
+{
+    return configDir(Edition::Installed) + QStringLiteral("/hintergrund");
+}
+
 QString defaultConnectionPath(Edition edition)
 {
     return QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + QLatin1Char('/')
