@@ -673,3 +673,11 @@ if(TARGET tst_fensterbearbeiten)
   target_sources(tst_fensterbearbeiten PRIVATE twitchtestserver.h)
   target_link_libraries(tst_fensterbearbeiten PRIVATE Qt6::Network Qt6::WebSockets)
 endif()
+# P16 V2: scripts/vorfuehrung.sh mit --ohne-netz in eigenen Ordnern (Testordner, Symbole aus
+# tests/daten/chat), ohne Fenster: Einrichten, Adressen, Probeläufe Chat und Farbe, Aufräumen.
+if(DSS_CORE_TWITCH)
+  add_test(NAME vorfuehrung_pruefen
+    COMMAND ${DSS_PYTHON3_SKRIPT} ${CMAKE_CURRENT_SOURCE_DIR}/vorfuehrung_pruefen.py
+            ${PROJECT_SOURCE_DIR}/scripts/vorfuehrung.sh ${PROJECT_BINARY_DIR}/src
+            ${CMAKE_CURRENT_SOURCE_DIR}/daten/chat)
+endif()
