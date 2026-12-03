@@ -124,7 +124,7 @@ def main():
                 ("Chat oben", "chat", 800, 40, 520, 1000, "top", None, None)],
                 "Vorführung Chat: %s" % overlays.get("Vorführung Chat"))
             check(overlays.get("Vorführung Rahmen") == [
-                ("Rahmen Kamera", "color_area", 48, 48, 1296, 744, None, "frame", True),
+                ("Rahmen Kamera", "color_area", 48, 48, 1104, 624, None, "frame", True),
                 ("Rahmen Game", "color_area", 1208, 48, 664, 384, None, "frame", True),
                 ("Bauchbinde", "color_area", 48, 952, 600, 80, None, "fill", False)],
                 "Vorführung Rahmen: %s" % overlays.get("Vorführung Rahmen"))

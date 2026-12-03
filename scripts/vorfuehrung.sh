@@ -10,7 +10,7 @@
 # und die Bilder des Hintergrunds aus dem Ordner des Nutzers (nur lesen), legt die Overlays
 # «Vorführung Chat» (1920 x 1080, Chat rechts mit neuen Nachrichten unten, links daneben
 # «Chat oben» mit neuen Nachrichten oben), «Vorführung Hintergrund» und «Vorführung Rahmen»
-# (Rahmen 1296 x 744 für die Kamera und 664 x 384 für das Game-PiP, je mit Glow, Fläche 600 x 80
+# (Rahmen 1104 x 624 für die Kamera und 664 x 384 für das Game-PiP, je mit Glow, Fläche 600 x 80
 # als Bauchbinde) an, startet einen eigenen Kern mit --vorfuehrung (Twitch, YouTube, OBS und
 # Kamera-Dienst aus) und gibt die Adressen der Browserquellen aus. Kern, Emote-Testserver und
 # Fenster laufen danach weiter; spätere Aufrufe nutzen sie. Nichts geht an Twitch oder YouTube
@@ -245,7 +245,7 @@ EOF
     # P17 V2: Rahmen um Kamera (links oben) und Game-PiP (rechts oben), Bauchbinde links unten;
     # 48 px Abstand zum Rand, damit der Glow (24 px über den Kasten hinaus) im Bild bleibt
     cli_data overlay-neu "Vorführung Rahmen" 1920 1080 || exit 1
-    for geometry in "1 48 48 1296 744" "2 1208 48 664 384" "3 48 952 600 80"; do
+    for geometry in "1 48 48 1104 624" "2 1208 48 664 384" "3 48 952 600 80"; do
         cli_data quelle-neu vorfuehrung-rahmen --art farbflaeche > /dev/null || exit 1
         # shellcheck disable=SC2086 # NR X Y BREITE HOEHE als einzelne Wörter
         cli_data quelle-geometrie vorfuehrung-rahmen $geometry 0 > /dev/null || exit 1
