@@ -26,6 +26,11 @@ des Kerns darf keine Zeile «liest nicht» stehen.
 Fensters lang. --variante zum Eingrenzen: voll (Standard), ohne-last (keine Probeläufe),
 ohne-hintergrund (nur die zwei Chat-Quellen mit Nachrichten), nur-hintergrund (nur Übergänge).
 
+--durchlauf [MIN] (P17, Plan docs/archiv/prompts/P17-overlays-erweitert.md Abschnitt 10): dazu zwei
+Farbflächen «Rahmen» mit Glow (1296x744 bei 48,48 und 664x384 bei 1208,48 wie scripts/vorfuehrung.sh),
+vor dem Start des Fensters dss-cli farbwahl-modus automatisch --runde MIN (Standard 1); statt der
+Übergänge läuft der Durchlauf. Lauf (a) mit --variante nur-hintergrund (ohne Chat), Lauf (b) mit voll.
+
 Exit-Code: 0 bestanden, 1 nicht bestanden.
 Quellen: pidstat(1), mpstat(1): https://sysstat.github.io/ (sysstat 12.7.5);
 QWebEngineUrlRequestInterceptor: https://doc.qt.io/qt-6/qwebengineurlrequestinterceptor.html;
@@ -116,6 +121,8 @@ def main(argv=None):
     ap.add_argument("--variante", choices=["voll", "ohne-last", "ohne-hintergrund", "nur-hintergrund"],
                     default="voll", help="zum Eingrenzen: ohne Probeläufe, ohne Hintergrund-Quelle "
                     "(nur Chat-Last) oder ohne Chat-Quellen (nur Übergänge)")
+    ap.add_argument("--durchlauf", type=int, nargs="?", const=1, metavar="MIN",
+                    help="P17: zwei Rahmen mit Glow und Durchlauf mit Runde MIN (Standard 1) statt Übergänge")
     ap.add_argument("--seite", nargs=3, metavar=("URL", "SEKUNDEN", "DATEI"), help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if args.seite:
@@ -162,8 +169,24 @@ def main(argv=None):
             n += 1
             setup += [["quelle-neu", ADDRESS, "--art", "chat"],
                       ["quelle-geometrie", ADDRESS, str(n), x, "40", "520", "1000", "0"]]
+    if args.durchlauf:
+        for geometry in (("48", "48", "1296", "744"), ("1208", "48", "664", "384")):
+            n += 1
+            setup += [["quelle-neu", ADDRESS, "--art", "farbflaeche"],
+                      ["quelle-geometrie", ADDRESS, str(n), *geometry, "0"]]
     for c in setup:
         run(cli_data + c, env)
+    if args.durchlauf:
+        # Glow setzt dss-cli nicht: direkt in der Overlay-Datei (Format 7), der Kern läuft noch nicht
+        for name in os.listdir(os.path.join(data, "overlays")):
+            path = os.path.join(data, "overlays", name)
+            with open(path) as f:
+                o = json.load(f)
+            for s in o["sources"]:
+                if s["kind"] == "color_area":
+                    s["color_area"]["glow"] = True
+            with open(path, "w") as f:
+                json.dump(o, f, ensure_ascii=False, indent=4)
 
     procs = {}
     log = {"stub": open(os.path.join(out, "stub.log"), "w")}
@@ -194,6 +217,10 @@ def main(argv=None):
         if o.get("address") == ADDRESS:
             overlay_id = o["id"]
     url = f"http://127.0.0.1:{port}/o/{ADDRESS}/{tokens[overlay_id]}/"
+    mode_cmd = None
+    if args.durchlauf:
+        mode_cmd = ["farbwahl-modus", "automatisch", "--runde", str(args.durchlauf)]
+        run(cli_core + mode_cmd, env)
 
     stats_path = os.path.join(work, "zeitstempel.json")
     page_path = os.path.join(work, "seite.json")
@@ -219,7 +246,7 @@ def main(argv=None):
                                  "stderr": r.stderr[-500:]})
 
     def color_feed():
-        if v in ("ohne-last", "ohne-hintergrund"):
+        if v in ("ohne-last", "ohne-hintergrund") or args.durchlauf:
             return
         t_next = time.time()
         for i in range(WINDOW // COLOR_STEP_S):
@@ -277,6 +304,8 @@ def main(argv=None):
         "started": started,
         "variante": v,
         "chat_abstand_ms": args.chat_abstand,
+        "durchlauf": " ".join(mode_cmd) if mode_cmd else None,
+        "durchlauf_im_protokoll": [l for l in core_err.splitlines() if "Farbwahl: Durchlauf" in l],
         "url": url.replace(tokens[overlay_id], "<token>"),
         "kopiert": copied,
         "core_command": " ".join(core_cmd),

@@ -1,7 +1,7 @@
 // Zeichner der Farbfläche im Editor (P17 F2, Plan Abschnitte 5.1 bis 5.3), ohne Fenster: Pixel an
 // festen Stellen (Fläche, Rahmen mit durchsichtiger Öffnung, Ecken, Glow ausserhalb des Kastens,
 // Öffnung auch mit Glow frei, Kopf des Lichtlaufs bei Phase 0,25), Farbe aus dem Regler, Takt nur
-// mit Glow und Zeit je Bild für einen Rahmen 1280 x 720 mit Glow.
+// mit Glow und Zeit je Bild für Rahmen 1280 x 720 und 1296 x 744 mit Glow.
 #include "colorarea.h"
 #include "colorarearenderer.h"
 
@@ -75,6 +75,7 @@ private slots:
     void glowOutsideBoxOpeningFree();
     void headAtQuarterPhase();
     void tickOnlyWithGlow();
+    void frameTime_data();
     void frameTime();
 };
 
@@ -211,16 +212,27 @@ void TestColorAreaRenderer::tickOnlyWithGlow()
     QCOMPARE(spy.count(), count);
 }
 
+void TestColorAreaRenderer::frameTime_data()
+{
+    QTest::addColumn<int>("width");
+    QTest::addColumn<int>("height");
+    QTest::newRow("1280x720") << 1280 << 720;
+    // Rahmen Kamera aus scripts/vorfuehrung.sh (Prüfstufe P17, Punkt 153)
+    QTest::newRow("1296x744") << 1296 << 744;
+}
+
 void TestColorAreaRenderer::frameTime()
 {
-    // Zeit je Bild (Plan F2): Rahmen 1280 x 720 mit Glow in einem Overlay 1920 x 1080, wechselnde
-    // Phase; Grundschein nach dem ersten Bild aus dem Zwischenspeicher
+    // Zeit je Bild (Plan F2): Rahmen mit Glow in einem Overlay 1920 x 1080, wechselnde Phase;
+    // das erste Bild rechnet die Maske des Grundscheins, danach kommt sie aus dem Zwischenspeicher
+    QFETCH(int, width);
+    QFETCH(int, height);
     ColorAreaRenderer renderer;
     dss::ReglerState regler;
     qint64 now = 0;
     regler.setClock([&now] { return now; });
     renderer.setRegler(&regler);
-    const dss::Source s = colorArea(dss::ColorAreaShape::Frame, true, 1280, 720);
+    const dss::Source s = colorArea(dss::ColorAreaShape::Frame, true, width, height);
     QImage canvas(1920, 1080, QImage::Format_ARGB32_Premultiplied);
     const auto frame = [&] {
         canvas.fill(Qt::transparent);
@@ -240,8 +252,8 @@ void TestColorAreaRenderer::frameTime()
         frame();
     }
     const double perFrame = timer.nsecsElapsed() / 1e6 / kFrames;
-    qInfo("Farbfläche 1280x720 mit Glow: erstes Bild %.1f ms, danach %.2f ms je Bild (%d Bilder)",
-          first, perFrame, kFrames);
+    qInfo("Farbfläche %dx%d mit Glow: erstes Bild %.1f ms, danach %.2f ms je Bild (%d Bilder)", width,
+          height, first, perFrame, kFrames);
     QVERIFY2(perFrame < 33, "langsamer als der Takt von 33 ms");
 }
 

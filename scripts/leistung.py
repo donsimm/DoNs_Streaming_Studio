@@ -28,6 +28,7 @@ scripts/tonleistung.py:
 --chat (P16): Lastprobe mit zwei Chat-Quellen (20 Nachrichten je Sekunde) und einer Hintergrund-Quelle
 (Übergang alle 5 s), Editor und Seite in Qt WebEngine offen; Ablauf in scripts/chatleistung.py:
   python3 scripts/leistung.py --chat [--build build] [--out DIR]
+  P17: dazu --durchlauf [MIN] (zwei Rahmen mit Glow, Durchlauf statt Übergänge).
 
 Quellen: pidstat(1), mpstat(1): https://sysstat.github.io/ (sysstat 12.7.5),
 nvidia-smi --help-query-gpu.
