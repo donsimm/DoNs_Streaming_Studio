@@ -209,6 +209,11 @@ const QHash<QString, Limit> kKnown = {
     // 0.335, 7, 0.00 %; Bereiche höchstens 0.437, 7, 0.00 %. Mit Reserve ×1.25 passt die Grenze der Art
     // «Hintergrund» {0.6, 9, 1}, sie bleibt.
     {QStringLiteral("Hintergrund Durchlauf|ganzes Overlay"), {0.6, 9, 1}},             // 0.335, 7, 0.00 %
+    // P17b-2: Modus «Fest» auf 299° (hintergrundFest, farbflaecheFest), gemessen am 2026-12-03
+    // (2 Läufe, Rückmeldung an Lotse) mit den Grenzen oben: «Hintergrund Durchlauf» ganzes Overlay
+    // 0.333, 7, 0.00 %, Bereiche höchstens 0.451, 7, 0.00 %; «Farbfläche» ganzes Overlay 0.076, 12,
+    // 0.33 %, Bereiche höchstens 0.347, 12, 0.72 %. Alle unter den Grenzen der Art samt Reserve ×1.25,
+    // keine eigene Grenze nötig.
 };
 
 // Nur notieren (Entscheid des Nutzers 2026-11-08): HEVC spielt kein Browser ab, ohne Grenze.
@@ -370,6 +375,9 @@ constexpr qint64 kVoteElapsedMs = 2000;
 constexpr qint64 kCycleMs = 360000;
 constexpr qint64 kCycleEdgeMs = 359750; // 359,75°: Regler am Rand der Bahn, Stufe 359,5
 constexpr qint64 kCycleStepMs = 240000; // 240°: genau auf einer Grenze der Stufen
+// P17b-2: Modus «Fest» auf 299°, 5 s nach dem Wechsel (Übergang 4 s vorbei)
+constexpr double kFixedHue = 299;
+constexpr qint64 kFixedAfterMs = 5000;
 
 // P16 B4: Bilder des Nutzers für die Hintergrund-Quelle (Plan 5.1), zur Laufzeit erzeugt: weiche
 // Verläufe mit wenigen harten Kanten, damit das Skalieren («cover») beider Zeichner wenig abweicht.
@@ -2302,6 +2310,86 @@ private slots:
         QVERIFY2(ratio(m, *l) >= 2.0, qPrintable(measureText(m)));
     }
 
+    // P17b-2: Regler im Modus «Fest» (Modus des Kerns, für alle Quellen) auf 299°, Seite gegen Editor
+    // nach dem Übergang (5 s nach dem Wechsel, Übergang 4 s), Overlay «Hintergrund Durchlauf»: die zwei
+    // Quellen «Kanalpunkte» zeigen 299°, «fest im Durchlauf» («Fest (nur dieser Hintergrund)») bleibt
+    // auf 300°. Den Modus setzt der Test wie hintergrundDurchlauf() direkt in dssRegler und ReglerState,
+    // damit die Zeit fest ist. Dazu ein absichtlicher Fehler (Editor auf 249°) mit mindestens dem Doppelten.
+    void hintergrundFest()
+    {
+        const auto found = std::find_if(m_overlays.cbegin(), m_overlays.cend(), [](const TestOverlay &t) { return t.cycle; });
+        QVERIFY(found != m_overlays.cend());
+        const TestOverlay &o = *found;
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->backgroundFiles().has_value(), 5000);
+        const BackgroundFilesInfo files = *m_client->backgroundFiles();
+
+        const QString url = urlOf(o.id);
+        QVERIFY(!url.isEmpty());
+        m_view->setGeometry(3840, 0, o.size.width(), o.size.height());
+        QSignalSpy loaded(m_view.get(), &QWebEngineView::loadFinished);
+        m_view->load(QUrl(url));
+        QVERIFY(loaded.wait(15000));
+        QVERIFY(QTest::qWaitFor([&] { return js(QStringLiteral("window.dssState ? window.dssState.applied : -1")).toInt() >= 1; }, 15000));
+        js(QStringLiteral("(() => { const R = window.dssRegler; R.setClock(() => 0); R.setMode('fixed');"
+                          " R.setFixed(%1, 0, %2); return true; })()")
+               .arg(kFixedHue)
+               .arg(kFixedAfterMs));
+        QVERIFY(QTest::qWaitFor([&] {
+            return js(QStringLiteral("(() => { const c = [...document.querySelectorAll('div.background')];"
+                                     " return c.length === 3 && window.dssBackground.ready()"
+                                     " && c.every(x => x.dssState.refs.every(r => r !== null)); })()")).toBool();
+        }, 15000));
+        QTest::qWait(300);
+        const QImage page = grab();
+        QCOMPARE(page.size(), o.size);
+        const QString failed = js(QStringLiteral("window.dssState.reports.join(' | ')")).toString();
+        QVERIFY2(failed.isEmpty(), qPrintable(failed));
+        // Kein Stand des Kerns hat den Modus überschrieben
+        QCOMPARE(js(QStringLiteral("(() => { const R = window.dssRegler, n = R.now();"
+                                   " return R.mode() + ' ' + R.hue(n) + ' ' + R.stepHue(n); })()")).toString(),
+                 QStringLiteral("fixed 299 299"));
+
+        // Editor: dieselben Bilder, derselbe feste Farbton mit fester Uhr
+        m_client->requestOverlay(o.id);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->overlay(o.id).has_value(), 5000);
+        const Overlay overlay = *m_client->overlay(o.id);
+        SourceRenderer renderer;
+        renderer.setDataDir(m_client->coreHello().dataDir);
+        renderer.setOverlay(&overlay);
+        BackgroundRenderer &background = renderer.backgroundRenderer();
+        background.setFiles(m_backgroundDir, files);
+        QVERIFY(background.hasImages());
+        background.setClock([] { return qint64(0); });
+        renderer.regler().setMode(ReglerMode::Fixed);
+        renderer.regler().setFixed(kFixedHue, 0, kFixedAfterMs);
+        QCOMPARE(renderer.regler().hue(0), std::optional<double>(kFixedHue));
+        QCOMPARE(renderer.regler().stepHue(0), std::optional<double>(kFixedHue));
+        const QImage editor = renderOverlayImage(renderer, overlay);
+        QCOMPARE(editor.size(), o.size);
+
+        save(page, QStringLiteral("hintergrund-fest-seite.png"));
+        save(editor, QStringLiteral("hintergrund-fest-editor.png"));
+        save(bv::differenceImage(page, editor, bv::edgeMask(page, editor)), QStringLiteral("hintergrund-fest-differenz.png"));
+        QStringList exceeded;
+        record(QStringLiteral("Seite–Editor Fest 299°"), o, page, editor, &exceeded);
+        QVERIFY(m_recorder.flush());
+        QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
+                                                 + exceeded.join(QLatin1Char('\n'))));
+
+        // Absichtlicher Fehler: Editor auf 249° statt 299°, im Bereich «Durchlauf» (Quelle «Kanalpunkte»)
+        renderer.regler().setFixed(kFixedHue - 50, 0, kFixedAfterMs);
+        const QImage wrong = renderOverlayImage(renderer, overlay);
+        const auto region = std::find_if(o.regions.cbegin(), o.regions.cend(),
+                                         [](const Region &r) { return r.name == QStringLiteral("Durchlauf"); });
+        QVERIFY(region != o.regions.cend());
+        const bv::Measure m = bv::measure(page, wrong, bv::edgeMask(page, wrong), region->rect);
+        const Limit *l = limitFor(o.name, region->name, region->kind);
+        QVERIFY(l);
+        qInfo("Absichtlicher Fehler «Fest 249° statt 299°»: %s, %.2f-fach der Grenze", qPrintable(measureText(m)),
+              ratio(m, *l));
+        QVERIFY2(ratio(m, *l) >= 2.0, qPrintable(measureText(m)));
+    }
+
     // Absichtliche Fehler (Plan P11, Abschnitt 4): Der Editor wird absichtlich falsch gezeichnet
     // (Overlay geändert oder Bild nachbearbeitet) und gegen dieselbe Seite gemessen. Jeder Fehler muss
     // in seinem Bereich mindestens das Doppelte der Grenze erreichen (in einer der drei Masszahlen).
@@ -2618,6 +2706,78 @@ private slots:
         qInfo("Absichtlicher Fehler %-28s | %s | %s: %s (%s) → %.1f-fach", "Lichtlauf 5 % weiter", qPrintable(o.name),
               qPrintable(region.name), qPrintable(measureText(m)), qPrintable(limitText(*l)), times);
         save(bv::differenceImage(page, wrong, bv::edgeMask(page, wrong)), QStringLiteral("fehler-lichtlauf-weiter.png"));
+        QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
+                                                 + exceeded.join(QLatin1Char('\n'))));
+        QVERIFY2(times >= 2.0, qPrintable(QStringLiteral("Fehler erreicht nicht das Doppelte der Grenze: %1-fach").arg(times, 0, 'f', 1)));
+    }
+
+    // P17b-2: Farbfläche im Modus «Fest» (299°, nach dem Übergang) wie farbflaeche() mit fester Phase
+    // des Lichtlaufs; den Modus setzt der Test direkt in dssRegler und ReglerState (wie
+    // hintergrundFest()). Dazu ein absichtlicher Fehler (Editor auf 249°) mit mindestens dem Doppelten.
+    void farbflaecheFest()
+    {
+        constexpr double kPhase = 0.3;
+        const qint64 coreClock = std::lround(kPhase * kOrbitMs);
+        const auto found = std::find_if(m_overlays.cbegin(), m_overlays.cend(), [](const TestOverlay &t) { return t.colorArea; });
+        QVERIFY(found != m_overlays.cend());
+        const TestOverlay &o = *found;
+        const QString url = urlOf(o.id);
+        QVERIFY(!url.isEmpty());
+
+        m_view->setGeometry(3840, 0, o.size.width(), o.size.height());
+        QSignalSpy loaded(m_view.get(), &QWebEngineView::loadFinished);
+        m_view->load(QUrl(url));
+        QVERIFY(loaded.wait(15000));
+        QVERIFY(QTest::qWaitFor([&] { return js(QStringLiteral("window.dssState ? window.dssState.applied : -1")).toInt() >= 1; }, 15000));
+        const QString fix = QStringLiteral("window.dssRegler.setClock(() => 0); window.dssRegler.setCoreClock(%1);"
+                                           " window.dssRegler.setMode('fixed'); window.dssRegler.setFixed(%2, 0, %3);"
+                                           " [...document.querySelectorAll('#overlay canvas')].filter(c => c.dssState && c.width > 0).length")
+                                .arg(coreClock)
+                                .arg(kFixedHue)
+                                .arg(kFixedAfterMs);
+        QVERIFY2(QTest::qWaitFor([&] { return js(fix).toInt() == 4; }, 15000), "Farbflächen der Seite nicht gezeichnet");
+        QTest::qWait(300);
+        QCOMPARE(js(fix).toInt(), 4); // falls inzwischen ein Stand des Reglers kam
+        QTest::qWait(100);
+        const QImage page = grab();
+        QCOMPARE(page.size(), o.size);
+        const QString reports = js(QStringLiteral("window.dssState.reports.join(' | ')")).toString();
+        QVERIFY2(reports.isEmpty(), qPrintable(reports));
+        QCOMPARE(js(QStringLiteral("window.dssRegler.mode() + ' ' + window.dssRegler.hue(0)")).toString(),
+                 QStringLiteral("fixed 299"));
+
+        // Editor mit derselben Phase und demselben festen Farbton
+        m_client->requestOverlay(o.id);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->overlay(o.id).has_value(), 5000);
+        const Overlay overlay = *m_client->overlay(o.id);
+        SourceRenderer renderer;
+        renderer.setDataDir(m_client->coreHello().dataDir);
+        renderer.regler().setClock([] { return qint64(0); });
+        renderer.regler().setCoreClock(coreClock);
+        renderer.regler().setMode(ReglerMode::Fixed);
+        renderer.regler().setFixed(kFixedHue, 0, kFixedAfterMs);
+        renderer.setOverlay(&overlay);
+        const QImage editor = renderOverlayImage(renderer, overlay);
+        QCOMPARE(editor.size(), o.size);
+
+        save(page, QStringLiteral("farbflaeche-fest-seite.png"));
+        save(editor, QStringLiteral("farbflaeche-fest-editor.png"));
+        save(bv::differenceImage(page, editor, bv::edgeMask(page, editor)), QStringLiteral("farbflaeche-fest-differenz.png"));
+        QStringList exceeded;
+        record(QStringLiteral("Seite–Editor Fest 299°"), o, page, editor, &exceeded);
+        QVERIFY(m_recorder.flush());
+
+        // Absichtlicher Fehler: Editor auf 249° statt 299°
+        renderer.regler().setFixed(kFixedHue - 50, 0, kFixedAfterMs);
+        const QImage wrong = renderOverlayImage(renderer, overlay);
+        QVERIFY(!wrong.isNull());
+        const Region &region = o.regions.at(2);
+        const Limit *l = limitFor(o.name, region.name, region.kind);
+        QVERIFY2(l, qPrintable(QStringLiteral("keine Grenze für %1").arg(region.name)));
+        const bv::Measure m = bv::measure(page, wrong, bv::edgeMask(page, wrong), region.rect);
+        const double times = ratio(m, *l);
+        qInfo("Absichtlicher Fehler %-28s | %s | %s: %s (%s) → %.1f-fach", "Fest 249° statt 299°", qPrintable(o.name),
+              qPrintable(region.name), qPrintable(measureText(m)), qPrintable(limitText(*l)), times);
         QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
                                                  + exceeded.join(QLatin1Char('\n'))));
         QVERIFY2(times >= 2.0, qPrintable(QStringLiteral("Fehler erreicht nicht das Doppelte der Grenze: %1-fach").arg(times, 0, 'f', 1)));

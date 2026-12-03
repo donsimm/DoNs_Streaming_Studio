@@ -228,9 +228,15 @@ void MainWindow::connectEditing()
         update.colorCycleMinutes = minutes;
         sendReglerSettings(update);
     };
-    connectBackgroundPage(d.background, this, updateSource, choose, cycle);
+    // P17b-2: «Farbton» im Modus Fest als Teiländerung des Kerns
+    const auto fixedHue = [this](double hue) {
+        dss::SettingsUpdate update;
+        update.colorFixedHue = hue;
+        sendReglerSettings(update);
+    };
+    connectBackgroundPage(d.background, this, updateSource, choose, cycle, fixedHue);
     // P17 F4: Seite «Farbfläche»; «Jetzt» folgt color_vote (Verbindung darunter).
-    connectColorAreaPage(d.colorArea, this, updateSource, choose, cycle);
+    connectColorAreaPage(d.colorArea, this, updateSource, choose, cycle, fixedHue);
     connect(m_client, &dss::CoreClient::colorVoteChanged, this, [this] {
         m_colorVoteAge.start();
         refreshProperties();
@@ -794,17 +800,23 @@ void MainWindow::chooseRegler(dss::ReglerChoice choice)
     const dss::Source *source = overlay ? dss::findSource(*overlay, m_selectedSource) : nullptr;
     if (!source)
         return;
-    // Fest gilt nur für diesen Hintergrund; Kanalpunkte und Automatisch holen ihn zurück an den
-    // Regler (nur wenn nötig) und stellen den Regler für alle Quellen (Checkliste P17, V1).
-    const bool fixed = source->kind == dss::SourceKind::Background && source->background.hueMode == dss::HueMode::Fixed;
-    if (choice == dss::ReglerChoice::Fixed || fixed) {
+    // «Fest (nur dieser Hintergrund)» gilt nur für diesen Hintergrund; Kanalpunkte, Automatisch und
+    // Fest holen ihn zurück an den Regler (nur wenn nötig) und stellen den Regler für alle Quellen
+    // (Checkliste P17, V1; Fest seit P17b-2 mit dem festen Farbton des Kerns).
+    const bool sourceFixed = source->kind == dss::SourceKind::Background
+        && source->background.hueMode == dss::HueMode::Fixed;
+    if (choice == dss::ReglerChoice::SourceFixed || sourceFixed) {
         dss::SourceChanges c;
-        c.hueMode = choice == dss::ReglerChoice::Fixed ? dss::HueMode::Fixed : dss::HueMode::Vote;
+        c.hueMode = choice == dss::ReglerChoice::SourceFixed ? dss::HueMode::Fixed : dss::HueMode::Vote;
         updateSelectedSource(c, QStringLiteral("hueMode"));
     }
-    if (choice == dss::ReglerChoice::Fixed)
+    if (choice == dss::ReglerChoice::SourceFixed)
         return;
-    const dss::ReglerMode mode = choice == dss::ReglerChoice::Auto ? dss::ReglerMode::Auto : dss::ReglerMode::Points;
+    dss::ReglerMode mode = dss::ReglerMode::Points;
+    if (choice == dss::ReglerChoice::Auto)
+        mode = dss::ReglerMode::Auto;
+    else if (choice == dss::ReglerChoice::Fixed)
+        mode = dss::ReglerMode::Fixed;
     if (dss::shownReglerMode(m_client->settings(), m_client->colorVote()) == mode)
         return;
     dss::SettingsUpdate update;

@@ -142,6 +142,18 @@ Abstände über 50 ms in (b): 158 (vorher 729; Vergleichslauf Aufbau P16 der Pr�
 
 **Rest:** Die Lastprobe läuft mit dem Debug-Bau; ein Release-Bau der App wurde nicht gemessen. Bei Massstab 1 (Leinwand gross gezogen) kostet ein Rahmen mit Glow 2,5 ms je Bild und die Schichten des Hintergrunds je Stufe wieder 25 bis 34 ms (Release); bei Runde 1 min sind das alle 83 ms. Die Seite (Qt WebEngine) zeigt in (b) 28,0 Bilder/s (Prüfstufe 32,6) bei unverändertem Code der Seite; siehe Auffälligkeit oben.
 
+## P17b – «Fest» als dritter Modus des Reglers
+
+Wunsch des Nutzers «Fest als 3. Modus» (2026-12-03), Einzelheiten von Lotse (`docs/01`, Abschnitt P17, Entscheid «Fest» für alle). Zwei Abschnitte, je ein Commit.
+
+**Abschnitt 1, Kern (P17b-1):** `ReglerMode::Fixed` für den ganzen Kern (`kern.ini [farbwahl] modus=fest`, `farbton` 0 bis 359,5 in Schritten von 0,5, Standard 195). Der Regler steht still auf dem Farbton; Wechsel nach «Fest» und neuer Farbton mit Übergang von 4 s vom gezeigten Farbton; «Fest» → «Automatisch»/«Kanalpunkte» wie aus «Automatisch». Einlösungen zählen, wirken erst nach «Kanalpunkte»; Belohnungen pausiert wie im Durchlauf. Schnittstelle 25 (`color_mode`/`mode` `fixed`, `color_fixed_hue`, `fixed_hue`/`fixed_from_hue`/`fixed_elapsed_ms` in `color_vote` und `event: hue`, `docs/08`); `ReglerState::setFixed` und `dssRegler.setFixed` gleich; `dss-cli farbwahl-modus fest --farbton GRAD`; «Jetzt» im Modus Fest. Tests `tst_regler`, `tst_protocol`, `tst_kerneinstellungen`, `tst_kernfarbwahl`, `tst_hintergrundansicht`.
+
+**Abschnitt 2, Editor, Bildvergleich, Vorführung (P17b-2):**
+
+- **Geändert:** Ansichtslogik `src/common/backgroundview.*`, `colorareaview.*` (`ReglerChoice::Fixed` = Modus des Kerns, neu `SourceFixed` = «Fest (nur dieser Hintergrund)»; `shownReglerFixedHue`; Farbton-Zeile mit `hueFromCore`/`hue`; Tooltips `reglerChoiceToolTip(withSourceFixed)`, `reglerFixedHueToolTip`, `reglerSourceFixedHueToolTip`). Oberfläche `src/app/reglerrows.*` (Einträge «Fest» und «Fest (nur dieser Hintergrund)», gemeinsame Zeile «Farbton» `ReglerHueRow`, `sliderRow` aus dem Hintergrund hierher), `backgroundproperties.*`, `colorareaproperties.*` (neue Zeile «Farbton», frei nur bei «Fest»), `mainwindowedit.cpp` (`chooseRegler` mit Fest, Teiländerung `colorFixedHue`), `mainwindow.cpp` («Farbton» bei Fest wartet auf `update_settings`). Tests `tst_hintergrundansicht` (`reglerFixed`, SourceFixed in allen drei Modi, Tooltips), `tst_farbflaechenansicht` (`reglerFixed`), `tst_fensterbearbeiten` (Auswahl «Fest» schickt `colorMode` Fixed, Farbton schickt `colorFixedHue` in halben Grad, vier bzw. drei Einträge), `tst_bildvergleich` (`hintergrundFest`, `farbflaecheFest`), `scripts/vorfuehrung.sh` (`--fest GRAD`; `--farbe` stellt auch aus «Fest» zurück auf «Kanalpunkte»), `tests/vorfuehrung_pruefen.py`. Doku `docs/01`, `docs/03`.
+- **Geprüft** (2026-12-03, Stufe «Klein» mit Fenstertests, Auftrag): `scripts/bauen.sh` ohne Warnung; `DISPLAY=:0 scripts/testen.sh` 106 von 106 bestanden, 0 übersprungen (555 s). Bildvergleich «Seite–Editor Fest 299°» (2 Läufe, gleiche Werte): «Hintergrund Durchlauf» ganzes Overlay mittel 0,333, grösste 7, 0,00 %, Bereiche höchstens 0,451, 7, 0,00 % (Grenze der Art «Hintergrund» 0,6, 9, 1 %); «Farbfläche» ganzes Overlay 0,076, 12, 0,33 %, Bereiche höchstens 0,347, 12, 0,72 % (Grenze 0,5, 15, 2 %). Keine eigene Grenze nötig, Kommentar in `tst_bildvergleich.cpp`. Absichtlicher Fehler «Fest 249° statt 299°»: Hintergrund (Bereich «Durchlauf») 54-fach, Farbfläche («Rahmen mit Glow») 27-fach der Grenze. `vorfuehrung_pruefen`: `--fest 299,5`, `--fest 120`, `--fest 360` (Fehler von `dss-cli`), falsche Form mit Exit-Code 2, `--farbe` danach wieder «Kanalpunkte».
+- **Nicht geprüft:** frischer Klon, Start- und Dienstprüfung, Wiederholungsläufe (Auftrag: Stufe «Klein»); Ziehen des Reglers «Farbton» mit der Maus im Modus «Fest» (meldet erst beim Loslassen; der Fenstertest nutzt Tasten); Aussehen der neuen Zeilen im Dock (Handtest).
+
 ## Handtest
 
 Plan Abschnitt 12. Nie während eines Streams.
@@ -151,12 +163,14 @@ Plan Abschnitt 12. Nie während eines Streams.
 - **L1 Vorführung:** `scripts/vorfuehrung.sh --alles` und `--durchlauf 1`, Video und Fotos (Plan Abschnitt 11). Warum: Aussehen und Bewegung kann der Agent nur im Bildvergleich prüfen, nicht beurteilen.
 - **L2 Browserquelle in OBS:** nach der Installation «Vorführung Rahmen» als Browserquelle in der Szene «test 2», Bild der Quelle holen (Glow über den Kasten hinaus, Öffnung durchsichtig über einer anderen Quelle), Durchlauf läuft weich; danach Testquelle löschen, Szene zurück. Warum: Chromium von OBS (Canvas `filter`, Bildrate der Browserquelle).
 - **L3 Dock mit fremden Belohnungen** im Modus «Automatisch» und bei fehlenden Bildern ansehen (aus N1) und UI-Fund 5 prüfen (Punkt 154). Warum: nicht im Fenster geprüft.
+- **L4 «Fest» (P17b):** `scripts/vorfuehrung.sh --fenster --fest 299`, Bildschirmfoto des Docks in den Bereichen «Hintergrund» (vier Einträge, «Farbton» in halben Grad, Tooltip) und «Farbfläche» («Farbton» frei nur bei «Fest»); Regler «Farbton» mit der Maus ziehen (Wert folgt, die Farbe wechselt erst beim Loslassen mit Übergang 4 s); Rahmen und Hintergrund im Browser in einem Farbton. Warum: Aussehen und Mausbedienung prüft der Agent im Bau nicht.
 
 ### Prüft der Nutzer
 
 - **N1 Aussehen und Tempo:** Lichtlauf (Form, Länge, Tempo), Grundschein, Farbe der Rahmen, Tempo des Durchlaufs, Chat oben; dazu die Entscheide Lotse 1 bis 10 und der Tooltip «Runde gilt nur im Modus Automatisch» (`docs/01`). Warum: sichtbar, entscheidet der Nutzer.
 - **N2 Rahmen um Kamera und Game-PiP** in seiner Szene in OBS (Lage und Grösse von Hand). Warum: echte Szene des Nutzers.
-- **N3 Pausierte Belohnungen** bei «Automatisch» im eigenen Kanal ansehen (nur wenn das Studio die Belohnungen angelegt hat). Warum: echtes Konto.
+- **N3 Pausierte Belohnungen** bei «Automatisch» und «Fest» im eigenen Kanal ansehen (nur wenn das Studio die Belohnungen angelegt hat). Warum: echtes Konto.
+- **N4 «Fest» (P17b):** Wörter und Reihenfolge der Auswahl («Fest», «Fest (nur dieser Hintergrund)»), Tooltips, ob «Fest (nur dieser Hintergrund)» bleiben soll, und das Verhalten des Reglers «Farbton» (meldet erst beim Loslassen). Warum: sichtbar und bedienbar, entscheidet der Nutzer.
 
 Halte (je mit Freigabe in der Sitzung): Übernahme auf `main`, Push, Installation (Format 7 wird umgewandelt, `scripts/installieren.sh` durch den Nutzer).
 
@@ -167,6 +181,7 @@ Halte (je mit Freigabe in der Sitzung): Übernahme auf `main`, Push, Installatio
 - **[OFFEN]** Neue Punkte 147 bis 154 in `docs/04-offene-punkte.md`: Kontextmenü der Leinwand (147), Lichtlauf und Deckkraft nicht einstellbar (148), kein Verlauf der Farbfläche (149), `dss-cli` ohne `newest_at` und Eigenschaften der Farbfläche (150), Knopf «Farbe» der Textseite leer angelegt (151), Flacker-Kandidat `tst_fensterchatbot::chatEmotesLoading` (152), UI-Fund 5 nicht im Fenster geprüft (154). Punkt 153 (Maske des Grundscheins) ist mit N2 erledigt.
 - **[OFFEN]** Die offizielle Twitch-Seite zu `is_paused` (Update Custom Reward) ist nicht im Wortlaut gelesen; belegt ist es nur durch die Typen von Twitch (twitch-api-types) und twurple.
 - **[OFFEN]** Der Tooltip «Runde gilt nur im Modus Automatisch» ist eine Vorgabe von Lotse; der Nutzer bestätigt ihn bei der Präsentation.
+- **[OFFEN]** P17b: Ob «Fest (nur dieser Hintergrund)» bleibt, entscheidet der Nutzer (N4); die Einzelheiten von «Fest» sind Vorgaben von Lotse, noch nicht vom Nutzer bestätigt.
 - Übernahme auf `main`, Push, Installation: Halte nach dem Bau.
 
 ## Annahmen, Interna-Entscheide
@@ -197,6 +212,13 @@ Halte (je mit Freigabe in der Sitzung): Übernahme auf `main`, Push, Installatio
 | N2: Hintergrund in Gerätepixeln, Massstab auf ⅛ aufgerundet und höchstens 1 | beim Ziehen am Fenster nicht je Bild neue Bilder; bei Massstab 1 (Bildvergleich, Seite) unverändert |
 | N2: Bündelung in `SourceRenderer` statt gemeinsamer Takt aller Zeichner | eine Stelle, die Takte der Zeichner (P16 N2, B3, F2) bleiben unverändert; höchstens 33 ms Verzögerung |
 | N2: Alle drei Mängel in einem Commit (Regel 8, Ausnahme) | sie hängen an denselben Zeichnern und an derselben Lastprobe; (b) ist mit keinem Teil allein erfüllt |
+| P17b-2: `ReglerChoice::Fixed` heisst jetzt der Modus des Kerns, das bisherige Fest je Quelle `SourceFixed` | gleiche Wörter wie `ReglerMode::Fixed`; die alten Tests mit `Fixed` je Quelle sind nachgeführt, keine stille Umdeutung übrig |
+| P17b-2: «Farbton» bei «Fest» in halben Grad (Regler 0 bis 719), sonst ganze Grad der Quelle | Schritt 0,5 des Kerns (`kReglerStepDegrees`); Anzeige «195,5 °»; Breite der Wertspalte für «359,5 °» fest, die Anordnung springt beim Wechsel nicht |
+| P17b-2: «Farbton» bei «Fest» meldet erst beim Loslassen (Tasten sofort) | jede Meldung schreibt `kern.ini`; der Kern macht je neuem Farbton einen Übergang von 4 s, Zwischenwerte beim Ziehen wären Unruhe |
+| P17b-2: Zeile «Farbton» der Farbfläche immer da, grau ausser bei «Fest» | keine Änderung der Anordnung beim Wechsel (Regel 9); so wie «Runde» |
+| P17b-2: Bildvergleich setzt «Fest» direkt in `dssRegler` und `ReglerState`, nicht über den Kern | feste Uhr wie `hintergrundDurchlauf()`; der Weg Kern → Zeichner ist in `tst_kernfarbwahl` und `tst_regler` geprüft (Abschnitt 1) |
+| P17b-2: Overlays «Hintergrund Durchlauf» und «Farbfläche» des Bildvergleichs wiederverwendet | dieselben Quellen, dazu bleibt «fest im Durchlauf» (Fest nur dieser Hintergrund, 300°) neben 299° sichtbar getrennt; Grenzen der Art reichen |
+| P17b-2: `--farbe` der Vorführung stellt auch aus «Fest» zurück auf «Kanalpunkte» | im Modus «Fest» wirken Einlösungen nicht, der Probelauf zeigte sonst nichts |
 
 ## Quellen
 

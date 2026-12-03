@@ -2,7 +2,7 @@
 # Vorführung von Chat-Quelle, Hintergrund mit Farbwahl und Farbflächen ohne Konten (P16 V2,
 # Plan P16 4.6, 5.5, 11; P17 V2, Plan P17 11). Aufruf aus jedem Ordner:
 #
-#   ~/DoNs_Streaming_Studio/scripts/vorfuehrung.sh [--fenster] [--chat|--farbe|--durchlauf [MIN]|--alles]
+#   ~/DoNs_Streaming_Studio/scripts/vorfuehrung.sh [--fenster] [--chat|--farbe|--durchlauf [MIN]|--fest GRAD|--alles]
 #   ~/DoNs_Streaming_Studio/scripts/vorfuehrung.sh --aufraeumen
 #
 # Der erste Aufruf richtet eigene Ordner ein (build/vorfuehrung/ mit XDG_CONFIG_HOME,
@@ -20,9 +20,11 @@
 #   --chat               Probelauf Chat (dss-cli probelauf-chat)
 #   --farbe              Probelauf Farbwahl: Einlösungen in mehreren Farben, zuletzt über den
 #                        Rand Violett → Rot (dss-cli probelauf-farbe); stellt vorher den Modus
-#                        «Kanalpunkte», wenn der Regler im Durchlauf ist
+#                        «Kanalpunkte», wenn der Regler im Durchlauf ist oder fest steht
 #   --durchlauf [MIN]    Regler automatisch durch den Farbkreis, eine Runde in MIN Minuten
 #                        (1 bis 10, Standard 1; dss-cli farbwahl-modus automatisch --runde MIN)
+#   --fest GRAD          Regler fest auf GRAD für alle Quellen (0 bis 359,5 in Schritten von
+#                        0,5; dss-cli farbwahl-modus fest --farbton GRAD), nach --durchlauf
 #   --alles              --chat, --farbe und --durchlauf nacheinander
 #   --fenster            dss-app mit eigenem XDG_CONFIG_HOME starten (braucht DISPLAY)
 #   --ohne-netz          Emotes vom Testserver (scripts/vorfuehrung-stub.py, Testbilder) statt
@@ -50,6 +52,7 @@ CHAT=0
 FARBE=0
 DURCHLAUF=0
 RUNDE=1
+FEST=""
 FENSTER=0
 OHNE_NETZ=0
 AUFRAEUMEN=0
@@ -62,7 +65,7 @@ MARKE=".dss-vorfuehrung"
 APP_DIR="dons-streaming-studio-entwicklung"
 
 usage() {
-    sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -79,6 +82,7 @@ while [[ $# -gt 0 ]]; do
         --durchlauf)
             DURCHLAUF=1
             if [[ $# -ge 2 && "$2" =~ ^[0-9]+$ ]]; then RUNDE="$2"; shift 2; else shift; fi ;;
+        --fest) need_value "$1" $#; FEST="$2"; shift 2 ;;
         --fenster) FENSTER=1; shift ;;
         --ohne-netz) OHNE_NETZ=1; shift ;;
         --aufraeumen) AUFRAEUMEN=1; shift ;;
@@ -103,6 +107,9 @@ case "$PLATTFORM" in twitch|youtube|beide) ;; *) echo "FEHLER: --plattform twitc
 RUNDE=$((10#$RUNDE)) # führende Null nicht oktal
 [[ $RUNDE -ge 1 && $RUNDE -le 10 ]] || { echo "FEHLER: --durchlauf 1 bis 10 Minuten" >&2; exit 2; }
 [[ -n "$LAUFORDNER" ]] || { echo "FEHLER: XDG_RUNTIME_DIR fehlt, --laufordner angeben" >&2; exit 2; }
+# Form hier, Bereich und Schritte prüft dss-cli (validateReglerFixedHue)
+[[ -z "$FEST" || "$FEST" =~ ^[0-9]+([.,][05])?$ ]] \
+    || { echo "FEHLER: --fest braucht Grad 0 bis 359,5 in Schritten von 0,5" >&2; exit 2; }
 
 CORE="$BIN/core/dss-core"
 CLI="$BIN/cli/dss-cli"
@@ -365,8 +372,9 @@ if [[ $CHAT -eq 1 ]]; then
 fi
 if [[ $FARBE -eq 1 ]]; then
     echo "Probelauf Farbwahl:"
-    # P17 V2: Im Durchlauf wirken Einlösungen nicht; zurück zu «Kanalpunkte» (Runde bleibt)
-    if cli farbwahl | grep -q '^Modus: automatisch'; then
+    # P17 V2: Im Durchlauf und im Modus «Fest» (P17b) wirken Einlösungen nicht; zurück zu
+    # «Kanalpunkte» (Runde und fester Farbton bleiben)
+    if cli farbwahl | grep -Eq '^Modus: (automatisch|fest)'; then
         cli farbwahl-modus kanalpunkte || STATUS=1
     fi
     # Mehrere Farben, zuletzt Rot nach Violett (Übergang über den Rand der Farbleiste)
@@ -378,6 +386,10 @@ fi
 if [[ $DURCHLAUF -eq 1 ]]; then
     echo "Durchlauf:"
     cli farbwahl-modus automatisch --runde "$RUNDE" || STATUS=1
+fi
+if [[ -n "$FEST" ]]; then
+    echo "Fest:"
+    cli farbwahl-modus fest --farbton "$FEST" || STATUS=1
 fi
 [[ $STATUS -eq 0 ]] && echo "Beenden: $0 --aufraeumen"
 exit $STATUS

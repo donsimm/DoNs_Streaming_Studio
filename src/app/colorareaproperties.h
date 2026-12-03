@@ -26,7 +26,8 @@ struct ColorAreaPropertiesPage
     QSpinBox *border = nullptr;
     QSpinBox *radius = nullptr;
     QCheckBox *glow = nullptr;
-    ReglerRows regler;      // V1: «Farbe» (Kanalpunkte, Automatisch) und «Runde»
+    ReglerRows regler;      // V1: «Farbe» (Kanalpunkte, Automatisch, seit P17b-2 Fest) und «Runde»
+    ReglerHueRow hue;       // P17b-2: fester Farbton des Kerns, frei nur bei Fest
     QLabel *hint = nullptr; // V1: fremde Belohnungen im Durchlauf; Höhe für drei Zeilen immer da
     QLabel *now = nullptr;  // «Jetzt»
 };
@@ -38,14 +39,15 @@ ColorAreaPropertiesPage createColorAreaPage(QStackedWidget *pages);
 // ist, bleibt, wie der Nutzer es eingestellt hat (Änderung unterwegs).
 void showColorAreaSource(const ColorAreaPropertiesPage &p, const dss::ColorAreaProperties &a,
                          const std::function<bool(const QString &)> &pending);
-// «Farbe», «Runde» (nicht bei keepRegler: Änderung unterwegs), Hinweis und Zeile «Jetzt».
+// «Farbe», «Runde», «Farbton» (nicht bei keepRegler: Änderung unterwegs), Hinweis und Zeile «Jetzt».
 void showColorAreaView(const ColorAreaPropertiesPage &p, const dss::ColorAreaPageView &view,
                        bool keepRegler);
-// Freigaben: alles mit edit, «Randbreite» und «Runde» nach view.
+// Freigaben: alles mit edit, «Randbreite», «Runde» und «Farbton» nach view.
 void enableColorAreaPage(const ColorAreaPropertiesPage &p, bool edit, const dss::ColorAreaPageView &view);
 // Jede Eingabe ruft update mit der Änderung und ihrem Schlüssel (höchstens eine je Feld
-// unterwegs, CoreClient::sendChange); «Farbe» ruft choose, «Runde» cycle.
+// unterwegs, CoreClient::sendChange); «Farbe» ruft choose, «Runde» cycle, «Farbton» fixedHue.
 void connectColorAreaPage(const ColorAreaPropertiesPage &p, QObject *context,
                           const std::function<void(const dss::SourceChanges &, const QString &)> &update,
                           const std::function<void(dss::ReglerChoice)> &choose,
-                          const std::function<void(int)> &cycle);
+                          const std::function<void(int)> &cycle,
+                          const std::function<void(double)> &fixedHue);

@@ -19,9 +19,17 @@ ColorAreaPageView colorAreaPageView(const ColorAreaProperties &colorArea,
     v.nowText = colorAreaNowText(vote, connected, voteAgeMs);
     v.hint = reglerRewardsHint(vote, connected);
     v.borderEnabled = colorArea.shape == ColorAreaShape::Frame;
-    v.choice = shownReglerMode(settings, vote) == ReglerMode::Auto ? ReglerChoice::Auto : ReglerChoice::Points;
+    switch (shownReglerMode(settings, vote)) {
+    case ReglerMode::Auto: v.choice = ReglerChoice::Auto; break;
+    case ReglerMode::Fixed: v.choice = ReglerChoice::Fixed; break;
+    case ReglerMode::Points: v.choice = ReglerChoice::Points; break;
+    }
     v.cycleMinutes = shownReglerCycle(settings);
     v.cycleEnabled = v.choice == ReglerChoice::Auto;
+    // P17b-2: «Farbton» ist immer der feste Farbton des Kerns, frei nur bei Fest
+    v.hueEnabled = v.choice == ReglerChoice::Fixed;
+    v.hue = shownReglerFixedHue(settings, vote);
+    v.hueToolTip = v.hueEnabled ? reglerFixedHueToolTip() : QStringLiteral("Farbton gilt nur im Modus Fest");
     return v;
 }
 

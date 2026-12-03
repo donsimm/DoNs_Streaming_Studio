@@ -13,6 +13,8 @@ Aufruf: vorfuehrung_pruefen.py SKRIPT BIN_ORDNER SYMBOLE_ORDNER
 - P17 V2: Overlay «Vorführung Rahmen» (zwei Rahmen mit Glow, Bauchbinde als Fläche) und
   «Chat oben» im Overlay «Vorführung Chat» in den Dateien und als Seite erreichbar;
   --durchlauf [MIN] stellt «Automatisch» mit der Runde, --farbe danach wieder «Kanalpunkte»;
+- P17b-2: --fest GRAD stellt «Fest» mit dem Farbton (falsche Form Exit-Code 2, ausserhalb des
+  Bereichs Fehler von dss-cli), --farbe danach wieder «Kanalpunkte»;
 - --aufraeumen: Kern und Testserver beendet, Ordner gelöscht (Ende ohne Reste).
 """
 import filecmp
@@ -81,7 +83,8 @@ def main():
                                   env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout)
 
         for bad in (["--plattform", "mixer"], ["--port", "8081"], ["--anzahl", "x"], ["--unbekannt"],
-                    ["--durchlauf", "0"], ["--durchlauf", "11"], ["--durchlauf", "x"]):
+                    ["--durchlauf", "0"], ["--durchlauf", "11"], ["--durchlauf", "x"],
+                    ["--fest"], ["--fest", "x"], ["--fest", "12.3"], ["--fest", "-5"]):
             r = run(*bad)
             check(r.returncode == 2, "falscher Aufruf %s: Exit-Code %d" % (bad, r.returncode))
         check(not os.path.exists(folder), "nach falschem Aufruf kein Ordner")
@@ -177,6 +180,21 @@ def main():
             print(r.stdout + r.stderr)
             check(r.returncode == 0 and "Modus: kanalpunkte, Runde: 3 min" in r.stdout,
                   "--farbe nach --durchlauf: Exit-Code %d, wieder Kanalpunkte" % r.returncode)
+            # P17b-2: --fest GRAD stellt «Fest» für alle Quellen, mit Komma wie mit Punkt;
+            # --farbe danach wieder «Kanalpunkte», der feste Farbton bleibt
+            r = run("--fest", "299,5")
+            print(r.stdout + r.stderr)
+            check(r.returncode == 0 and "Modus: fest, Runde: 3 min, Farbton: 299.5 Grad" in r.stdout,
+                  "--fest 299,5: Exit-Code %d, fest auf 299,5" % r.returncode)
+            r = run("--fest", "120")
+            check(r.returncode == 0 and "Modus: fest, Runde: 3 min, Farbton: 120.0 Grad" in r.stdout,
+                  "--fest 120: Exit-Code %d, fest auf 120" % r.returncode)
+            r = run("--fest", "360")
+            check(r.returncode == 1, "--fest 360 (über 359,5, dss-cli lehnt ab): Exit-Code %d" % r.returncode)
+            r = run("--farbe", "--abstand", "0")
+            print(r.stdout + r.stderr)
+            check(r.returncode == 0 and "Modus: kanalpunkte, Runde: 3 min, Farbton: 120.0 Grad" in r.stdout,
+                  "--farbe nach --fest: Exit-Code %d, wieder Kanalpunkte" % r.returncode)
         finally:
             core_pid = read_pid(os.path.join(state, "kern.pid"))
             stub_pid = read_pid(os.path.join(state, "emotes.pid"))

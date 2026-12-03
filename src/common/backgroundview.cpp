@@ -87,6 +87,14 @@ int shownReglerCycle(const std::optional<SettingsInfo> &settings)
     return settings ? settings->settings.colorCycleMinutes : kReglerCycleDefaultMinutes;
 }
 
+double shownReglerFixedHue(const std::optional<SettingsInfo> &settings,
+                           const std::optional<ColorVoteInfo> &vote)
+{
+    if (settings)
+        return settings->settings.colorFixedHue;
+    return vote && vote->fixedHue ? *vote->fixedHue : kColorAreaDefaultHue;
+}
+
 QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connected)
 {
     if (!connected || !vote || vote->mode == ReglerMode::Points) // P17b-1: auch bei «Fest»
@@ -97,9 +105,23 @@ QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connect
     return foreign ? QStringLiteral("Belohnungen nicht pausiert: von einem anderen Programm angelegt") : QString();
 }
 
-QString reglerChoiceToolTip()
+QString reglerChoiceToolTip(bool withSourceFixed)
 {
-    return QStringLiteral("Kanalpunkte und Automatisch gelten für alle Hintergründe und Farbflächen");
+    QString text = QStringLiteral("Kanalpunkte, Automatisch und Fest gelten für alle Hintergründe und Farbflächen\n")
+        + reglerFixedHueToolTip();
+    if (withSourceFixed)
+        text += QLatin1Char('\n') + reglerSourceFixedHueToolTip();
+    return text;
+}
+
+QString reglerFixedHueToolTip()
+{
+    return QStringLiteral("Fest: alle Quellen in diesem Farbton, Belohnungen auf Twitch pausiert");
+}
+
+QString reglerSourceFixedHueToolTip()
+{
+    return QStringLiteral("Fest (nur dieser Hintergrund): nur diese Quelle, der Regler läuft für die anderen weiter");
 }
 
 QString reglerCycleToolTip()
@@ -125,17 +147,26 @@ BackgroundPageView backgroundPageView(const BackgroundProperties &background,
     }
     hints.removeAll(QString());
     v.hint = hints.join(QLatin1Char('\n'));
-    if (background.hueMode == HueMode::Fixed)
-        v.choice = ReglerChoice::Fixed;
-    else
-        v.choice = shownReglerMode(settings, vote) == ReglerMode::Auto ? ReglerChoice::Auto : ReglerChoice::Points;
+    if (background.hueMode == HueMode::Fixed) {
+        v.choice = ReglerChoice::SourceFixed;
+    } else {
+        switch (shownReglerMode(settings, vote)) {
+        case ReglerMode::Auto: v.choice = ReglerChoice::Auto; break;
+        case ReglerMode::Fixed: v.choice = ReglerChoice::Fixed; break;
+        case ReglerMode::Points: v.choice = ReglerChoice::Points; break;
+        }
+    }
     v.cycleMinutes = shownReglerCycle(settings);
     v.cycleEnabled = v.choice == ReglerChoice::Auto;
     v.hueEnabled = v.choice != ReglerChoice::Auto;
-    if (v.choice == ReglerChoice::Auto)
-        v.hueToolTip = QStringLiteral("Im Modus Automatisch läuft der Farbton von selbst");
-    else if (v.choice == ReglerChoice::Points)
-        v.hueToolTip = QStringLiteral("Farbton, solange niemand gewählt hat");
+    v.hueFromCore = v.choice == ReglerChoice::Fixed;
+    v.hue = v.hueFromCore ? shownReglerFixedHue(settings, vote) : background.hue;
+    switch (v.choice) {
+    case ReglerChoice::Auto: v.hueToolTip = QStringLiteral("Im Modus Automatisch läuft der Farbton von selbst"); break;
+    case ReglerChoice::Points: v.hueToolTip = QStringLiteral("Farbton, solange niemand gewählt hat"); break;
+    case ReglerChoice::Fixed: v.hueToolTip = reglerFixedHueToolTip(); break;
+    case ReglerChoice::SourceFixed: v.hueToolTip = reglerSourceFixedHueToolTip(); break;
+    }
     v.barHeightEnabled = background.bar;
     return v;
 }

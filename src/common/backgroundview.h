@@ -28,19 +28,26 @@ QString backgroundNowText(const BackgroundProperties &background,
                           qint64 voteAgeMs = 0);
 
 // P17 V1: Zeilen «Farbe» und «Runde» in den Bereichen «Hintergrund» und «Farbfläche» (Checkliste
-// docs/archiv/prompts/P17-quellen-checkliste.md). Kanalpunkte und Automatisch gelten für den Regler
-// aller Quellen (update_settings), Fest nur für einen Hintergrund (update_source).
-enum class ReglerChoice { Points, Auto, Fixed };
+// docs/archiv/prompts/P17-quellen-checkliste.md). Kanalpunkte, Automatisch und seit P17b-2 Fest
+// gelten für den Regler aller Quellen (update_settings), SourceFixed («Fest (nur dieser
+// Hintergrund)», hue_mode «fixed») nur für einen Hintergrund (update_source).
+enum class ReglerChoice { Points, Auto, Fixed, SourceFixed };
 // Modus des Reglers aus settings, ohne settings aus color_vote, sonst Kanalpunkte
 ReglerMode shownReglerMode(const std::optional<SettingsInfo> &settings,
                            const std::optional<ColorVoteInfo> &vote);
 // Runde in Minuten aus settings, sonst der Standard
 int shownReglerCycle(const std::optional<SettingsInfo> &settings);
+// P17b-2: fester Farbton des Kerns aus settings, ohne settings aus color_vote, sonst der Standard
+double shownReglerFixedHue(const std::optional<SettingsInfo> &settings,
+                           const std::optional<ColorVoteInfo> &vote);
 // Hinweis, solange der Durchlauf läuft oder der Regler fest steht (P17b-1) und Belohnungen fremd
 // sind (lassen sich nicht pausieren, Plan P17 3.2); sonst leer.
 QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connected);
-// Tooltip der Auswahl «Farbe»
-QString reglerChoiceToolTip();
+// Tooltip der Auswahl «Farbe»; withSourceFixed: mit «Fest (nur dieser Hintergrund)»
+QString reglerChoiceToolTip(bool withSourceFixed);
+// P17b-2: Tooltip von «Farbton» in den Modi «Fest» und «Fest (nur dieser Hintergrund)»
+QString reglerFixedHueToolTip();
+QString reglerSourceFixedHueToolTip();
 // Tooltip von «Runde» (P17 N1)
 QString reglerCycleToolTip();
 
@@ -55,12 +62,16 @@ struct BackgroundPageView
     QString hint;            // leer: kein Hinweis
     QString hueToolTip;      // bei Kanalpunkte: Farbton gilt nur, solange niemand gewählt hat
     bool barHeightEnabled = false; // «Höhe der Leiste» nur mit Leiste
-    // P17 V1: Auswahl «Farbe» (Fest aus hue_mode, sonst Modus des Reglers), «Runde» nur bei
+    // P17 V1: Auswahl «Farbe» (SourceFixed aus hue_mode, sonst Modus des Reglers), «Runde» nur bei
     // Automatisch frei, «Farbton» bei Automatisch grau
     ReglerChoice choice = ReglerChoice::Points;
     int cycleMinutes = kReglerCycleDefaultMinutes;
     bool cycleEnabled = false;
     bool hueEnabled = true;
+    // P17b-2: «Farbton» zeigt bei Fest den festen Farbton des Kerns (halbe Grad, update_settings),
+    // sonst den Farbton der Quelle (ganze Grad, update_source)
+    bool hueFromCore = false;
+    double hue = 0;
 };
 
 // settings und voteAgeMs seit P17 V1 (Auswahl «Farbe», «Runde», «Jetzt» im Durchlauf)

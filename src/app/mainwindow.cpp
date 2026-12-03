@@ -1679,13 +1679,12 @@ void MainWindow::refreshProperties()
     const bool reglerPending = !m_reglerRequests.isEmpty();
     if (source && source->kind == dss::SourceKind::Background) { // P16 B7
         showBackgroundSource(d.background, source->background, pending);
-        showBackgroundView(d.background,
-                           dss::backgroundPageView(source->background, m_client->colorVote(),
-                                                   m_client->backgroundFiles(),
-                                                   m_client->isConnected(),
-                                                   dss::userBackgroundDir(), m_client->settings(),
-                                                   colorVoteAgeMs()),
-                           reglerPending || pending(QStringLiteral("hueMode")));
+        const dss::BackgroundPageView view = dss::backgroundPageView(
+            source->background, m_client->colorVote(), m_client->backgroundFiles(),
+            m_client->isConnected(), dss::userBackgroundDir(), m_client->settings(), colorVoteAgeMs());
+        // P17b-2: «Farbton» bei Fest wartet auf update_settings, sonst auf update_source
+        showBackgroundView(d.background, view, reglerPending || pending(QStringLiteral("hueMode")),
+                           view.hueFromCore ? reglerPending : pending(QStringLiteral("hue")));
     }
     if (source && source->kind == dss::SourceKind::ColorArea) { // P17 F4
         showColorAreaSource(d.colorArea, source->colorArea, pending);
@@ -1695,7 +1694,8 @@ void MainWindow::refreshProperties()
                                                  colorVoteAgeMs()),
                           reglerPending);
     }
-    // P17 V1: «Jetzt» läuft im Durchlauf mit, solange eine Seite mit dem Regler offen ist.
+    // P17 V1: «Jetzt» läuft im Durchlauf mit, solange eine Seite mit dem Regler offen ist. Im Modus
+    // Fest (P17b-2) zeigt es den Zielfarbton, der Takt ruht.
     const std::optional<dss::ColorVoteInfo> vote = m_client->colorVote();
     const bool followsRegler = source
         && ((source->kind == dss::SourceKind::Background && source->background.hueMode == dss::HueMode::Vote)

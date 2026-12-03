@@ -39,7 +39,7 @@ private slots:
         QVERIFY(!v.borderEnabled);
     }
 
-    // V1: «Farbe» ohne «Fest», «Runde», «Jetzt» im Durchlauf, Hinweis zu fremden Belohnungen
+    // V1: «Farbe» (ohne «Fest (nur dieser Hintergrund)»), «Runde», «Jetzt» im Durchlauf, Hinweis zu fremden Belohnungen
     void reglerRows()
     {
         ColorAreaProperties area;
@@ -71,6 +71,35 @@ private slots:
         v = colorAreaPageView(area, vote, false, settings);
         QCOMPARE(v.nowText, QStringLiteral("–"));
         QVERIFY(v.hint.isEmpty());
+    }
+
+    // P17b-2: «Fest» für alle Quellen, «Farbton» des Kerns nur bei Fest frei
+    void reglerFixed()
+    {
+        ColorAreaProperties area;
+        ColorVoteInfo vote;
+        vote.mode = ReglerMode::Fixed;
+        vote.fixedHue = 299;
+        SettingsInfo settings;
+        settings.settings.colorMode = ReglerMode::Fixed;
+        settings.settings.colorFixedHue = 10.5;
+        ColorAreaPageView v = colorAreaPageView(area, vote, true, settings);
+        QCOMPARE(v.choice, ReglerChoice::Fixed);
+        QVERIFY(v.hueEnabled && !v.cycleEnabled);
+        QCOMPARE(v.hue, 10.5);
+        QCOMPARE(v.hueToolTip, QStringLiteral("Fest: alle Quellen in diesem Farbton, Belohnungen auf Twitch pausiert"));
+        QCOMPARE(v.nowText, QStringLiteral("Fest, Violett, 299 °"));
+        v = colorAreaPageView(area, vote, true); // ohne settings aus color_vote
+        QCOMPARE(v.choice, ReglerChoice::Fixed);
+        QCOMPARE(v.hue, 299.0);
+        // Kanalpunkte und Automatisch: Farbton grau mit Hinweis, Wert bleibt der des Kerns
+        for (ReglerMode mode : {ReglerMode::Points, ReglerMode::Auto}) {
+            settings.settings.colorMode = mode;
+            v = colorAreaPageView(area, vote, true, settings);
+            QVERIFY(!v.hueEnabled);
+            QCOMPARE(v.hue, 10.5);
+            QCOMPARE(v.hueToolTip, QStringLiteral("Farbton gilt nur im Modus Fest"));
+        }
     }
 };
 

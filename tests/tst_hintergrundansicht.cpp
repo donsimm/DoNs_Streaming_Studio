@@ -100,7 +100,8 @@ private slots:
         v = backgroundPageView(b, std::nullopt, allValid(), true, QStringLiteral("/d"));
         QCOMPARE(v.nowText, QStringLiteral("fest"));
         QVERIFY(v.hint.isEmpty());
-        QVERIFY(v.hueToolTip.isEmpty());
+        QCOMPARE(v.hueToolTip, // P17b-2
+                 QStringLiteral("Fest (nur dieser Hintergrund): nur diese Quelle, der Regler läuft für die anderen weiter"));
         QVERIFY(!v.barHeightEnabled);
     }
 
@@ -164,17 +165,62 @@ private slots:
         vote.fixedHue.reset();
         vote.mode = ReglerMode::Auto;
 
-        // Fest: Auswahl «Fest», Farbton frei, kein Hinweis zu Belohnungen, «Runde» grau
+        // Fest (nur dieser Hintergrund): Auswahl SourceFixed, Farbton der Quelle frei, kein Hinweis
+        // zu Belohnungen, «Runde» grau; gilt unabhängig vom Modus des Kerns (P17b-2)
         b.hueMode = HueMode::Fixed;
-        settings.settings.colorMode = ReglerMode::Auto;
-        v = backgroundPageView(b, vote, allValid(), true, QStringLiteral("/d"), settings);
-        QCOMPARE(v.choice, ReglerChoice::Fixed);
-        QCOMPARE(v.nowText, QStringLiteral("fest"));
-        QVERIFY(!v.cycleEnabled && v.hueEnabled);
-        QVERIFY(v.hint.isEmpty());
-        QCOMPARE(reglerChoiceToolTip(),
-                 QStringLiteral("Kanalpunkte und Automatisch gelten für alle Hintergründe und Farbflächen"));
+        b.hue = 40;
+        for (ReglerMode mode : {ReglerMode::Auto, ReglerMode::Points, ReglerMode::Fixed}) {
+            settings.settings.colorMode = mode;
+            v = backgroundPageView(b, vote, allValid(), true, QStringLiteral("/d"), settings);
+            QCOMPARE(v.choice, ReglerChoice::SourceFixed);
+            QCOMPARE(v.nowText, QStringLiteral("fest"));
+            QVERIFY(!v.cycleEnabled && v.hueEnabled);
+            QVERIFY(!v.hueFromCore);
+            QCOMPARE(v.hue, 40.0);
+            QVERIFY(v.hint.isEmpty());
+        }
+        QCOMPARE(reglerChoiceToolTip(true),
+                 QStringLiteral("Kanalpunkte, Automatisch und Fest gelten für alle Hintergründe und Farbflächen\n"
+                                "Fest: alle Quellen in diesem Farbton, Belohnungen auf Twitch pausiert\n"
+                                "Fest (nur dieser Hintergrund): nur diese Quelle, der Regler läuft für die anderen weiter"));
+        QCOMPARE(reglerChoiceToolTip(false),
+                 QStringLiteral("Kanalpunkte, Automatisch und Fest gelten für alle Hintergründe und Farbflächen\n"
+                                "Fest: alle Quellen in diesem Farbton, Belohnungen auf Twitch pausiert"));
         QCOMPARE(reglerCycleToolTip(), QStringLiteral("Runde gilt nur im Modus Automatisch"));
+    }
+
+    // P17b-2: Auswahl «Fest» (Modus des Kerns): «Farbton» zeigt den festen Farbton des Kerns
+    void reglerFixed()
+    {
+        BackgroundProperties b;
+        b.hue = 40;
+        ColorVoteInfo vote;
+        vote.mode = ReglerMode::Fixed;
+        vote.fixedHue = 299;
+        SettingsInfo settings;
+        settings.settings.colorMode = ReglerMode::Fixed;
+        settings.settings.colorFixedHue = 120.5;
+        BackgroundPageView v = backgroundPageView(b, vote, allValid(), true, QStringLiteral("/d"), settings);
+        QCOMPARE(v.choice, ReglerChoice::Fixed);
+        QVERIFY(v.hueFromCore && v.hueEnabled && !v.cycleEnabled);
+        QCOMPARE(v.hue, 120.5); // settings vor color_vote
+        QCOMPARE(v.hueToolTip, QStringLiteral("Fest: alle Quellen in diesem Farbton, Belohnungen auf Twitch pausiert"));
+        QCOMPARE(v.nowText, QStringLiteral("Fest, Violett, 299 °")); // «Jetzt» zeigt das Ziel aus color_vote
+        // Ohne settings: Modus und Farbton aus color_vote, sonst der Standard
+        v = backgroundPageView(b, vote, allValid(), true, QStringLiteral("/d"));
+        QCOMPARE(v.choice, ReglerChoice::Fixed);
+        QCOMPARE(v.hue, 299.0);
+        vote.fixedHue.reset();
+        QCOMPARE(shownReglerFixedHue(std::nullopt, vote), 195.0);
+        QCOMPARE(shownReglerFixedHue(std::nullopt, std::nullopt), 195.0);
+        // Kanalpunkte und Automatisch: Farbton der Quelle
+        for (ReglerMode mode : {ReglerMode::Points, ReglerMode::Auto}) {
+            settings.settings.colorMode = mode;
+            v = backgroundPageView(b, vote, allValid(), true, QStringLiteral("/d"), settings);
+            QVERIFY(!v.hueFromCore);
+            QCOMPARE(v.hue, 40.0);
+            QCOMPARE(v.hueEnabled, mode == ReglerMode::Points);
+        }
     }
 
     // P16 B8: Bereich «Farbwahl mit Kanalpunkten» im Dialog «Einstellungen»
