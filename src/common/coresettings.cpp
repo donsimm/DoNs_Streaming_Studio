@@ -45,6 +45,7 @@ constexpr char kColorVoteCostKey[] = "kosten";
 constexpr char kColorVoteHalfLifeKey[] = "halbwertszeit_min";
 constexpr char kColorModeKey[] = "modus";      // P17 B1
 constexpr char kColorCycleKey[] = "runde_min";
+constexpr char kColorFixedHueKey[] = "farbton"; // P17b-1
 constexpr char kYes[] = "ja";
 constexpr char kNo[] = "nein";
 // P12b b3: Abschnitt je Zweck des Tons (kAudioPurposes)
@@ -403,8 +404,16 @@ bool parseCoreSettings(const QByteArray &text, const CoreSettings &defaults, Cor
             } else if (key == QLatin1String(kColorModeKey)) { // P17 B1
                 const std::optional<ReglerMode> mode = reglerModeFromIniKey(value);
                 if (!mode)
-                    return fail(QStringLiteral("Modus «%1» muss kanalpunkte oder automatisch sein").arg(value));
+                    return fail(QStringLiteral("Modus «%1» muss kanalpunkte, automatisch oder fest sein").arg(value));
                 s.colorMode = *mode;
+            } else if (key == QLatin1String(kColorFixedHueKey)) { // P17b-1
+                bool hueNumber = false;
+                const double hue = value.toDouble(&hueNumber);
+                if (!hueNumber)
+                    return fail(QStringLiteral("Farbton «%1» ist keine Zahl").arg(value));
+                if (const QString e = validateReglerFixedHue(hue); !e.isEmpty())
+                    return fail(e);
+                s.colorFixedHue = hue;
             } else if (key == QLatin1String(kColorCycleKey)) {
                 if (!number)
                     return fail(QStringLiteral("Runde «%1» ist keine ganze Zahl").arg(value));
@@ -477,9 +486,10 @@ QByteArray serializeCoreSettings(const CoreSettings &settings)
             "# [farbwahl]: kosten der sechs Belohnungen «Farbe: …» in Kanalpunkten und halbwertszeit_min\n"
             "# (" + QByteArray::number(kColorVoteMinHalfLifeMinutes) + " bis "
             + QByteArray::number(kColorVoteMaxHalfLifeMinutes) + "), nach der eine Stimme noch halb zählt;\n"
-            "# modus kanalpunkte oder automatisch (der Regler läuft durch den Farbkreis), runde_min\n"
-            "# (" + QByteArray::number(kReglerCycleMinMinutes) + " bis " + QByteArray::number(kReglerCycleMaxMinutes)
-            + "): Minuten für eine Runde im Modus automatisch.\n";
+            "# modus kanalpunkte, automatisch (der Regler läuft durch den Farbkreis) oder fest (der Regler\n"
+            "# steht auf farbton), runde_min (" + QByteArray::number(kReglerCycleMinMinutes) + " bis "
+            + QByteArray::number(kReglerCycleMaxMinutes) + "): Minuten für eine Runde im Modus automatisch,\n"
+            "# farbton (0 bis 359.5 in Schritten von 0.5): Farbton in Grad im Modus fest.\n";
     text += '[' + QByteArray(kSection) + "]\n";
     text += QByteArray(kPortKey) + '=' + QByteArray::number(settings.port) + '\n';
     text += QByteArray(kAddressKey) + '=' + settings.homeAddress.toUtf8() + '\n';
@@ -509,6 +519,7 @@ QByteArray serializeCoreSettings(const CoreSettings &settings)
     text += QByteArray(kColorVoteHalfLifeKey) + '=' + QByteArray::number(settings.colorVoteHalfLifeMinutes) + '\n';
     text += QByteArray(kColorModeKey) + '=' + reglerModeIniKey(settings.colorMode).toLatin1() + '\n';
     text += QByteArray(kColorCycleKey) + '=' + QByteArray::number(settings.colorCycleMinutes) + '\n';
+    text += QByteArray(kColorFixedHueKey) + '=' + QByteArray::number(settings.colorFixedHue) + '\n';
     return text;
 }
 
@@ -744,6 +755,11 @@ std::optional<CoreSettings> CoreSettingsStore::applied(const CoreSettingsChange 
         if (const QString e = validateColorCycle(*change.colorCycleMinutes); !e.isEmpty())
             return fail(e);
         next.colorCycleMinutes = *change.colorCycleMinutes;
+    }
+    if (change.colorFixedHue) { // P17b-1
+        if (const QString e = validateReglerFixedHue(*change.colorFixedHue); !e.isEmpty())
+            return fail(e);
+        next.colorFixedHue = *change.colorFixedHue;
     }
     for (auto it = change.audioRoutes.constBegin(); it != change.audioRoutes.constEnd(); ++it) {
         if (!next.audioRoutes.contains(it.key()))

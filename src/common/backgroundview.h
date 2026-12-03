@@ -20,7 +20,8 @@ namespace dss {
 QString nearestVoteColorName(double hue);
 
 // Zeile «Jetzt»: «fest» bei HueMode::Fixed; im Durchlauf «Automatisch, 212 °» mit dem Farbton
-// voteAgeMs nach dem Empfang von color_vote; sonst «Türkis, 195 °» aus dem Ziel der Abstimmung bzw.
+// voteAgeMs nach dem Empfang von color_vote; im Modus «Fest» des Reglers (P17b-1) «Fest, Türkis,
+// 195 °» mit dem festen Farbton; sonst «Türkis, 195 °» aus dem Ziel der Abstimmung bzw.
 // «noch keine Stimme». Ohne Verbindung oder ohne color_vote «–».
 QString backgroundNowText(const BackgroundProperties &background,
                           const std::optional<ColorVoteInfo> &vote, bool connected,
@@ -35,8 +36,8 @@ ReglerMode shownReglerMode(const std::optional<SettingsInfo> &settings,
                            const std::optional<ColorVoteInfo> &vote);
 // Runde in Minuten aus settings, sonst der Standard
 int shownReglerCycle(const std::optional<SettingsInfo> &settings);
-// Hinweis, solange der Durchlauf läuft und Belohnungen fremd sind (lassen sich nicht pausieren,
-// Plan P17 3.2); sonst leer.
+// Hinweis, solange der Durchlauf läuft oder der Regler fest steht (P17b-1) und Belohnungen fremd
+// sind (lassen sich nicht pausieren, Plan P17 3.2); sonst leer.
 QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connected);
 // Tooltip der Auswahl «Farbe»
 QString reglerChoiceToolTip();

@@ -415,6 +415,16 @@ private slots:
         update.colorMode = ReglerMode::Points;
         window.send(settingsUpdateMessage(update));
         QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Points, kWait);
+        // P17b-1: «Fest» ebenso
+        update.requestId = 22;
+        update.colorMode = ReglerMode::Fixed;
+        window.send(settingsUpdateMessage(update));
+        QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Fixed, kWait);
+        QVERIFY(!window.vote()->rewardsPaused);
+        update.requestId = 23;
+        update.colorMode = ReglerMode::Points;
+        window.send(settingsUpdateMessage(update));
+        QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Points, kWait);
 
         const auto redeemed = [&](const QString &id, const QString &rewardId, int cost, std::optional<bool> demo) {
             QJsonObject d{{QStringLiteral("redemption_id"), id}, {QStringLiteral("user_id"), QStringLiteral("1")},
@@ -480,8 +490,9 @@ private slots:
             QVERIFY(!r.paused);
     }
 
-    // P17 B2 (Plan P17 3.2): Im Durchlauf sind die eigenen Belohnungen auf Twitch pausiert, sonst
-    // freigegeben: nach dem Anlegen im Durchlauf, bei jedem Wechsel und beim Anmelden nach einem Neustart.
+    // P17 B2 (Plan P17 3.2): Im Durchlauf (P17b-1: und im Modus «Fest») sind die eigenen Belohnungen auf
+    // Twitch pausiert, sonst freigegeben: nach dem Anlegen im Durchlauf, bei jedem Wechsel und beim
+    // Anmelden nach einem Neustart.
     // Die fremde bleibt unberührt.
     void pauseRewards()
     {
@@ -551,8 +562,18 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(window.vote()->rewardsPaused, kWait);
             QVERIFY(core.log().contains(QStringLiteral("Farbwahl: red auf Twitch pausiert")));
 
+            // P17b-1: über «Kanalpunkte» (freigegeben) auf «Fest»: pausiert wie im Durchlauf
+            setMode(window, 6, ReglerMode::Points);
+            QTRY_COMPARE_WITH_TIMEOUT(pausePatches(false), 10, kWait);
+            QTRY_VERIFY_WITH_TIMEOUT(!window.vote()->rewardsPaused, kWait);
+            setMode(window, 7, ReglerMode::Fixed);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Fixed, kWait);
+            QTRY_COMPARE_WITH_TIMEOUT(pausePatches(true), 15, kWait);
+            QVERIFY(ownPaused(true));
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote()->rewardsPaused, kWait);
+
             // Die fremde bleibt unberührt
-            QCOMPARE(server.rewardPatches.size(), 15);
+            QCOMPARE(server.rewardPatches.size(), 25);
             for (const TwitchTestServer::WriteRecord &p : std::as_const(server.rewardPatches))
                 QVERIFY(p.query.queryItemValue(QStringLiteral("id")) != greenForeign);
             QVERIFY(!rewardTitled(server, QStringLiteral("Farbe: Grün"))->paused);
@@ -568,14 +589,14 @@ private slots:
             Window window;
             QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
             QTRY_VERIFY_WITH_TIMEOUT(window.vote().has_value(), kWait);
-            QCOMPARE(window.vote()->mode, ReglerMode::Auto);
-            QTRY_COMPARE_WITH_TIMEOUT(pausePatches(true), 15, kWait);
+            QCOMPARE(window.vote()->mode, ReglerMode::Fixed); // P17b-1: Neustart im Modus «Fest»
+            QTRY_COMPARE_WITH_TIMEOUT(pausePatches(true), 20, kWait);
             QVERIFY(ownPaused(true));
             QTRY_VERIFY_WITH_TIMEOUT(window.vote()->rewardsPaused, kWait);
             window.close();
             QVERIFY2(core.stop(), qPrintable(core.log()));
         }
-        QCOMPARE(server.rewardPatches.size(), 20);
+        QCOMPARE(server.rewardPatches.size(), 30);
         QVERIFY(!rewardTitled(server, QStringLiteral("Farbe: Grün"))->paused);
     }
 
@@ -786,6 +807,144 @@ private slots:
         const testhelp::CliResult cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("automatisch"),
                                                               QStringLiteral("--verbindung"), socketPath});
         QCOMPARE(cli.exitCode, 4);
+    }
+
+    // P17b-1: Modus «Fest». Wechsel nach «Fest» und neuer Farbton mit Übergang vom gezeigten Farbton,
+    // Einlösungen zählen, wirken aber nicht, zurück auf «Kanalpunkte» mit Übergang zum Ziel, «Fest» →
+    // «Automatisch» mit Anker beim festen Farbton, Neustart im Modus «Fest» ohne Übergang; dss-cli
+    // farbwahl-modus fest --farbton und farbwahl. Einlösungen als Probelauf über test_event.
+    void fixedHue()
+    {
+        QTemporaryDir data;
+        const auto runtime = testhelp::runtimeDir();
+        QVERIFY(data.isValid() && runtime->isValid());
+        const QString socketPath = runtime->filePath(QStringLiteral("kern.sock"));
+        const QString configHome = testhelp::testConfigHome();
+        const QStringList args{QStringLiteral("--vorfuehrung"), QStringLiteral("--testereignisse")};
+        const auto redeem = [](Window &window, qint64 requestId, VoteColor color, int cost) {
+            const QJsonObject d{{QStringLiteral("redemption_id"), QStringLiteral("f-%1").arg(requestId)},
+                                {QStringLiteral("user_id"), QStringLiteral("1")},
+                                {QStringLiteral("user_login"), QStringLiteral("zuschauer")},
+                                {QStringLiteral("user_name"), QStringLiteral("Zuschauer")},
+                                {QStringLiteral("user_input"), QString()}, {QStringLiteral("reward_id"), demoRewardId(color)},
+                                {QStringLiteral("reward_title"), QStringLiteral("Farbe")}, {QStringLiteral("reward_cost"), cost},
+                                {QStringLiteral("status"), QStringLiteral("unfulfilled")}, {QStringLiteral("demo"), true}};
+            const QJsonObject event = events::eventToJson({QUuid::createUuid(), QStringLiteral("twitch.reward_redeemed"),
+                                                           QString(), QDateTime::currentDateTimeUtc(), QString(), d});
+            window.send(actionsRequestMessage({requestId, QString::fromLatin1(msg::kTestEvent), {{QStringLiteral("event"), event}}}));
+        };
+        const auto update = [](Window &window, qint64 requestId, std::optional<ReglerMode> mode, std::optional<double> hue) {
+            SettingsUpdate u;
+            u.requestId = requestId;
+            u.colorMode = mode;
+            u.colorFixedHue = hue;
+            window.send(settingsUpdateMessage(u));
+        };
+        // value liegt zwischen lo und hi (Grad, ohne Umlauf über 0 in diesem Test)
+        const auto between = [](double value, double lo, double hi) {
+            return value >= lo - 0.01 && value <= hi + 0.01;
+        };
+
+        {
+            Core core(data.path(), socketPath, configHome, args);
+            Window window;
+            QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote().has_value(), kWait);
+            QCOMPARE(window.vote()->mode, ReglerMode::Points);
+            QVERIFY(!window.vote()->fixedHue.has_value());
+
+            // Rot: erstes Ziel 25 Grad, dann «Fest» auf 100: Übergang 25 → 100
+            redeem(window, 1, VoteColor::Red, 250);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->hue.value_or(-1), 25.0, kWait);
+            update(window, 2, ReglerMode::Fixed, 100);
+            QTRY_VERIFY_WITH_TIMEOUT(window.result(2).has_value(), kWait);
+            QVERIFY2(window.result(2)->ok, qPrintable(window.result(2)->message));
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Fixed, kWait);
+            ColorVoteInfo fixed = *window.vote();
+            QCOMPARE(fixed.fixedHue.value_or(-1), 100.0);
+            QCOMPARE(fixed.fixedFromHue.value_or(-1), 25.0);
+            QVERIFY(fixed.fixedElapsedMs < dss::kHueTransitionMs);
+            QVERIFY(!fixed.anchorHue.has_value());
+            QVERIFY2(core.log().contains(QStringLiteral("Farbwahl: fest, von 25.0 nach 100.0 Grad")), qPrintable(core.log()));
+
+            // Einlösung im Modus «Fest»: zählt, wirkt aber nicht
+            redeem(window, 3, VoteColor::Green, 500);
+            QTRY_COMPARE_WITH_TIMEOUT(window.points("green"), 500, kWait);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->hue.value_or(-1), 145.0, kWait);
+            QCOMPARE(window.vote()->mode, ReglerMode::Fixed);
+            QCOMPARE(window.vote()->fixedHue.value_or(-1), 100.0);
+
+            // Neuer Farbton über dss-cli: Übergang vom gezeigten Farbton (25 bis 100) nach 200
+            testhelp::CliResult cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("fest"),
+                                                            QStringLiteral("--farbton"), QStringLiteral("200"),
+                                                            QStringLiteral("--verbindung"), socketPath});
+            QVERIFY2(cli.exitCode == 0, qPrintable(cli.err));
+            QVERIFY2(cli.out.contains(QStringLiteral("Modus: fest, Runde: 5 min, Farbton: 200.0 Grad")), qPrintable(cli.out));
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->fixedHue.value_or(-1), 200.0, kWait);
+            fixed = *window.vote();
+            QVERIFY2(between(*fixed.fixedFromHue, 25, 100), qPrintable(QString::number(*fixed.fixedFromHue)));
+            QVERIFY(fixed.fixedElapsedMs < dss::kHueTransitionMs);
+            cli = testhelp::runCliOnly({QStringLiteral("farbwahl"), QStringLiteral("--verbindung"), socketPath});
+            QCOMPARE(cli.exitCode, 0);
+            QVERIFY2(cli.out.contains(QStringLiteral("Modus: fest, Runde: 5 min, Farbton 200.0 Grad")), qPrintable(cli.out));
+
+            // Zurück auf «Kanalpunkte»: Übergang vom gezeigten Farbton (zwischen Start und 200) zum Ziel Grün
+            update(window, 4, ReglerMode::Points, std::nullopt);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Points, kWait);
+            const ColorVoteInfo back = *window.vote();
+            QCOMPARE(back.hue.value_or(-1), 145.0);
+            QVERIFY(!back.fixedHue.has_value());
+            QVERIFY2(between(back.fromHue, *fixed.fixedFromHue, 200), qPrintable(QString::number(back.fromHue)));
+            QVERIFY(back.elapsedMs < dss::kHueTransitionMs);
+
+            // Wieder «Fest» (Farbton bleibt 200), Übergang abwarten, dann «Automatisch»: Anker bei 200
+            update(window, 5, ReglerMode::Fixed, std::nullopt);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Fixed, kWait);
+            QCOMPARE(window.vote()->fixedHue.value_or(-1), 200.0);
+            QTest::qWait(int(dss::kHueTransitionMs) + 100);
+            update(window, 6, ReglerMode::Auto, std::nullopt);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Auto, kWait);
+            QVERIFY2(qAbs(window.vote()->anchorHue.value_or(-1) - 200) < 1e-9,
+                     qPrintable(QString::number(window.vote()->anchorHue.value_or(-1), 'g', 17)));
+            QVERIFY(!window.vote()->fixedHue.has_value());
+
+            // Falsche Aufrufe
+            for (const QStringList &wrong :
+                 {QStringList{QStringLiteral("farbwahl-modus"), QStringLiteral("fest"), QStringLiteral("--farbton"), QStringLiteral("360")},
+                  QStringList{QStringLiteral("farbwahl-modus"), QStringLiteral("fest"), QStringLiteral("--farbton"), QStringLiteral("12.25")},
+                  QStringList{QStringLiteral("farbwahl-modus"), QStringLiteral("fest"), QStringLiteral("--farbton"), QStringLiteral("rot")},
+                  QStringList{QStringLiteral("farbwahl-modus"), QStringLiteral("automatisch"), QStringLiteral("--farbton"), QStringLiteral("10")},
+                  QStringList{QStringLiteral("farbwahl"), QStringLiteral("--farbton"), QStringLiteral("10")}}) {
+                cli = testhelp::runCliOnly(wrong + QStringList{QStringLiteral("--verbindung"), socketPath});
+                QVERIFY2(cli.exitCode == 2, qPrintable(wrong.join(QLatin1Char(' '))));
+            }
+            QCOMPARE(window.vote()->mode, ReglerMode::Auto);
+
+            // Mit Komma, dann Neustart im Modus «Fest»
+            cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("fest"), QStringLiteral("--farbton"),
+                                        QStringLiteral("287,5"), QStringLiteral("--verbindung"), socketPath});
+            QVERIFY2(cli.exitCode == 0, qPrintable(cli.err));
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->fixedHue.value_or(-1), 287.5, kWait);
+            window.close();
+            QVERIFY2(core.stop(), qPrintable(core.log()));
+        }
+        const QByteArray ini = readFile(configHome + QStringLiteral("/dons-streaming-studio-entwicklung/kern.ini"));
+        QVERIFY2(ini.contains("modus=fest\nrunde_min=5\nfarbton=287.5\n"), ini.constData());
+
+        // Neustart im Modus «Fest»: gleich beim festen Farbton, ohne Übergang
+        {
+            Core core(data.path(), socketPath, configHome, args);
+            Window window;
+            QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
+            QTRY_VERIFY_WITH_TIMEOUT(window.vote().has_value(), kWait);
+            QCOMPARE(window.vote()->mode, ReglerMode::Fixed);
+            QCOMPARE(window.vote()->fixedHue.value_or(-1), 287.5);
+            QCOMPARE(window.vote()->fixedFromHue.value_or(-1), 287.5);
+            QCOMPARE(window.vote()->fixedElapsedMs, dss::kHueTransitionMs);
+            QVERIFY2(core.log().contains(QStringLiteral("Farbwahl: fest auf 287.5 Grad")), qPrintable(core.log()));
+            window.close();
+            QVERIFY2(core.stop(), qPrintable(core.log()));
+        }
     }
 };
 

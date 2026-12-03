@@ -7,8 +7,9 @@
 #include <optional>
 
 // Gemeinsame Rechnung des Reglers für die Zeichner (P17 G3, Plan Abschnitt 3.4): Farbton im Modus
-// «Kanalpunkte» (Übergang aus color_vote, P16) und «Automatisch» (Durchlauf durch den Farbkreis,
-// Plan 3.1), Farbstufe und Phase des Lichtlaufs. Nur Qt Core (CLAUDE.md Regel 9). Die Seite rechnet
+// «Kanalpunkte» (Übergang aus color_vote, P16), «Automatisch» (Durchlauf durch den Farbkreis,
+// Plan 3.1) und «Fest» (P17b-1: fester Farbton, Übergang 4 s dorthin), Farbstufe und Phase des
+// Lichtlaufs. Nur Qt Core (CLAUDE.md Regel 9). Die Seite rechnet
 // dieselben Formeln in web/regler.js (K-06); tst_regler vergleicht beide.
 //
 // Alle Zeitpunkte sind Millisekunden der ersetzbaren monotonen Uhr (setClock). Die Setter merken
@@ -19,7 +20,7 @@ namespace dss {
 
 struct ColorVoteInfo;
 
-enum class ReglerMode { Points, Auto };
+enum class ReglerMode { Points, Auto, Fixed };
 
 inline constexpr double kReglerStepDegrees = 0.5;  // Farbstufe im Modus «Automatisch» (Entscheid Lotse 4)
 inline constexpr qint64 kOrbitMs = 6000;           // eine Runde des Lichtlaufs (Plan 5.3)
@@ -31,7 +32,14 @@ inline constexpr int kReglerCycleMinMinutes = 1;
 inline constexpr int kReglerCycleMaxMinutes = 10;
 inline constexpr int kReglerCycleDefaultMinutes = 5;
 
-// Modus in der Schnittstelle ("points", "auto") und in kern.ini ("kanalpunkte", "automatisch")
+// P17b-1: kern.ini [farbwahl] farbton, der feste Farbton im Modus «Fest» (0 bis 359,5 Grad in
+// Schritten von kReglerStepDegrees, Standard kColorAreaDefaultHue)
+inline constexpr double kReglerFixedHueMax = 359.5;
+// Leer = gültig, sonst die Meldung auf Deutsch
+QString validateReglerFixedHue(double hue);
+
+// Modus in der Schnittstelle ("points", "auto", "fixed") und in kern.ini ("kanalpunkte",
+// "automatisch", "fest")
 QString reglerModeKey(ReglerMode mode);
 std::optional<ReglerMode> reglerModeFromKey(const QString &key);
 QString reglerModeIniKey(ReglerMode mode);
@@ -60,14 +68,18 @@ public:
     // Modus; bei Auto läuft der Durchlauf ab anchorHue, der Anker ist beim Aufruf anchorElapsedMs alt,
     // eine Runde dauert cycleMs. Bei Points zählen anchorHue, anchorElapsedMs und cycleMs nicht.
     void setMode(ReglerMode mode, double anchorHue = 0, qint64 anchorElapsedMs = 0, qint64 cycleMs = 0);
+    // P17b-1: fester Farbton: Übergang von fromHue nach hue, beim Aufruf elapsedMs alt. Wirkt nur im
+    // Modus Fixed.
+    void setFixed(double hue, double fromHue, qint64 elapsedMs);
     // Monotone Uhr des Kerns beim Senden (clock_ms), für den Lichtlauf
     void setCoreClock(qint64 clockMs);
-    // P17 B1: alle Felder aus color_vote (Schnittstelle 24) auf einmal: setVote, setMode, setCoreClock
+    // P17 B1: alle Felder aus color_vote (Schnittstelle 24, ab 25 mit fixed_*) auf einmal: setVote,
+    // setMode, setFixed, setCoreClock
     void setFromCore(const ColorVoteInfo &info);
 
     ReglerMode mode() const { return m_mode; }
     // Farbton am Regler (stufenlos): Kanalpunkte aus dem Übergang, ohne Stimme leer; Automatisch
-    // aus dem Durchlauf
+    // aus dem Durchlauf; Fest aus dem Übergang zum festen Farbton
     std::optional<double> hue(qint64 now) const;
     // Farbton für Wellen, Glow und Farbflächen: im Modus «Automatisch» in Stufen von 0,5 Grad
     std::optional<double> stepHue(qint64 now) const;
@@ -86,6 +98,10 @@ private:
     double m_anchorHue = 0;
     qint64 m_anchorStart = 0;
     qint64 m_cycleMs = 0;
+
+    double m_fixedHue = kColorAreaDefaultHue;
+    double m_fixedFrom = kColorAreaDefaultHue;
+    qint64 m_fixedStart = 0;
 
     qint64 m_coreClock = 0;
     qint64 m_coreClockReceived = 0;

@@ -22,9 +22,26 @@ qint64 monotonicMs()
 
 } // namespace
 
+QString validateReglerFixedHue(double hue)
+{
+    if (!std::isfinite(hue) || hue < 0 || hue > kReglerFixedHueMax
+        || std::floor(hue / kReglerStepDegrees) * kReglerStepDegrees != hue)
+        return QStringLiteral("Fester Farbton %1 Grad ungültig, erlaubt sind 0 bis 359,5 Grad in Schritten von 0,5.")
+            .arg(hue);
+    return {};
+}
+
 QString reglerModeKey(ReglerMode mode)
 {
-    return mode == ReglerMode::Auto ? QStringLiteral("auto") : QStringLiteral("points");
+    switch (mode) {
+    case ReglerMode::Auto:
+        return QStringLiteral("auto");
+    case ReglerMode::Fixed:
+        return QStringLiteral("fixed");
+    case ReglerMode::Points:
+        break;
+    }
+    return QStringLiteral("points");
 }
 
 std::optional<ReglerMode> reglerModeFromKey(const QString &key)
@@ -33,12 +50,22 @@ std::optional<ReglerMode> reglerModeFromKey(const QString &key)
         return ReglerMode::Points;
     if (key == QLatin1String("auto"))
         return ReglerMode::Auto;
+    if (key == QLatin1String("fixed"))
+        return ReglerMode::Fixed;
     return std::nullopt;
 }
 
 QString reglerModeIniKey(ReglerMode mode)
 {
-    return mode == ReglerMode::Auto ? QStringLiteral("automatisch") : QStringLiteral("kanalpunkte");
+    switch (mode) {
+    case ReglerMode::Auto:
+        return QStringLiteral("automatisch");
+    case ReglerMode::Fixed:
+        return QStringLiteral("fest");
+    case ReglerMode::Points:
+        break;
+    }
+    return QStringLiteral("kanalpunkte");
 }
 
 std::optional<ReglerMode> reglerModeFromIniKey(const QString &key)
@@ -47,6 +74,8 @@ std::optional<ReglerMode> reglerModeFromIniKey(const QString &key)
         return ReglerMode::Points;
     if (key == QLatin1String("automatisch"))
         return ReglerMode::Auto;
+    if (key == QLatin1String("fest"))
+        return ReglerMode::Fixed;
     return std::nullopt;
 }
 
@@ -101,6 +130,13 @@ void ReglerState::setMode(ReglerMode mode, double anchorHue, qint64 anchorElapse
     m_cycleMs = cycleMs;
 }
 
+void ReglerState::setFixed(double hue, double fromHue, qint64 elapsedMs)
+{
+    m_fixedHue = hue;
+    m_fixedFrom = fromHue;
+    m_fixedStart = m_clock() - std::max<qint64>(elapsedMs, 0);
+}
+
 void ReglerState::setCoreClock(qint64 clockMs)
 {
     m_coreClock = clockMs;
@@ -111,6 +147,8 @@ void ReglerState::setFromCore(const ColorVoteInfo &info)
 {
     setVote(info.hue, info.fromHue, info.elapsedMs);
     setMode(info.mode, info.anchorHue.value_or(0), info.anchorElapsedMs, info.cycleMs);
+    if (info.fixedHue)
+        setFixed(*info.fixedHue, info.fixedFromHue.value_or(*info.fixedHue), info.fixedElapsedMs);
     setCoreClock(info.clockMs);
 }
 
@@ -118,6 +156,8 @@ std::optional<double> ReglerState::hue(qint64 now) const
 {
     if (m_mode == ReglerMode::Auto)
         return reglerHue(m_anchorHue, now - m_anchorStart, m_cycleMs);
+    if (m_mode == ReglerMode::Fixed)
+        return transitionHue(m_fixedFrom, m_fixedHue, now - m_fixedStart);
     if (!m_voteHue)
         return std::nullopt;
     return transitionHue(m_voteFrom, *m_voteHue, now - m_voteStart);
@@ -140,6 +180,8 @@ bool ReglerState::running(qint64 now) const
 {
     if (m_mode == ReglerMode::Auto)
         return m_cycleMs > 0;
+    if (m_mode == ReglerMode::Fixed)
+        return hueDelta(m_fixedFrom, m_fixedHue) != 0 && now - m_fixedStart < kHueTransitionMs;
     // Gleicher Start und gleiches Ziel (erstes Ziel im Kern, colorcore.cpp): nichts läuft (P16 N2)
     return m_voteHue && hueDelta(m_voteFrom, *m_voteHue) != 0 && now - m_voteStart < kHueTransitionMs;
 }

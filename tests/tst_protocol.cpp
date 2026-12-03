@@ -138,7 +138,7 @@ private slots:
         QString error;
         QVERIFY2(parseHello(o, &back, &error), qPrintable(error));
         QCOMPARE(back, h);
-        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 24); // seit P17 B1 (Durchlauf des Reglers)
+        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 25); // seit P17b-1 (Modus «Fest» des Reglers)
         QVERIFY(!o.contains(QStringLiteral("data_dir")));
 
         // P09: Datenordner des Kerns für die Dateien der Quellen (nur vom Kern)
@@ -936,6 +936,97 @@ private slots:
         QVERIFY(!parseSettings(s, &settingsBack, &error));
     }
 
+    // P17b-1 (Version 25): Modus «Fest» in color_vote, update_settings und settings
+    void colorVoteFixed()
+    {
+        ColorVoteInfo info;
+        info.hue = 145;
+        info.fromHue = 25;
+        info.transitionMs = 4000;
+        for (VoteColor color : kVoteColors) {
+            info.points.insert(voteColorKey(color), 0);
+            info.rewards.insert(voteColorKey(color), {QString::fromLatin1(kRewardMissing), QString()});
+        }
+        info.cycleMs = 300000;
+        info.clockMs = 123456;
+        // «Kanalpunkte»: fixed_* null
+        QJsonObject o = colorVoteMessage(info);
+        for (const char *key : {"fixed_hue", "fixed_from_hue", "fixed_elapsed_ms"})
+            QVERIFY2(o.value(QLatin1String(key)).isNull() && o.contains(QLatin1String(key)), key);
+        // «Fest»: hin und zurück
+        info.mode = ReglerMode::Fixed;
+        info.fixedHue = 359.5;
+        info.fixedFromHue = 12.5;
+        info.fixedElapsedMs = 1500;
+        info.rewardsPaused = true;
+        o = colorVoteMessage(info);
+        QCOMPARE(o.value(QStringLiteral("mode")).toString(), QStringLiteral("fixed"));
+        QCOMPARE(o.value(QStringLiteral("fixed_hue")).toDouble(), 359.5);
+        QCOMPARE(o.value(QStringLiteral("fixed_from_hue")).toDouble(), 12.5);
+        QCOMPARE(o.value(QStringLiteral("fixed_elapsed_ms")).toDouble(), 1500.0);
+        QVERIFY(o.value(QStringLiteral("anchor_hue")).isNull());
+        ColorVoteInfo back;
+        QString error;
+        QVERIFY2(parseColorVoteMessage(o, &back, &error), qPrintable(error));
+        QCOMPARE(back, info);
+        // streng: fixed_* fehlen oder ausserhalb bei fixed, fixed_* bei points oder auto, Anker bei fixed
+        const auto rejected = [&](const QJsonObject &m) { return !parseColorVoteMessage(m, &back, &error); };
+        for (const char *key : {"fixed_hue", "fixed_from_hue", "fixed_elapsed_ms"}) {
+            QJsonObject wrong = o;
+            wrong.insert(QLatin1String(key), QJsonValue::Null);
+            QVERIFY2(rejected(wrong), key);
+            wrong.remove(QLatin1String(key));
+            QVERIFY2(rejected(wrong), key);
+        }
+        QJsonObject wrong = o;
+        wrong.insert(QStringLiteral("fixed_hue"), 360);
+        QVERIFY(rejected(wrong));
+        wrong = o;
+        wrong.insert(QStringLiteral("fixed_from_hue"), -1);
+        QVERIFY(rejected(wrong));
+        wrong = o;
+        wrong.insert(QStringLiteral("mode"), QStringLiteral("points"));
+        QVERIFY(rejected(wrong));
+        wrong = o;
+        wrong.insert(QStringLiteral("anchor_hue"), 10);
+        wrong.insert(QStringLiteral("anchor_elapsed_ms"), 10);
+        QVERIFY(rejected(wrong));
+        // update_settings: "fixed" und color_fixed_hue (Bereich prüft der Kern)
+        SettingsUpdate update;
+        update.requestId = 5;
+        update.colorMode = ReglerMode::Fixed;
+        update.colorFixedHue = 42.5;
+        SettingsUpdate parsed;
+        QVERIFY2(parseSettingsUpdate(settingsUpdateMessage(update), &parsed, &error), qPrintable(error));
+        QCOMPARE(parsed, update);
+        QCOMPARE(settingsUpdateMessage(update).value(QStringLiteral("color_mode")).toString(), QStringLiteral("fixed"));
+        update.colorMode.reset();
+        QVERIFY2(parseSettingsUpdate(settingsUpdateMessage(update), &parsed, &error), qPrintable(error));
+        QCOMPARE(parsed, update); // nur der Farbton (Teiländerung)
+        QJsonObject u = settingsUpdateMessage(update);
+        u.insert(QStringLiteral("color_fixed_hue"), QStringLiteral("42.5"));
+        QVERIFY(!parseSettingsUpdate(u, &parsed, &error));
+        u.insert(QStringLiteral("color_mode"), QStringLiteral("fest"));
+        u.insert(QStringLiteral("color_fixed_hue"), 42.5);
+        QVERIFY(!parseSettingsUpdate(u, &parsed, &error));
+        // settings: Modus und Farbton hin und zurück, ungültiger Farbton abgewiesen
+        SettingsInfo settings{{8081, QString()}, 1024, 32767, QStringLiteral("/tmp/kern.ini"), QString()};
+        settings.settings.colorMode = ReglerMode::Fixed;
+        settings.settings.colorFixedHue = 0.5;
+        SettingsInfo settingsBack;
+        QVERIFY2(parseSettings(settingsMessage(settings), &settingsBack, &error), qPrintable(error));
+        QCOMPARE(settingsBack.settings.colorMode, ReglerMode::Fixed);
+        QCOMPARE(settingsBack.settings.colorFixedHue, 0.5);
+        for (const QJsonValue &bad : {QJsonValue(360), QJsonValue(12.25), QJsonValue(-0.5), QJsonValue(QJsonValue::Null)}) {
+            QJsonObject s = settingsMessage(settings);
+            s.insert(QStringLiteral("color_fixed_hue"), bad);
+            QVERIFY(!parseSettings(s, &settingsBack, &error));
+        }
+        QJsonObject s = settingsMessage(settings);
+        s.remove(QStringLiteral("color_fixed_hue"));
+        QVERIFY(!parseSettings(s, &settingsBack, &error));
+    }
+
     // P10-vor: Einstellungen des Kerns
     void settingsMessages()
     {
@@ -944,7 +1035,7 @@ private slots:
         const QJsonObject o = settingsMessage(info);
         QCOMPARE(QString::fromUtf8(encodeMessage(o)),
                  QStringLiteral("{\"camera_enabled\":false,\"camera_host\":\"\",\"camera_port\":8093," // P15 d2
-                                "\"color_cycle_min\":5,\"color_mode\":\"points\"," // P17 B1
+                                "\"color_cycle_min\":5,\"color_fixed_hue\":195,\"color_mode\":\"points\"," // P17 B1, P17b-1
                                 "\"color_vote_cost\":250,\"color_vote_half_life_min\":30," // P16 B6
                                 "\"file\":\"/tmp/kern.ini\",\"home_address\":\"192.0.2.20\","
                                 "\"obs_enabled\":false,\"obs_host\":\"\",\"obs_password_set\":false,"

@@ -154,6 +154,14 @@ private slots:
         QCOMPARE(v.hint, rewards + QStringLiteral("\nBilder fehlen: bild.jpg in /tmp/h/"));
         vote.mode = ReglerMode::Points; // Kanalpunkte: Belohnungen sind nicht pausiert, kein Hinweis
         QCOMPARE(reglerRewardsHint(vote, true), QString());
+        // P17b-1: Regler im Modus «Fest»: Belohnungen pausiert (Hinweis), «Jetzt» mit Farbname und Grad
+        vote.mode = ReglerMode::Fixed;
+        vote.fixedHue = 145.5;
+        QCOMPARE(reglerRewardsHint(vote, true), rewards);
+        QCOMPARE(backgroundNowText(b, vote, true, 5000), QStringLiteral("Fest, Grün, 146 °"));
+        vote.fixedHue = 359.5;
+        QCOMPARE(backgroundNowText(b, vote, true), QStringLiteral("Fest, Rot, 0 °"));
+        vote.fixedHue.reset();
         vote.mode = ReglerMode::Auto;
 
         // Fest: Auswahl «Fest», Farbton frei, kein Hinweis zu Belohnungen, «Runde» grau

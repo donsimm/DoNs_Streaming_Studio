@@ -1268,7 +1268,8 @@ void CoreService::handleSettingsUpdate(QLocalSocket *socket, const QJsonObject &
                                          update.cameraHost,    update.cameraPort,     update.youtubeEnabled,
                                          update.youtubeClientId, update.youtubeQuota,
                                          update.colorVoteCost, update.colorVoteHalfLifeMinutes, // P16 B6
-                                         update.colorMode,     update.colorCycleMinutes};       // P17 B1
+                                         update.colorMode,     update.colorCycleMinutes,        // P17 B1
+                                         update.colorFixedHue};                                 // P17b-1
     if (update.twitchClientSecret && !m_twitch) {
         reject(QStringLiteral("Der Kern kann das Client Secret nicht ablegen (ohne Twitch gebaut)."));
         return;
@@ -1369,7 +1370,8 @@ void CoreService::finishSettingsUpdate(QLocalSocket *socket, const dss::Settings
                                          update.cameraHost,    update.cameraPort,     update.youtubeEnabled,
                                          update.youtubeClientId, update.youtubeQuota,
                                          update.colorVoteCost, update.colorVoteHalfLifeMinutes, // P16 B6
-                                         update.colorMode,     update.colorCycleMinutes};       // P17 B1
+                                         update.colorMode,     update.colorCycleMinutes,        // P17 B1
+                                         update.colorFixedHue};                                 // P17b-1
     const dss::CoreSettings before = m_settings->settings();
     QString error;
     if (!change.isEmpty() && !m_settings->change(change, &error)) {

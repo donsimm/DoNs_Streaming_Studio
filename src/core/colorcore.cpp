@@ -18,7 +18,7 @@
 // «event: hue» mit mode, cycle_ms, anchor_hue, anchor_elapsed_ms und clock_ms. Der Durchlauf selbst
 // schickt nichts, die Zeichner rechnen ihn (ReglerState, web/regler.js).
 // P17 B2: Belohnungen pausieren (Plan P17 3.2): Im Durchlauf sind die eigenen Belohnungen (created) auf
-// Twitch pausiert (is_paused), sonst freigegeben. Abgleich bei jedem Wechsel, beim Anmelden des Kanals
+// Twitch pausiert (is_paused), sonst freigegeben (P17b-1: auch im Modus «Fest»). Abgleich bei jedem Wechsel, beim Anmelden des Kanals
 // und nach dem Anlegen, zusammen mit den Kosten (ein PATCH je Belohnung, nur wenn etwas abweicht).
 // Fremde bleiben unberührt; mit --vorfuehrung nie pausieren oder freigeben. rewards_paused: alle
 // eigenen sind laut Twitch pausiert (zuletzt gelesener oder geänderter Stand).
@@ -85,6 +85,11 @@ struct ColorCoreState
     QElapsedTimer anchor;
     QElapsedTimer clock;      // monotone Uhr des Kerns für clock_ms
     bool modeApplied = false; // Modus beim Start übernommen
+    // P17b-1: Modus «Fest»: Übergang von fixedFrom nach fixedHue seit fixedTransition (ungültig: kein
+    // Übergang seit dem Start, gilt als beendet)
+    double fixedHue = dss::kColorAreaDefaultHue;
+    double fixedFrom = dss::kColorAreaDefaultHue;
+    QElapsedTimer fixedTransition;
     // P17 B2: Belohnungen pausieren
     bool demo = false;                          // --vorfuehrung: nie pausieren oder freigeben
     QMap<dss::VoteColor, bool> pausedOnTwitch;  // eigene Belohnungen, Stand laut Twitch
@@ -92,12 +97,21 @@ struct ColorCoreState
 
 namespace {
 
-// Gerade gezeigter Farbton am Regler: im Durchlauf aus dem Anker, sonst aus dem Übergang (mitten im
-// Übergang dort, wo er gerade ist); leer ohne Stimme
+qint64 fixedElapsedMs(const ColorCoreState &c)
+{
+    return c.fixedTransition.isValid() ? std::min(c.fixedTransition.elapsed(), dss::kHueTransitionMs)
+                                       : dss::kHueTransitionMs;
+}
+
+// Gerade gezeigter Farbton am Regler: im Durchlauf aus dem Anker, bei «Fest» aus dem Übergang zum
+// festen Farbton, sonst aus dem Übergang der Abstimmung (mitten im Übergang dort, wo er gerade ist);
+// leer ohne Stimme
 std::optional<double> shownHue(const ColorCoreState &c)
 {
     if (c.mode == dss::ReglerMode::Auto)
         return dss::reglerHue(c.anchorHue, c.anchor.elapsed(), c.cycleMs);
+    if (c.mode == dss::ReglerMode::Fixed)
+        return dss::transitionHue(c.fixedFrom, c.fixedHue, fixedElapsedMs(c));
     const std::optional<double> hue = c.vote.data().hue;
     if (!hue)
         return std::nullopt;
@@ -109,27 +123,43 @@ std::optional<double> shownHue(const ColorCoreState &c)
 // - «Kanalpunkte» → «Automatisch» und neue Runde: neuer Anker beim gezeigten Farbton, ohne Sprung.
 // - «Automatisch» → «Kanalpunkte»: Übergang vom gezeigten Farbton zum Ziel der Abstimmung mit Gewicht;
 //   ohne Gewicht wird der gezeigte Farbton das Ziel (der Regler bleibt stehen).
-bool applyRegler(ColorCoreState &c, dss::ReglerMode mode, qint64 cycleMs)
+// P17b-1: Modus «Fest» (fixedHue aus [farbwahl] farbton):
+// - Start im Modus «Fest»: gleich beim festen Farbton, ohne Übergang.
+// - Wechsel nach «Fest» und neuer Farbton im Modus «Fest»: Übergang 4 s vom gezeigten Farbton zum
+//   festen (ohne gezeigten Farbton, also ohne Stimme, gleich dort).
+// - «Fest» → «Automatisch» und «Fest» → «Kanalpunkte» wie aus «Automatisch».
+bool applyRegler(ColorCoreState &c, dss::ReglerMode mode, qint64 cycleMs, double fixedHue)
 {
     if (!c.modeApplied) {
         c.modeApplied = true;
         c.mode = mode;
         c.cycleMs = cycleMs;
+        c.fixedHue = fixedHue;
+        c.fixedFrom = fixedHue;
         if (mode == dss::ReglerMode::Auto) {
             c.anchorHue = c.vote.data().hue.value_or(dss::kColorAreaDefaultHue);
             c.anchor.start();
             qInfo("Farbwahl: Durchlauf ab %.1f Grad, Runde %lld s", c.anchorHue, static_cast<long long>(cycleMs / 1000));
+        } else if (mode == dss::ReglerMode::Fixed) {
+            qInfo("Farbwahl: fest auf %.1f Grad", fixedHue);
         }
         return false;
     }
-    if (mode == c.mode && cycleMs == c.cycleMs)
+    const bool fixedChanged = mode == dss::ReglerMode::Fixed && fixedHue != c.fixedHue;
+    if (mode == c.mode && cycleMs == c.cycleMs && !fixedChanged) {
+        c.fixedHue = fixedHue; // ausserhalb von «Fest» ohne Wirkung
         return false;
+    }
     const std::optional<double> shown = shownHue(c);
     if (mode == dss::ReglerMode::Auto) {
         c.anchorHue = shown.value_or(dss::kColorAreaDefaultHue);
         c.anchor.start();
         qInfo("Farbwahl: Durchlauf ab %.1f Grad, Runde %lld s", c.anchorHue, static_cast<long long>(cycleMs / 1000));
-    } else if (c.mode == dss::ReglerMode::Auto) {
+    } else if (mode == dss::ReglerMode::Fixed) {
+        c.fixedFrom = shown.value_or(fixedHue);
+        c.fixedTransition.start();
+        qInfo("Farbwahl: fest, von %.1f nach %.1f Grad", c.fixedFrom, fixedHue);
+    } else if (c.mode != dss::ReglerMode::Points) {
         const std::optional<double> target = c.vote.targetHue(QDateTime::currentDateTimeUtc());
         c.vote.setHue(target.value_or(*shown));
         c.fromHue = *shown;
@@ -138,6 +168,7 @@ bool applyRegler(ColorCoreState &c, dss::ReglerMode mode, qint64 cycleMs)
     }
     c.mode = mode;
     c.cycleMs = cycleMs;
+    c.fixedHue = fixedHue;
     return true;
 }
 
@@ -220,6 +251,7 @@ QJsonObject CoreService::hueData() const
     const auto hue = c.vote.data().hue;
     // P17 B1: Felder des Durchlaufs wie in color_vote (anchor_* nur bei auto, sonst null)
     const bool autoMode = c.mode == dss::ReglerMode::Auto;
+    const bool fixedMode = c.mode == dss::ReglerMode::Fixed;
     return {{QStringLiteral("hue"), hue ? QJsonValue(*hue) : QJsonValue(QJsonValue::Null)},
             {QStringLiteral("from_hue"), c.fromHue},
             {QStringLiteral("transition_ms"), double(dss::kHueTransitionMs)},
@@ -229,7 +261,12 @@ QJsonObject CoreService::hueData() const
             {QStringLiteral("anchor_hue"), autoMode ? QJsonValue(c.anchorHue) : QJsonValue(QJsonValue::Null)},
             {QStringLiteral("anchor_elapsed_ms"),
              autoMode ? QJsonValue(double(c.anchor.elapsed())) : QJsonValue(QJsonValue::Null)},
-            {QStringLiteral("clock_ms"), double(c.clock.elapsed())}};
+            {QStringLiteral("clock_ms"), double(c.clock.elapsed())},
+            // P17b-1: Übergang zum festen Farbton (nur bei fixed, sonst null)
+            {QStringLiteral("fixed_hue"), fixedMode ? QJsonValue(c.fixedHue) : QJsonValue(QJsonValue::Null)},
+            {QStringLiteral("fixed_from_hue"), fixedMode ? QJsonValue(c.fixedFrom) : QJsonValue(QJsonValue::Null)},
+            {QStringLiteral("fixed_elapsed_ms"),
+             fixedMode ? QJsonValue(double(fixedElapsedMs(c))) : QJsonValue(QJsonValue::Null)}};
 }
 
 QJsonObject CoreService::colorVoteMessage() const
@@ -272,6 +309,10 @@ QJsonObject CoreService::colorVoteMessage() const
     if (c.mode == dss::ReglerMode::Auto) {
         info.anchorHue = c.anchorHue;
         info.anchorElapsedMs = qint64(hue.value(QStringLiteral("anchor_elapsed_ms")).toDouble());
+    } else if (c.mode == dss::ReglerMode::Fixed) { // P17b-1
+        info.fixedHue = c.fixedHue;
+        info.fixedFromHue = c.fixedFrom;
+        info.fixedElapsedMs = qint64(hue.value(QStringLiteral("fixed_elapsed_ms")).toDouble());
     }
     info.clockMs = qint64(hue.value(QStringLiteral("clock_ms")).toDouble());
     return dss::colorVoteMessage(info);
@@ -294,7 +335,7 @@ void CoreService::recalcColorVote(bool force)
     if (c.vote.changed() && c.fileError.isEmpty())
         c.saver->changed();
     QJsonObject message = colorVoteMessage();
-    for (const char *ticking : {"elapsed_ms", "anchor_elapsed_ms", "clock_ms"})
+    for (const char *ticking : {"elapsed_ms", "anchor_elapsed_ms", "clock_ms", "fixed_elapsed_ms"})
         message.remove(QLatin1String(ticking));
     if (force || newTarget || message != c.lastMessage) {
         c.lastMessage = message;
@@ -313,7 +354,7 @@ void CoreService::applyColorVoteSettings()
     const dss::CoreSettings s = m_settings ? m_settings->settings() : dss::defaultCoreSettings();
     m_color->vote.setHalfLifeMinutes(s.colorVoteHalfLifeMinutes);
     // P17 B1: Moduswechsel und neue Runde gehen sofort an Fenster und Seiten
-    const bool regler = applyRegler(*m_color, s.colorMode, qint64(s.colorCycleMinutes) * 60000);
+    const bool regler = applyRegler(*m_color, s.colorMode, qint64(s.colorCycleMinutes) * 60000, s.colorFixedHue);
     syncColorRewards(); // neue Kosten auf Twitch (nur angemeldet und mit eigenen Belohnungen)
     recalcColorVote(regler);
 }
@@ -437,7 +478,7 @@ void CoreService::syncColorRewards()
             return;
         }
         ColorCoreState &c = *self->m_color;
-        const bool pause = c.mode == dss::ReglerMode::Auto;
+        const bool pause = c.mode != dss::ReglerMode::Points; // P17b-1: auch bei «Fest»
         bool skippedDemo = false;
         for (dss::VoteColor color : own) {
             const QString id = c.vote.data().rewards.value(color).id;

@@ -155,6 +155,8 @@ struct CoreSettings
     // P17 B1, [farbwahl] modus und runde_min: Durchlauf des Reglers (Plan P17, 3.1)
     ReglerMode colorMode = ReglerMode::Points;
     int colorCycleMinutes = kReglerCycleDefaultMinutes;
+    // P17b-1, [farbwahl] farbton: fester Farbton im Modus «Fest» (validateReglerFixedHue)
+    double colorFixedHue = kColorAreaDefaultHue;
 
     static QMap<QString, AudioRoute> defaultAudioRoutes();
     bool operator==(const CoreSettings &) const = default;
@@ -181,13 +183,14 @@ struct CoreSettingsChange
     std::optional<int> colorVoteHalfLifeMinutes = {};
     std::optional<ReglerMode> colorMode = {}; // P17 B1
     std::optional<int> colorCycleMinutes = {};
+    std::optional<double> colorFixedHue = {}; // P17b-1
 
     bool isEmpty() const
     {
         return !port && !homeAddress && !obsEnabled && !obsHost && !obsPort && audioRoutes.isEmpty()
                && !twitchEnabled && !twitchClientId && !cameraEnabled && !cameraHost && !cameraPort
                && !youtubeEnabled && !youtubeClientId && !youtubeQuota && !colorVoteCost
-               && !colorVoteHalfLifeMinutes && !colorMode && !colorCycleMinutes;
+               && !colorVoteHalfLifeMinutes && !colorMode && !colorCycleMinutes && !colorFixedHue;
     }
 };
 

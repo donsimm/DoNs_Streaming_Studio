@@ -1,5 +1,5 @@
 // Gemeinsame Rechnung des Reglers (P17 G3, Plan Abschnitt 3.4), ohne Kern: Formeln für den Durchlauf
-// («Automatisch»), Farbstufe und Lichtlauf mit Rand 0/360, ReglerState in beiden Modi, und dieselben
+// («Automatisch»), Farbstufe und Lichtlauf mit Rand 0/360, ReglerState in allen Modi (P17b-1: «Fest»), und dieselben
 // Werte aus web/regler.js in Qt WebEngine (K-06: gleiche Formeln in beiden Zeichnern). Die Seite
 // lädt wie overlay.html erst hintergrund.js, dann regler.js. Ohne Fenster (QT_QPA_PLATFORM
 // offscreen, nur eine Seite ohne Ansicht).
@@ -74,6 +74,16 @@ dss::ColorVoteInfo coreMessage(dss::ReglerMode mode, double hue, double fromHue,
     return info;
 }
 
+// P17b-1: Nachricht im Modus «Fest» (Schnittstelle 25) mit dem Übergang zum festen Farbton
+dss::ColorVoteInfo fixedMessage(double fixedHue, double fixedFromHue, qint64 fixedElapsedMs, qint64 clockMs)
+{
+    dss::ColorVoteInfo info = coreMessage(dss::ReglerMode::Fixed, 80, 80, 4000, std::nullopt, 0, 300000, clockMs);
+    info.fixedHue = fixedHue;
+    info.fixedFromHue = fixedFromHue;
+    info.fixedElapsedMs = fixedElapsedMs;
+    return info;
+}
+
 // C++: ReglerState::setFromCore; Seite: dssRegler.setFromCore mit der geschriebenen Nachricht
 Step fromCore(qint64 at, const dss::ColorVoteInfo &info)
 {
@@ -120,6 +130,25 @@ QList<Step> scenario()
         {21000, {}, {}},
         {22000, {}, {}},
         {30000, {}, {}},
+        // P17b-1: Modus «Fest»: Übergang über den Rand, danach still; neuer Farbton; ganze Nachricht
+        {31000, QStringLiteral("setMode('fixed')"), [](ReglerState &r) { r.setMode(ReglerMode::Fixed); }},
+        {31000, QStringLiteral("setFixed(10.5, 340, 500)"), [](ReglerState &r) { r.setFixed(10.5, 340, 500); }},
+        {31000, {}, {}},
+        {32000, {}, {}},
+        {33333, {}, {}},
+        {40000, {}, {}},
+        {40000, QStringLiteral("setFixed(200, 200, 0)"), [](ReglerState &r) { r.setFixed(200, 200, 0); }},
+        {40000, {}, {}},
+        fromCore(41000, fixedMessage(359.5, 120.5, 3000, 9000)),
+        {41000, {}, {}},
+        {41500, {}, {}},
+        {42000, {}, {}},
+        {50000, {}, {}},
+        // zurück auf Kanalpunkte: wieder die Stimme (80)
+        fromCore(51000, coreMessage(ReglerMode::Points, 80, 359.5, 0, std::nullopt, 0, 300000, 9000)),
+        {51000, {}, {}},
+        {53000, {}, {}},
+        {56000, {}, {}},
     };
 }
 
@@ -175,6 +204,7 @@ private slots:
     void orbit();
     void pointsMode();
     void autoMode();
+    void fixedMode();
     void orbitFollowsCoreClock();
     void fromCore();
     void javaScriptMatches();
@@ -315,6 +345,40 @@ void TestRegler::autoMode()
     r.setMode(dss::ReglerMode::Points);
     QCOMPARE(*r.hue(now), 100.0);
     QVERIFY(!r.running(now));
+}
+
+// P17b-1: Modus «Fest»: hue = stepHue = fester Farbton, Übergang 4 s dorthin auf dem kürzesten Weg,
+// danach läuft nichts; die Stimme zählt nicht
+void TestRegler::fixedMode()
+{
+    qint64 now = 0;
+    dss::ReglerState r;
+    r.setClock([&now] { return now; });
+    r.setVote(100.0, 100, 0);
+    r.setMode(dss::ReglerMode::Fixed);
+    QCOMPARE(r.mode(), dss::ReglerMode::Fixed);
+    // ohne setFixed: Standard 195, still
+    QCOMPARE(*r.hue(now), dss::kColorAreaDefaultHue);
+    QVERIFY(!r.running(now));
+    // Übergang 350 → 10.5 über den Rand, beim Empfang 1 s alt; stepHue ohne Stufen
+    r.setFixed(10.5, 350, 1000);
+    QVERIFY(r.running(now));
+    QCOMPARE(*r.hue(now), dss::transitionHue(350, 10.5, 1000));
+    QCOMPARE(*r.stepHue(now), *r.hue(now));
+    now += 3000;
+    QVERIFY(!r.running(now));
+    QCOMPARE(*r.hue(now), 10.5);
+    QCOMPARE(*r.stepHue(now), 10.5);
+    now += 600000; // steht still
+    QCOMPARE(*r.hue(now), 10.5);
+    QVERIFY(!r.running(now));
+    // ganze Nachricht
+    r.setFromCore(fixedMessage(359.5, 359.5, 0, 0));
+    QCOMPARE(*r.hue(now), 359.5);
+    QVERIFY(!r.running(now));
+    // zurück auf Kanalpunkte: wieder die Stimme aus der Nachricht
+    r.setMode(dss::ReglerMode::Points);
+    QCOMPARE(*r.hue(now), 80.0);
 }
 
 void TestRegler::orbitFollowsCoreClock()

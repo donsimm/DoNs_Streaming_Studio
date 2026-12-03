@@ -41,6 +41,10 @@ QString backgroundNowText(const BackgroundProperties &background,
                                      vote->anchorElapsedMs + std::max<qint64>(voteAgeMs, 0), vote->cycleMs);
         return QStringLiteral("Automatisch, %1 °").arg(int(std::lround(hue)) % 360);
     }
+    if (vote->mode == ReglerMode::Fixed) { // P17b-1: Ziel des festen Farbtons
+        const double hue = vote->fixedHue.value_or(kColorAreaDefaultHue);
+        return QStringLiteral("Fest, %1, %2 °").arg(nearestVoteColorName(hue)).arg(int(std::lround(hue)) % 360);
+    }
     if (!vote->hue)
         return QStringLiteral("noch keine Stimme");
     const int degrees = int(std::lround(*vote->hue)) % 360;
@@ -85,7 +89,7 @@ int shownReglerCycle(const std::optional<SettingsInfo> &settings)
 
 QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connected)
 {
-    if (!connected || !vote || vote->mode != ReglerMode::Auto)
+    if (!connected || !vote || vote->mode == ReglerMode::Points) // P17b-1: auch bei «Fest»
         return {};
     const bool foreign = std::any_of(vote->rewards.cbegin(), vote->rewards.cend(), [](const ColorRewardInfo &r) {
         return r.state == QLatin1String(kRewardForeign);

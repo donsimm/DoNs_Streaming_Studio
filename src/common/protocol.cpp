@@ -1268,6 +1268,7 @@ QJsonObject settingsMessage(const SettingsInfo &info)
     // P17 B
     o.insert(QStringLiteral("color_mode"), reglerModeKey(info.settings.colorMode));
     o.insert(QStringLiteral("color_cycle_min"), info.settings.colorCycleMinutes);
+    o.insert(QStringLiteral("color_fixed_hue"), info.settings.colorFixedHue); // P17b-1
     return o;
 }
 
@@ -1309,6 +1310,15 @@ bool parseSettings(const QJsonObject &message, SettingsInfo *info, QString *erro
             return false;
         }
         i.settings.colorMode = *m;
+        // P17b-1
+        std::optional<double> fixedHue;
+        if (!optionalNumber(message, QStringLiteral("color_fixed_hue"), &fixedHue, error))
+            return false;
+        if (!fixedHue || !validateReglerFixedHue(*fixedHue).isEmpty()) {
+            *error = QStringLiteral("color_fixed_hue fehlt oder nicht im Bereich 0 bis 359,5 in Schritten von 0,5");
+            return false;
+        }
+        i.settings.colorFixedHue = *fixedHue;
     }
     // P16 A
     constexpr int quotaMax = std::numeric_limits<int>::max();
@@ -1414,6 +1424,8 @@ QJsonObject settingsUpdateMessage(const SettingsUpdate &update)
         o.insert(QStringLiteral("color_mode"), reglerModeKey(*update.colorMode));
     if (update.colorCycleMinutes)
         o.insert(QStringLiteral("color_cycle_min"), *update.colorCycleMinutes);
+    if (update.colorFixedHue) // P17b-1
+        o.insert(QStringLiteral("color_fixed_hue"), *update.colorFixedHue);
     if (!update.audioRoutes.isEmpty()) {
         QJsonObject routes;
         for (auto it = update.audioRoutes.constBegin(); it != update.audioRoutes.constEnd(); ++it) {
@@ -1555,7 +1567,8 @@ bool parseSettingsUpdate(const QJsonObject &message, SettingsUpdate *update, QSt
             return false;
         *target = value;
     }
-    // P17 B: Modus streng ("points", "auto"); Bereich der Runde prüft der Kern (validateColorCycle)
+    // P17 B: Modus streng ("points", "auto", ab 25 "fixed"); Bereich der Runde und des festen
+    // Farbtons prüft der Kern (validateColorCycle, validateReglerFixedHue)
     if (message.contains(QStringLiteral("color_mode"))) {
         QString mode;
         if (!requireString(message, QStringLiteral("color_mode"), &mode, error))
@@ -1572,6 +1585,14 @@ bool parseSettingsUpdate(const QJsonObject &message, SettingsUpdate *update, QSt
                              std::numeric_limits<int>::max(), &minutes, error))
             return false;
         u.colorCycleMinutes = minutes;
+    }
+    if (message.contains(QStringLiteral("color_fixed_hue"))) { // P17b-1
+        const QJsonValue v = message.value(QStringLiteral("color_fixed_hue"));
+        if (!v.isDouble() || !std::isfinite(v.toDouble())) {
+            *error = QStringLiteral("Feld color_fixed_hue ist keine Zahl");
+            return false;
+        }
+        u.colorFixedHue = v.toDouble();
     }
     // P12b b3: je Zweck ein Objekt mit output und/oder offset_ms (mindestens eines)
     if (message.contains(QStringLiteral("audio_routes"))) {
@@ -1608,7 +1629,7 @@ bool parseSettingsUpdate(const QJsonObject &message, SettingsUpdate *update, QSt
         && u.audioRoutes.isEmpty() && !u.twitchEnabled && !u.twitchClientId && !u.twitchClientSecret
         && !u.cameraEnabled && !u.cameraHost && !u.cameraPort && !u.youtubeEnabled && !u.youtubeClientId
         && !u.youtubeClientSecret && !u.youtubeQuota && !u.colorVoteCost && !u.colorVoteHalfLifeMinutes
-        && !u.colorMode && !u.colorCycleMinutes) {
+        && !u.colorMode && !u.colorCycleMinutes && !u.colorFixedHue) {
         *error = QStringLiteral("update_settings ohne Wert");
         return false;
     }
@@ -2852,6 +2873,13 @@ QJsonObject colorVoteMessage(const ColorVoteInfo &info)
                                                            : QJsonValue(QJsonValue::Null));
     o.insert(QStringLiteral("clock_ms"), double(info.clockMs));
     o.insert(QStringLiteral("rewards_paused"), info.rewardsPaused);
+    // P17b-1
+    const bool fixedMode = info.mode == ReglerMode::Fixed && info.fixedHue;
+    o.insert(QStringLiteral("fixed_hue"), fixedMode ? QJsonValue(*info.fixedHue) : QJsonValue(QJsonValue::Null));
+    o.insert(QStringLiteral("fixed_from_hue"), fixedMode ? QJsonValue(info.fixedFromHue.value_or(*info.fixedHue))
+                                                         : QJsonValue(QJsonValue::Null));
+    o.insert(QStringLiteral("fixed_elapsed_ms"), fixedMode ? QJsonValue(double(info.fixedElapsedMs))
+                                                           : QJsonValue(QJsonValue::Null));
     return o;
 }
 
@@ -2921,7 +2949,24 @@ bool parseColorVoteMessage(const QJsonObject &message, ColorVoteInfo *info, QStr
         if (!requireInt(message, QStringLiteral("anchor_elapsed_ms"), 0, maxMs, &i.anchorElapsedMs, error))
             return false;
     } else if (i.anchorHue || !anchorElapsed.isNull()) {
-        *error = QStringLiteral("anchor_hue und anchor_elapsed_ms müssen bei points null sein");
+        *error = QStringLiteral("anchor_hue und anchor_elapsed_ms müssen ausser bei auto null sein");
+        return false;
+    }
+    // P17b-1: bei fixed fixed_hue, fixed_from_hue (0 bis unter 360) und fixed_elapsed_ms Pflicht,
+    // sonst null
+    if (!optionalNumber(message, QStringLiteral("fixed_hue"), &i.fixedHue, error)
+        || !optionalNumber(message, QStringLiteral("fixed_from_hue"), &i.fixedFromHue, error))
+        return false;
+    const QJsonValue fixedElapsed = message.value(QStringLiteral("fixed_elapsed_ms"));
+    if (i.mode == ReglerMode::Fixed) {
+        if (!i.fixedHue || *i.fixedHue >= 360 || !i.fixedFromHue || *i.fixedFromHue >= 360) {
+            *error = QStringLiteral("fixed_hue oder fixed_from_hue fehlt oder nicht im Bereich 0 bis unter 360");
+            return false;
+        }
+        if (!requireInt(message, QStringLiteral("fixed_elapsed_ms"), 0, maxMs, &i.fixedElapsedMs, error))
+            return false;
+    } else if (i.fixedHue || i.fixedFromHue || !fixedElapsed.isNull()) {
+        *error = QStringLiteral("fixed_hue, fixed_from_hue und fixed_elapsed_ms müssen ausser bei fixed null sein");
         return false;
     }
     *info = i;

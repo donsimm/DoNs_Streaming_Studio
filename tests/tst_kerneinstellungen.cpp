@@ -611,7 +611,7 @@ private slots:
         QVERIFY2(parseCoreSettings(serializeCoreSettings(written), defaults, &s, &error), qPrintable(error));
         QCOMPARE(s, written);
         for (const auto &[text, message] :
-             {std::pair{QByteArray("[farbwahl]\nmodus=auto\n"), QStringLiteral("kanalpunkte oder automatisch")},
+             {std::pair{QByteArray("[farbwahl]\nmodus=auto\n"), QStringLiteral("kanalpunkte, automatisch oder fest")},
               std::pair{QByteArray("[farbwahl]\nrunde_min=0\n"), QStringLiteral("erlaubt sind 1 bis 10 min")},
               std::pair{QByteArray("[farbwahl]\nrunde_min=11\n"), QStringLiteral("erlaubt sind 1 bis 10 min")},
               std::pair{QByteArray("[farbwahl]\nrunde_min=kurz\n"), QStringLiteral("keine ganze Zahl")}}) {
@@ -646,6 +646,70 @@ private slots:
         QVERIFY(!store.change(wrong, &error));
         QVERIFY2(error.contains(QStringLiteral("Runde des Durchlaufs 11 min ungültig")), qPrintable(error));
         QCOMPARE(store.settings().colorCycleMinutes, 3);
+    }
+
+    // P17b-1: [farbwahl] modus=fest und farbton (0 bis 359,5 in Schritten von 0,5). Ohne Angabe: 195.
+    void parseColorFixed()
+    {
+        const CoreSettings defaults{8081, QString()};
+        CoreSettings s;
+        QString error;
+        QVERIFY(parseCoreSettings("[farbwahl]\nkosten=250\n", defaults, &s, &error));
+        QCOMPARE(s.colorFixedHue, 195.0);
+        QVERIFY2(parseCoreSettings("[farbwahl]\nmodus=fest\nfarbton=12.5\n", defaults, &s, &error), qPrintable(error));
+        QCOMPARE(s.colorMode, ReglerMode::Fixed);
+        QCOMPARE(s.colorFixedHue, 12.5);
+        QVERIFY2(parseCoreSettings("[farbwahl]\nfarbton=0\n", defaults, &s, &error), qPrintable(error));
+        QCOMPARE(s.colorFixedHue, 0.0);
+        QVERIFY2(parseCoreSettings("[farbwahl]\nfarbton=359.5\n", defaults, &s, &error), qPrintable(error));
+        QCOMPARE(s.colorFixedHue, 359.5);
+        CoreSettings written{8090, QString()};
+        QVERIFY(serializeCoreSettings(written).contains("modus=kanalpunkte\nrunde_min=5\nfarbton=195\n"));
+        QVERIFY(serializeCoreSettings(written).contains("# farbton (0 bis 359.5 in Schritten von 0.5)"));
+        written.colorMode = ReglerMode::Fixed;
+        written.colorFixedHue = 287.5;
+        QVERIFY(serializeCoreSettings(written).contains("modus=fest\nrunde_min=5\nfarbton=287.5\n"));
+        QVERIFY2(parseCoreSettings(serializeCoreSettings(written), defaults, &s, &error), qPrintable(error));
+        QCOMPARE(s, written);
+        for (const auto &[text, message] :
+             {std::pair{QByteArray("[farbwahl]\nmodus=fixed\n"), QStringLiteral("kanalpunkte, automatisch oder fest")},
+              std::pair{QByteArray("[farbwahl]\nfarbton=360\n"), QStringLiteral("Fester Farbton 360 Grad ungültig")},
+              std::pair{QByteArray("[farbwahl]\nfarbton=-0.5\n"), QStringLiteral("erlaubt sind 0 bis 359,5 Grad")},
+              std::pair{QByteArray("[farbwahl]\nfarbton=12.25\n"), QStringLiteral("in Schritten von 0,5")},
+              std::pair{QByteArray("[farbwahl]\nfarbton=nan\n"), QStringLiteral("Farbton")},
+              std::pair{QByteArray("[farbwahl]\nfarbton=12,5\n"), QStringLiteral("keine Zahl")},
+              std::pair{QByteArray("[farbwahl]\nfarbton=rot\n"), QStringLiteral("keine Zahl")}}) {
+            QVERIFY2(!parseCoreSettings(text, defaults, &s, &error), text.constData());
+            QVERIFY2(error.contains(message), qPrintable(error));
+        }
+    }
+
+    void changeColorFixed()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("kern.ini"));
+        int calls = 0;
+        CoreSettingsStore store(path, {8081, QString()}, FakeDetector{QString(), QStringLiteral("keine Route"), &calls});
+        QStringList log;
+        QStringList warnings;
+        store.load(&log, &warnings);
+        QString error;
+        CoreSettingsChange change;
+        change.colorMode = ReglerMode::Fixed;
+        change.colorFixedHue = 42.5;
+        QVERIFY2(store.change(change, &error), qPrintable(error));
+        QVERIFY(readFile(path).contains("modus=fest\nrunde_min=5\nfarbton=42.5\n"));
+        CoreSettingsChange hue;
+        hue.colorFixedHue = 300;
+        QVERIFY(!hue.isEmpty());
+        QVERIFY2(store.change(hue, &error), qPrintable(error));
+        QCOMPARE(store.settings().colorMode, ReglerMode::Fixed); // Teiländerung
+        QCOMPARE(store.settings().colorFixedHue, 300.0);
+        CoreSettingsChange wrong;
+        wrong.colorFixedHue = 359.75;
+        QVERIFY(!store.change(wrong, &error));
+        QVERIFY2(error.contains(QStringLiteral("Fester Farbton 359.75 Grad ungültig")), qPrintable(error));
+        QCOMPARE(store.settings().colorFixedHue, 300.0);
     }
 
     // P12b b3: Abschnitt [ton-video]. Ohne Abschnitt: kein Ausgang, Versatz 0 (Dateien von vor P12b).
