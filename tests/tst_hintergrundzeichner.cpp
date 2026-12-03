@@ -176,6 +176,7 @@ private slots:
     void autoWrapsAtEdge();
     void frameTimerOnlyWhileRunning();
     void paintUsesCachedImage();
+    void paintScaledLayers();
     void setFilesLoadsOnlyValid();
     void renderTimeFullHd();
 
@@ -582,6 +583,60 @@ void TestBackgroundRenderer::paintUsesCachedImage()
     QCOMPARE(canvas, renderer.render(other, 120));
 }
 
+// P17 N2: Verkleinert (Leinwand des Editors) zeichnet paint die Schichten nur in Gerätepixeln. Das
+// Bild gleicht dem ganzen Bild verkleinert; Abweichungen nur an den harten Kanten der Testbilder
+// (Mischmodi auf verkleinerten Masken). Bei Massstab 1 bleibt es bitgleich (paintUsesCachedImage).
+void TestBackgroundRenderer::paintScaledLayers()
+{
+    BackgroundRenderer renderer;
+    withImages(&renderer);
+    dss::Source source = backgroundSource(150, 40, 300, false);
+    source.width = 1024;
+    source.height = 576;
+    const QImage full = renderer.render(source, 300);
+    QImage expected(256, 144, QImage::Format_ARGB32_Premultiplied);
+    expected.fill(Qt::transparent);
+    {
+        QPainter p(&expected);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(QRectF(0, 0, 256, 144), full);
+    }
+    QImage canvas(256, 144, QImage::Format_ARGB32_Premultiplied);
+    const auto paintScaled = [&] {
+        canvas.fill(Qt::transparent);
+        QPainter p(&canvas);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.scale(0.25, 0.25);
+        renderer.paint(&p, source);
+    };
+    const quint64 layers = renderer.layerRenders();
+    paintScaled();
+    QCOMPARE(renderer.layerRenders(), layers + 1);
+    paintScaled(); // aus dem Zwischenspeicher
+    QCOMPARE(renderer.layerRenders(), layers + 1);
+
+    double sum = 0;
+    int largest = 0;
+    int over16 = 0;
+    for (int y = 0; y < canvas.height(); ++y) {
+        for (int x = 0; x < canvas.width(); ++x) {
+            const QRgb a = canvas.pixel(x, y);
+            const QRgb b = expected.pixel(x, y);
+            const int d = std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                                    std::abs(qBlue(a) - qBlue(b)), std::abs(qAlpha(a) - qAlpha(b))});
+            sum += d;
+            largest = std::max(largest, d);
+            over16 += d > 16 ? 1 : 0;
+        }
+    }
+    const double mean = sum / (canvas.width() * canvas.height());
+    qInfo("verkleinert gegen ganzes Bild verkleinert: mittel %.3f, grösste %d, über 16: %d von %d Pixeln",
+          mean, largest, over16, canvas.width() * canvas.height());
+    // Gemessen 2026-12-03: mittel 0,082, grösste 2
+    QVERIFY(mean < 0.5);
+    QVERIFY(largest <= 8);
+}
+
 void TestBackgroundRenderer::setFilesLoadsOnlyValid()
 {
     QTemporaryDir dir;
@@ -663,6 +718,32 @@ void TestBackgroundRenderer::renderTimeFullHd()
         }
         qInfo("Durchlauf 1920 x 1080, Leiste %d px: %.1f ms je Bild, %llu Schichtbilder in %d Bildern",
               barHeight, double(timer.nsecsElapsed()) / kFrames / 1e6,
+              static_cast<unsigned long long>(renderer.layerRenders() - layersBefore), kFrames);
+    }
+
+    // P17 N2: wie in der Leinwand der Lastprobe (Runde 1 min, eine Stufe je 83 ms, Overlay
+    // 1920 x 1080 in 475 x 267, Leiste 12 px)
+    regler.setMode(dss::ReglerMode::Auto, 195, 0, 60000);
+    {
+        dss::Source source = backgroundSource(150, 40, 195, true);
+        source.background.hueMode = dss::HueMode::Vote;
+        source.width = 1920;
+        source.height = 1080;
+        QImage canvas(475, 267, QImage::Format_ARGB32_Premultiplied);
+        now = 0;
+        const quint64 layersBefore = renderer.layerRenders();
+        QElapsedTimer timer;
+        timer.start();
+        constexpr int kFrames = 3000 / BackgroundRenderer::kTransitionFrameMs;
+        for (int i = 0; i < kFrames; ++i) {
+            now = qint64(i) * BackgroundRenderer::kTransitionFrameMs;
+            QPainter p(&canvas);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            p.scale(267.0 / 1080, 267.0 / 1080);
+            renderer.paint(&p, source);
+        }
+        qInfo("Durchlauf Runde 1 min, Leinwand 475 x 267: %.2f ms je Bild, %llu Schichtbilder in %d Bildern",
+              double(timer.nsecsElapsed()) / kFrames / 1e6,
               static_cast<unsigned long long>(renderer.layerRenders() - layersBefore), kFrames);
     }
 }

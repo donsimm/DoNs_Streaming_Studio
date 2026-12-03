@@ -7,7 +7,9 @@
 #include <QDir>
 #include <QImageReader>
 #include <QLinearGradient>
+#include <QPaintDevice>
 #include <QPainter>
+#include <QTransform>
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +31,11 @@ QColor toQColor(const dss::Srgb &c)
 {
     return QColor::fromRgbF(float(std::clamp(c.r, 0.0, 1.0)), float(std::clamp(c.g, 0.0, 1.0)),
                             float(std::clamp(c.b, 0.0, 1.0)));
+}
+
+QSize boxSize(const dss::Source &source)
+{
+    return {std::max(source.width, 1), std::max(source.height, 1)};
 }
 
 // «cover»: kleinster Massstab, der den Kasten füllt, mittig (center / cover)
@@ -277,10 +284,10 @@ BackgroundRenderer::Entry &BackgroundRenderer::entry(const dss::Source &source) 
     return m_entries[source.id];
 }
 
-const BackgroundRenderer::Prepared &BackgroundRenderer::prepared(const dss::Source &source) const
+const BackgroundRenderer::Prepared &BackgroundRenderer::prepared(const dss::Source &source,
+                                                                 const QSize &size) const
 {
     Prepared &p = entry(source).prepared;
-    const QSize size(std::max(source.width, 1), std::max(source.height, 1));
     if (p.size == size && p.serial == m_serial)
         return p;
     p.size = size;
@@ -299,10 +306,11 @@ const BackgroundRenderer::Prepared &BackgroundRenderer::prepared(const dss::Sour
     return p;
 }
 
-// Ebenen 1 und 2: Grundfarbe, bild.jpg und die drei Farbschichten beim Farbton hue
-QImage BackgroundRenderer::renderLayers(const dss::Source &source, double hue) const
+// Ebenen 1 und 2: Grundfarbe, bild.jpg und die drei Farbschichten beim Farbton hue, in Grösse size
+// (Kasten oder verkleinert, P17 N2)
+QImage BackgroundRenderer::renderLayers(const dss::Source &source, double hue, const QSize &size) const
 {
-    const Prepared &p = prepared(source);
+    const Prepared &p = prepared(source, size);
     const dss::BackgroundProperties &bg = source.background;
     QImage image = p.ground.copy();
     drawLayer(&image, p.waves, dss::BackgroundLayer::Base, hue, bg, QPainter::CompositionMode_Overlay);
@@ -395,7 +403,7 @@ QImage BackgroundRenderer::render(const dss::Source &source, double hue) const
 
 QImage BackgroundRenderer::render(const dss::Source &source, double layerHue, double knobHue) const
 {
-    QImage image = renderLayers(source, layerHue);
+    QImage image = renderLayers(source, layerHue, boxSize(source));
     if (source.background.bar) {
         QPainter p(&image);
         paintBar(&p, image.size(), source.background.barHeight, knobHue);
@@ -406,12 +414,24 @@ QImage BackgroundRenderer::render(const dss::Source &source, double layerHue, do
 void BackgroundRenderer::paint(QPainter *painter, const dss::Source &source) const
 {
     const double hue = layerHue(source.background);
-    const QSize size(std::max(source.width, 1), std::max(source.height, 1));
+    const QSize size = boxSize(source);
+    // P17 N2: Schichten höchstens in Gerätepixeln. Die Leinwand des Editors zeigt das Overlay
+    // verkleinert (Lastprobe: 1920 x 1080 in 475 x 267); im Durchlauf mit Runde 1 min kommt alle
+    // 83 ms eine neue Stufe, in voller Grösse kostete jede rund 30 ms. Massstab auf 1/kLayerScaleSteps
+    // aufgerundet (beim Ziehen am Fenster nicht je Bild eine neue Grösse), nie über 1: bei Massstab 1
+    // gleiches Bild wie vorher.
+    const QTransform transform = painter->combinedTransform();
+    const double deviceScale = std::sqrt(std::abs(transform.determinant()))
+                               * (painter->device() ? painter->device()->devicePixelRatioF() : 1.0);
+    const double scale = std::min(1.0, std::ceil(deviceScale * kLayerScaleSteps) / kLayerScaleSteps);
+    const QSize pixels = scale >= 1 ? size
+                                    : QSize(std::max(1, int(std::ceil(size.width() * scale))),
+                                            std::max(1, int(std::ceil(size.height() * scale))));
     Drawn &d = entry(source).drawn;
-    if (d.image.isNull() || d.size != size || d.serial != m_serial
+    if (d.image.isNull() || d.size != pixels || d.serial != m_serial
         || d.background != source.background || d.hue != hue) {
-        d.image = renderLayers(source, hue);
-        d.size = size;
+        d.image = renderLayers(source, hue, pixels);
+        d.size = pixels;
         d.serial = m_serial;
         d.background = source.background;
         d.hue = hue;

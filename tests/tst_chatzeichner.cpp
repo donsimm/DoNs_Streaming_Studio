@@ -364,6 +364,21 @@ void TestChatRenderer::shadowBlur()
     edges.setPixel(39, 12, qRgba(255, 255, 255, 255));
     edges.setPixel(17, 29, qRgba(30, 30, 30, 30));
     QCOMPARE(dss::chatShadow(edges, 1.5, 0.55), denseShadow(edges, 1.5, 0.55));
+    // P17 N2: mehrere Abschnitte je Zeile (Rahmen wie der Grundschein der Farbfläche, Lücken knapp
+    // über und unter 2 · Radius + 1)
+    QImage frame(120, 80, QImage::Format_ARGB32_Premultiplied);
+    frame.fill(Qt::transparent);
+    {
+        QPainter p(&frame);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(Qt::white, 5));
+        p.drawRoundedRect(QRectF(10.5, 8.5, 95, 60), 9, 9);
+    }
+    frame.setPixel(30, 40, qRgba(255, 255, 255, 255)); // Lücke zum linken Rand des Rahmens
+    frame.setPixel(50, 40, qRgba(90, 90, 90, 90));
+    frame.setPixel(60, 40, qRgba(255, 255, 255, 255)); // Lücke 9 = 2 · 4 + 1 bei σ 1,2
+    QCOMPARE(dss::chatShadow(frame, 2.5, 0.6), denseShadow(frame, 2.5, 0.6));
+    QCOMPARE(dss::chatShadow(frame, 1.2, 0.6), denseShadow(frame, 1.2, 0.6));
     QImage empty(10, 10, QImage::Format_ARGB32_Premultiplied);
     empty.fill(Qt::transparent);
     QCOMPARE(dss::chatShadow(empty, 1.5, 0.55), empty);

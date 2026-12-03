@@ -3,17 +3,23 @@
 #include "backgroundcolors.h"
 #include "chatrenderer.h"
 
+#include <QPaintDevice>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRadialGradient>
+#include <QTransform>
 
 #include <algorithm>
+#include <cmath>
 
 // Quellen (ohne Netz gesammelt, Plan P17, Abschnitt «Quellen»):
 //   QRadialGradient (Mitte, Radius, Stopps): https://doc.qt.io/qt-6/qradialgradient.html
 //   QPainterPath::addRoundedRect, gerade-ungerade-Füllung: https://doc.qt.io/qt-6/qpainterpath.html
 //   QPainter::CompositionMode (SourceIn, DestinationOut): https://doc.qt.io/qt-6/qpainter.html#CompositionMode-enum
 //   Ecken eines Strichs wie im Canvas (lineJoin «miter»): https://doc.qt.io/qt-6/qt.html#PenJoinStyle-enum
+//   P17 N2, Umformung bis zum Gerät und Pixelverhältnis (ohne Netz, nicht neu gelesen):
+//   https://doc.qt.io/qt-6/qpainter.html#combinedTransform, https://doc.qt.io/qt-6/qtransform.html#determinant,
+//   https://doc.qt.io/qt-6/qpaintdevice.html#devicePixelRatioF
 
 namespace {
 
@@ -122,39 +128,107 @@ const QImage &ColorAreaRenderer::glowImage(const dss::Source &source,
     return glow.colored;
 }
 
+int ColorAreaRenderer::lightSpriteCenter(double radius)
+{
+    return int(std::ceil(radius)) + 1;
+}
+
+const QImage &ColorAreaRenderer::lightSprite(const QColor &color, double radius, int subX, int subY) const
+{
+    // Ein Lichtpunkt bei Deckkraft 1 als Bild (P17 N2): radialer Verlauf, Stopps 1 / 0,45 / 0 bei
+    // 0 / 0,4 / 1 (Plan 5.3). Je Punkt mit eigener Deckkraft als Verlauf gezeichnet kostete es auch
+    // verkleinert rund 2,5 ms je Rahmen und Bild (vermutlich je Deckkraft eine neue Farbtabelle des
+    // Verlaufs; nur gemessen, Quelltext von Qt nicht gelesen), so 0,4 ms. QPainter setzt Bilder ohne
+    // Umformung auf ganze Pixel (gemessen), darum je Bruchteil der Lage (kLightSub Stufen je Achse)
+    // ein eigenes Bild.
+    if (m_lightSpriteColor != color.rgba() || m_lightSpriteRadius != radius) {
+        for (QImage &sprite : m_lightSprites)
+            sprite = QImage();
+        m_lightSpriteColor = color.rgba();
+        m_lightSpriteRadius = radius;
+    }
+    QImage &sprite = m_lightSprites[size_t(subY * kLightSub + subX)];
+    if (sprite.isNull()) {
+        const int c = lightSpriteCenter(radius);
+        sprite = transparentImage(QSize(2 * c + 1, 2 * c + 1));
+        QPainter p(&sprite);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        const QPointF center(c + double(subX) / kLightSub, c + double(subY) / kLightSub);
+        QColor mid = color;
+        mid.setAlphaF(0.45f);
+        QColor end = color;
+        end.setAlphaF(0);
+        QRadialGradient gradient(center, radius);
+        gradient.setColorAt(0, color);
+        gradient.setColorAt(0.4, mid);
+        gradient.setColorAt(1, end);
+        p.setBrush(gradient);
+        p.drawEllipse(center, radius, radius);
+    }
+    return sprite;
+}
+
 void ColorAreaRenderer::drawLights(QPainter *painter, const dss::ColorAreaGeometry &g,
                                    const QPainterPath &opening, const QColor &color) const
 {
     const QList<dss::ColorAreaLight> lights = dss::colorAreaLights(g, m_regler->orbitPhase(m_regler->now()));
     if (lights.isEmpty())
         return;
-    const int m = dss::kColorAreaGlowMargin;
-    const QSize size(int(g.outer.width) + 2 * m, int(g.outer.height) + 2 * m);
-    if (m_lightLayer.size() != size)
-        m_lightLayer = QImage(size, QImage::Format_ARGB32_Premultiplied);
-    m_lightLayer.fill(Qt::transparent);
+    // Ebene nur im Bereich der Lichtpunkte und in Gerätepixeln (P17 N2): In der Leinwand des Editors
+    // (verkleinert) kostet sie so einen Bruchteil; bei Massstab 1 liegt sie im Raster des Overlays wie
+    // vorher. Vorher eine Ebene in Grösse des Kastens plus Rand je Bild (12,5 ms je Rahmen).
+    QRectF bounds;
+    for (const dss::ColorAreaLight &light : lights)
+        bounds |= QRectF(light.x - light.radius, light.y - light.radius, 2 * light.radius, 2 * light.radius);
+    const QTransform transform = painter->combinedTransform();
+    QPaintDevice *device = painter->device();
+    const QRect area = transform.mapRect(bounds).toAlignedRect() & QRect(0, 0, device->width(), device->height());
+    if (area.isEmpty())
+        return;
+    const qreal ratio = device->devicePixelRatioF();
+    const QSize pixels(int(std::ceil(area.width() * ratio)), int(std::ceil(area.height() * ratio)));
+    // Ebene wächst nur, genutzt wird die Ecke oben links in Grösse pixels
+    if (m_lightLayer.width() < pixels.width() || m_lightLayer.height() < pixels.height())
+        m_lightLayer = QImage(std::max(m_lightLayer.width(), pixels.width()),
+                              std::max(m_lightLayer.height(), pixels.height()), QImage::Format_ARGB32_Premultiplied);
+    // Massstab der Umformung (gleich in beiden Achsen: Leinwand, Drehung, Spiegeln)
+    const double scale = std::sqrt(std::abs(transform.determinant())) * ratio;
     {
         QPainter p(&m_lightLayer);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(QRect(QPoint(0, 0), pixels), Qt::transparent);
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        p.setClipRect(QRect(QPoint(0, 0), pixels));
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(Qt::NoPen);
-        p.translate(m, m);
-        QColor mid = color;
-        mid.setAlphaF(0.45f);
-        QColor end = color;
-        end.setAlphaF(0);
+        // Mitte jedes Lichtpunkts in Pixeln der Ebene, auf 1/kLightSub Pixel gerundet; der Punkt ist
+        // rund, Drehen und Spiegeln ändern ihn nicht
+        QTransform toLayer = transform;
+        toLayer *= QTransform::fromTranslate(-area.left(), -area.top());
+        toLayer *= QTransform::fromScale(ratio, ratio);
         for (const dss::ColorAreaLight &light : lights) {
-            const QPointF center(light.x, light.y);
-            QRadialGradient gradient(center, light.radius);
-            gradient.setColorAt(0, color);
-            gradient.setColorAt(0.4, mid);
-            gradient.setColorAt(1, end);
+            const double radius = light.radius * scale;
+            const QPointF center = toLayer.map(QPointF(light.x, light.y));
+            const int qx = int(std::lround(center.x() * kLightSub));
+            const int qy = int(std::lround(center.y() * kLightSub));
+            const int ix = int(std::floor(double(qx) / kLightSub));
+            const int iy = int(std::floor(double(qy) / kLightSub));
+            const int c = lightSpriteCenter(radius);
             p.setOpacity(light.opacity);
-            p.setBrush(gradient);
-            p.drawEllipse(center, light.radius, light.radius);
+            p.drawImage(QPoint(ix - c, iy - c),
+                        lightSprite(color, radius, qx - ix * kLightSub, qy - iy * kLightSub));
+        }
+        if (!opening.isEmpty()) {
+            p.setTransform(toLayer);
+            p.setOpacity(1);
+            p.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+            p.fillPath(opening, Qt::black);
         }
     }
-    clearOpening(&m_lightLayer, opening.translated(m, m));
-    painter->drawImage(QPointF(-m, -m), m_lightLayer);
+    painter->save();
+    painter->resetTransform();
+    painter->drawImage(QRectF(area), m_lightLayer, QRectF(QPointF(0, 0), QSizeF(pixels)));
+    painter->restore();
 }
 
 void ColorAreaRenderer::paint(QPainter *painter, const dss::Source &source) const

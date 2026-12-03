@@ -12,6 +12,8 @@
 #include <QTimer>
 #include <QUuid>
 
+#include <array>
+
 class QPainter;
 class QPainterPath;
 
@@ -23,7 +25,8 @@ class QPainterPath;
 //   2. Fläche oder Rahmen (Umriss aussen minus Öffnung, gerade-ungerade-Füllung) in der Farbe des
 //      Reglers (barColor(stepHue), ohne Stimme und Durchlauf 195°).
 //   3. Lichtlauf (nur mit Glow): Lichtpunkte aus dss::colorAreaLights mit radialem Verlauf in der
-//      aufgehellten Farbe (OKLCH L 0,90, C 0,10), in der Öffnung entfernt.
+//      aufgehellten Farbe (OKLCH L 0,90, C 0,10), in der Öffnung entfernt. Gezeichnet auf einer Ebene
+//      nur im Bereich der Lichtpunkte und in Gerätepixeln (P17 N2).
 // Der Glow reicht bis kColorAreaGlowMargin über den Kasten hinaus; SourceRenderer beschneidet diese
 // Art nicht am Kasten. Mit Glow meldet der Zeichner 30-mal je Sekunde changed(), ohne Glow nur bei
 // neuer Farbstufe. SourceRenderer ruft paint mit dem Maler in der Ecke des ungedrehten Kastens.
@@ -71,6 +74,11 @@ private:
 
     const QImage &glowImage(const dss::Source &source, const dss::ColorAreaGeometry &g,
                             const QColor &color) const;
+    // Lichtpunkt mit Radius in Gerätepixeln; Mitte bei (c + subX / kLightSub, c + subY / kLightSub)
+    // mit c = lightSpriteCenter(radius)
+    static constexpr int kLightSub = 4;
+    static int lightSpriteCenter(double radius);
+    const QImage &lightSprite(const QColor &color, double radius, int subX, int subY) const;
     void drawLights(QPainter *painter, const dss::ColorAreaGeometry &g, const QPainterPath &opening,
                     const QColor &color) const;
     void onTick();
@@ -79,7 +87,11 @@ private:
     dss::ReglerState *m_regler = &m_ownRegler;
 
     mutable QHash<QUuid, Glow> m_glows;
-    mutable QImage m_lightLayer; // Ebene des Lichtlaufs, je Bild wieder verwendet
+    mutable QImage m_lightLayer; // Ebene des Lichtlaufs in Gerätepixeln, je Bild wieder verwendet (wächst nur)
+    // ein Lichtpunkt je Bruchteil der Lage, neu bei anderer Farbe oder anderem Radius
+    mutable std::array<QImage, kLightSub * kLightSub> m_lightSprites;
+    mutable QRgb m_lightSpriteColor = 0;
+    mutable double m_lightSpriteRadius = 0;
     mutable QTimer m_timer;      // paint stellt ihn, solange Glow gezeichnet wird oder der Regler läuft
     mutable bool m_glowDrawn = false;
     mutable double m_drawnHue = -1;

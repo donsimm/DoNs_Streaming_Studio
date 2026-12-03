@@ -8,6 +8,7 @@
 #include "overlay.h"
 #include "sourcegeometry.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QImage>
 #include <QObject>
@@ -75,13 +76,16 @@ public:
     bool imagesLoaded() const; // alle Bilder des Overlays geladen (oder mit Fehler)
 
     // P16: Zeichner der Arten chat und background; die Spuren geben ihnen hier ihre Laufdaten.
-    // Ihr changed() geht als changed() weiter (P16 N2).
+    // Ihr changed() geht als changed() weiter (P16 N2), zusammen mit dem der Farbfläche höchstens
+    // einmal je kFrameGateMs (P17 N2): frei sofort, sonst am Ende des Abstands.
     ChatRenderer &chatRenderer() { return m_chat; }
     BackgroundRenderer &backgroundRenderer() { return m_background; }
     // P17 G2: Zeichner der Art color_area (Spur A)
     ColorAreaRenderer &colorAreaRenderer() { return m_colorArea; }
     // P17 G3: ein Stand des Reglers für alle Zeichner (Plan 3.4)
     dss::ReglerState &regler() { return m_regler; }
+
+    static constexpr int kFrameGateMs = 33; // höchstens 30 Bilder/s aus Chat, Hintergrund und Farbfläche
 
 signals:
     void changed();
@@ -112,6 +116,8 @@ private:
     void requestImage(const QString &reference);
     FontEntry *font(const QString &reference) const; // lädt beim ersten Mal
     void onTick();
+    void forwardChanged();
+    void emitGatedFrame();
     // steps: Ausrichtung eines Videos aus seinen Metadaten (P10a); Bilder sind beim Laden schon
     // ausgerichtet.
     void drawImage(QPainter *painter, const QImage &image, const dss::Source &source,
@@ -133,5 +139,7 @@ private:
     QTimer m_timer; // einmalig, für jeden Takt neu gestellt
     std::chrono::steady_clock::time_point m_tickStart;
     qint64 m_tick = 0;
+    QTimer m_frameGate;           // P17 N2: einmalig bis zum Ende des Abstands kFrameGateMs
+    QElapsedTimer m_sinceGated;   // seit dem letzten weitergeleiteten changed()
     QThreadPool m_loader; // Bilder laden; der Destruktor wartet auf ihn
 };

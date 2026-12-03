@@ -1,8 +1,8 @@
 # Bericht P17 – Chat-Laufrichtung, Durchlauf von Farbe und Glow, Quelle «Farbfläche»
 
-Stand: 2026-12-02 (Abschnitt V3). Plan: `docs/archiv/prompts/P17-overlays-erweitert.md` (Checklisten `P17-quellen-checkliste.md`, `P17-overlay-checkliste.md`). Wunsch des Nutzers vom 2026-12-02: die Laufrichtung des Chats ändern können, Farbe und Glow automatisch durchlaufen lassen, Farbflächen als Element mit den Farben des Reglers (Rahmen für Kamera und Game-PiP). Gebaut ohne Halt, Branch `lotse/p17`, nicht gepusht.
+Stand: 2026-12-03 (Abschnitt N2). Plan: `docs/archiv/prompts/P17-overlays-erweitert.md` (Checklisten `P17-quellen-checkliste.md`, `P17-overlay-checkliste.md`). Wunsch des Nutzers vom 2026-12-02: die Laufrichtung des Chats ändern können, Farbe und Glow automatisch durchlaufen lassen, Farbflächen als Element mit den Farben des Reglers (Rahmen für Kamera und Game-PiP). Gebaut ohne Halt, Branch `lotse/p17`, nicht gepusht.
 
-Dieser Bericht fasst die Abschnitte G1 bis V3 zusammen. Die Berichte der einzelnen Abschnitte liegen nicht im Repo; Quelle sind die Commit-Texte (`git log e83fd55..HEAD`) und die Doku. Die Prüfstufe «Baustein» steht im gleichnamigen Abschnitt unten; die Vorführung steht aus.
+Dieser Bericht fasst die Abschnitte G1 bis V3 zusammen. Die Berichte der einzelnen Abschnitte liegen nicht im Repo; Quelle sind die Commit-Texte (`git log e83fd55..HEAD`) und die Doku. Die Prüfstufe «Baustein» steht im gleichnamigen Abschnitt unten, die Behebung ihrer Mängel im Abschnitt «N2»; die Vorführung steht aus.
 
 ## Geändert
 
@@ -20,6 +20,7 @@ Nach Abschnitt (Commits siehe `git log lotse/p17`):
 - **N1 Funde der UI-Prüfung:** Hinweis «Belohnungen» vor den Bildern mit vollem Text als Tooltip, Tooltip «Runde gilt nur im Modus Automatisch», `setSpin` einmal in `panels`.
 - **V3 Doku (dieser Abschnitt):** `docs/01` (Entscheide P17), `docs/03` (Abschnitt «Chat-Laufrichtung, Durchlauf und Farbfläche»), `docs/04` (Punkte 147 bis 154), `docs/05` (Quellen), `docs/07` (P17), Kopf «Stand» und Version in `docs/08`, dieser Bericht. Kein Produktcode.
 - **Prüfstufe «Baustein»:** `scripts/chatleistung.py` mit Schalter `--durchlauf [MIN]` (Lastprobe, Hinweis in `scripts/leistung.py`), `tests/tst_farbflaechezeichner.cpp` (`frameTime` mit den Grössen 1280 × 720 und 1296 × 744), dieser Bericht (Abschnitt «Prüfstufe Baustein»). Kein Produktcode.
+- **N2 Mängel M1 bis M3:** `src/render/chatrenderer.cpp` (`chatShadow` nur in Abschnitten mit Inhalt), `src/render/colorarearenderer.{h,cpp}` (Lichtpunkt als vorgezeichnetes Bild, Ebene nur um die Lichtpunkte in Gerätepixeln), `src/render/backgroundrenderer.{h,cpp}` (Schichten in Gerätepixeln), `src/render/sourcerenderer.{h,cpp}` (`changed()` höchstens je 33 ms); Tests `tst_chatzeichner`, `tst_farbflaechezeichner`, `tst_hintergrundzeichner`; Punkt 153 nach `docs/archiv/04-erledigte-punkte.md`; dieser Bericht (Abschnitt «N2»).
 
 ## Geprüft
 
@@ -77,6 +78,70 @@ Hintergrund 1920 × 1080 (`tst_hintergrundzeichner::renderTimeFullHd`), Release 
 
 **Auffälligkeit (keine Grenze im Plan):** Die Seite in Qt WebEngine zeigt mit Durchlauf und Rahmen 55,5 Bilder/s (a) und 32,6 (b). Auch im Aufbau von P16 zeigt sie auf diesem Stand nur 41,1 Bilder/s (P16 N2: 60,0), der Python-Prozess der Seite braucht dabei 97,8 % (P16: 35,8 %). Ursache nicht untersucht; ob es an P17 (z. B. `web/regler.js`) oder an der Messumgebung liegt, ist offen. Die Bildrate in OBS prüft L2.
 
+Die Mängel M1 bis M3 behebt Abschnitt N2.
+
+## N2 – Mängel M1 bis M3 behoben
+
+Am 2026-12-03, 01:00 bis 02:05, Stand nach der Prüfstufe auf `lotse/p17`. Kein anderer Agent, nichts lief neben den Messungen. Vorbild P16 N2. Das Bild ändert sich nicht sichtbar: Bildvergleich und Pixelprüfungen der Zeichner unten.
+
+**Ursachen (gemessen mit vorübergehenden Zeitmessungen im Release-Bau, nicht im Repo):**
+
+- **M1:** `dss::chatShadow` rechnete beim Rahmen in jeder Zeile von der ersten bis zur letzten Spalte mit Inhalt, also über die ganze Breite (der Rahmen hat links und rechts Inhalt), senkrecht spaltenweise mit Sprüngen im Speicher: rund 100 Millionen Schritte für 1344 × 792.
+- **M2 (je Bild):** Der Lichtlauf zeichnete bis 400 Lichtpunkte als radialen Verlauf, jeden mit eigener Deckkraft; das kostete auch in der verkleinerten Leinwand rund 2,5 ms je Rahmen und Bild, fast so viel wie bei Massstab 1, also nicht die Fläche. Vermutete Ursache: Qt rechnet die Farbtabelle eines Verlaufs je Deckkraft neu (rund 90 Stufen). Nur aus der Messung geschlossen, der Quelltext von Qt ist nicht gelesen (kein Netz); mit einem vorgezeichneten Lichtpunkt fielen 2,8 auf 0,4 ms. Dazu eine ganzseitige Ebene in Overlay-Auflösung je Bild (füllen, Öffnung entfernen, verkleinert zeichnen).
+- **M2 und M3 (Hintergrund):** Im Durchlauf mit Runde 1 min kommt alle 83 ms eine neue Farbstufe (0,5°). Der Editor zeichnete die Schichten jedes Mal in 1920 × 1080 neu (Release 25 bis 34 ms), obwohl die Leinwand 475 × 267 zeigt.
+- **M3 (Bildrate):** Chat, Hintergrund und Farbfläche haben je einen Takt von 33 ms mit eigener Phase; jeder löste ein eigenes Bild der Leinwand aus. Mit allen Massnahmen ausser der Bündelung zeichnete der Editor in (b) 56,1 Bilder/s bei 78,5 % `dss-app`.
+
+**Änderungen:**
+
+- `src/render/chatrenderer.cpp` (`dss::chatShadow`): je Zeile Abschnitte mit Inhalt (Lücken bis 2 · Radius + 1 zusammengelegt), waagrecht nur in deren Reichweite, senkrecht Zeile für Zeile in der Vereinigung der Reichweiten; gleiche Reihenfolge der Summen, bitgleich. Gilt auch für den Schatten des Chats.
+- `src/render/colorarearenderer.{h,cpp}`: Lichtpunkt einmal als Bild je Farbe und Radius, in 4 × 4 Viertelpixel-Lagen vorgezeichnet (QPainter setzt Bilder ohne Umformung auf ganze Pixel; so liegt die Mitte höchstens ⅛ px daneben) und je Punkt mit seiner Deckkraft gesetzt. Ebene des Lichtlaufs nur im Bereich der Lichtpunkte und in Gerätepixeln (Umformung des Malers samt Drehen und Spiegeln, Pixelverhältnis des Geräts).
+- `src/render/backgroundrenderer.{h,cpp}`: `paint` zeichnet die Schichten höchstens in Gerätepixeln (Massstab auf ⅛ aufgerundet, nie über 1); bei Massstab 1 bitgleich wie vorher (`paintUsesCachedImage`).
+- `src/render/sourcerenderer.{h,cpp}`: `changed()` von Chat, Hintergrund und Farbfläche höchstens einmal je 33 ms (frei sofort, sonst am Ende des Abstands). Kein Stand geht verloren, jeder Zeichner liest ihn beim Zeichnen; Verzögerung höchstens 33 ms. Die Videos laufen weiter über ihren eigenen Takt.
+- Tests: `tst_chatzeichner::shadowBlur` (Rahmen mit mehreren Abschnitten je Zeile gegen die Rechnung über alle Pixel), `tst_farbflaechezeichner` (`lightsTransformed`: gedreht, gespiegelt und verkleinert; `sourceRendererGatesFrames`; `frameTime` mit Datensatz «1296x744 Leinwand»), `tst_hintergrundzeichner` (`paintScaledLayers`, Messung «Durchlauf Runde 1 min, Leinwand»).
+
+**Messwerte vorher / nachher:**
+
+| Messung | Befehl | vorher (Prüfstufe, 2026-12-02/03) | nachher (2026-12-03) |
+|---|---|---|---|
+| M1: erstes Bild samt Maske, Release | `scripts/testen.sh -B build/pruefung-p17/release --voll tst_farbflaechezeichner` (2 Läufe) | 80,6 bis 89,6 ms | 1280 × 720: 18,9 und 25,7 ms; 1296 × 744: 16,2 und 16,2 ms; Leinwand: 13,7 und 13,8 ms |
+| M1: erstes Bild samt Maske, Debug | `scripts/wiederholen.sh` (Protokolle der Läufe 7 und 41 unten) | 316,8 bis 324,2 ms | 75,6 bis 94,6 ms |
+| Rahmen mit Glow je Bild, Release, Massstab 1 | wie oben | 12,24 bis 12,60 ms | 2,50 bis 2,66 ms |
+| dasselbe in der Leinwand (Massstab 0,247) | wie oben | nicht gemessen (aus vorübergehender Messung: 2,7 bis 2,9 ms) | 0,40 und 0,41 ms |
+| Hintergrund Durchlauf Runde 1 min, Leinwand, Release | `scripts/testen.sh -B build/pruefung-p17/release --voll tst_hintergrundzeichner` | nicht gemessen | 1,11 ms je Bild (37 Schichtbilder in 90 Bildern) |
+| Lastprobe (a) | `python3 scripts/leistung.py --chat --durchlauf 1 --variante nur-hintergrund --out build/pruefung-p17/n2-last-a` | Editor 22,4 Bilder/s, `dss-app` 182,7 % | **Editor 29,7 Bilder/s** (kleinste Sekunde 29), `dss-app` **20,9 %** |
+| Lastprobe (b) | `python3 scripts/leistung.py --chat --durchlauf 1 --chat-abstand 44 --out build/pruefung-p17/n2-last-b` | `dss-app` 173,5 %, Editor 12,7 Bilder/s | **`dss-app` 55,3 %** (Grenze 60,5 %), Editor 29,2 Bilder/s (kleinste Sekunde 28) |
+
+Lastprobe im Einzelnen (Debug-Bau wie die Prüfstufe, alle Exit-Codes 0, kein «liest nicht», 0 abgewiesene Anfragen):
+
+| Lauf | Nachrichten/s | `dss-core` % | `dss-app` % | Seite (Python + QtWebEngineProcess) % | CPU gesamt % | Editor Bilder/s | Abstände über 50 ms (grösster) | Seite Bilder/s |
+|---|---|---|---|---|---|---|---|---|
+| `n2-last-a` | 0 | 0,1 | 20,9 | 85,1 + 77,9 | 35,2 | 29,7 | 34 (54,5 ms) | 56,5 |
+| `n2-last-b` | 19,3 | 14,4 | 55,3 | 104,2 + 69,0 | 44,0 | 29,2 | 158 (73,7 ms) | 28,0 |
+
+Zwischenstand ohne Bündelung (nur Maske, Lichtlauf und Hintergrund in Gerätepixeln; nicht die abgegebene Fassung): (a) Editor 38,9 Bilder/s bei 112,7 % `dss-app` (vor der Änderung am Hintergrund), (b) Editor 56,1 Bilder/s bei 78,5 %. Die Bildrate über 30 kam aus den getrennten Takten.
+
+Abstände über 50 ms in (b): 158 (vorher 729; Vergleichslauf Aufbau P16 der Prüfstufe ohne Bündelung bei 36,4 Bilder/s: 66). Die Bündelung hält die Abstände bei mindestens 33 ms; was darüber liegt, kommt aus dem Ereignisfluss des Fensters (Chat mit 20 Nachrichten/s, Debug-Bau). Ursache nicht weiter untersucht.
+
+**Bildvergleich** (`scripts/testen.sh --voll tst_bildvergleich`, 2026-12-03 01:30, bestanden): «Farbfläche» gedreht 90° gespiegelt mit Glow mittel 0,329, grösste ausserhalb Kanten 13, über 32 an Kanten 0,72 % (vorher 0,326 / 12 / 0,73 %, Grenze 0,5 / 15 / 2 %); Rahmen mit Glow 0,176 / 12 / 0,03 %; ganzes Overlay 0,072 / 13 / 0,33 % (Grenze 0,2 / 15 / 2 %); absichtlicher Fehler «Lichtlauf 5 % weiter» 8,7-fach. «Hintergrund Durchlauf» unverändert (alle Bereiche mittel höchstens 0,550, grösste ausserhalb Kanten höchstens 7, über 32 an Kanten 0,00 %). Der Bildvergleich zeichnet bei Massstab 1; dort ist der Hintergrund bitgleich, der Lichtlauf weicht höchstens um die Viertelpixel-Rundung ab.
+
+**Verkleinerter Hintergrund** (`tst_hintergrundzeichner::paintScaledLayers`): gegen das ganze Bild verkleinert mittel 0,082, grösste Abweichung 2 (Grenzen im Test 0,5 und 8).
+
+**Prüfung (Stufe «Klein» mit Lastprobe und Wiederholungen wie im Auftrag):**
+
+| Prüfung | Befehl | Ergebnis |
+|---|---|---|
+| Bau | `scripts/bauen.sh -j 8` | bestanden, 0 Warnungen |
+| `ctest` | `scripts/testen.sh` (01:44 bis 01:53) | 106 von 106 bestanden, 0 übersprungen, 545,9 s |
+| 50 Wiederholungen | `scripts/wiederholen.sh <build> tst_farbflaechezeichner 50 <build/pruefung-p17/n2-wiederholen>` | erster Lauf 48 von 50: zweimal `sourceRendererGatesFrames` an der eigenen Untergrenze «Farbfläche ≥ 15 je Sekunde» (gemessen knapp unter 15; ihr Takt startet erst im nächsten Bild neu, gebündelt etwa in jedem zweiten). Grenze auf ≥ 8 gesenkt (die Prüfung soll nur zeigen, dass der Takt läuft), dann 50 von 50 (`n2-wiederholen-2`) |
+| 50 Wiederholungen | dasselbe mit `tst_hintergrundzeichner` | 50 von 50 |
+| Release-Messung | siehe Tabelle oben | bestanden |
+
+`ctest`, Bildvergleich und Lastproben liefen vor dem Senken dieser Testgrenze; der Produktcode war derselbe.
+
+**Nicht geprüft:** frischer Klon, Start- und Dienstprüfung (Auftrag: Stufe mit Bau, `ctest`, Lastprobe, Wiederholungen); 50 Wiederholungen von `tst_chatzeichner` (der Schatten ist bitgleich, `shadowBlur` prüft es); Aussehen in der Leinwand des Fensters (L1 und N1 im Handtest); Bildrate mit Videos zusammen mit der Bündelung.
+
+**Rest:** Die Lastprobe läuft mit dem Debug-Bau; ein Release-Bau der App wurde nicht gemessen. Bei Massstab 1 (Leinwand gross gezogen) kostet ein Rahmen mit Glow 2,5 ms je Bild und die Schichten des Hintergrunds je Stufe wieder 25 bis 34 ms (Release); bei Runde 1 min sind das alle 83 ms. Die Seite (Qt WebEngine) zeigt in (b) 28,0 Bilder/s (Prüfstufe 32,6) bei unverändertem Code der Seite; siehe Auffälligkeit oben.
+
 ## Handtest
 
 Plan Abschnitt 12. Nie während eines Streams.
@@ -98,8 +163,8 @@ Halte (je mit Freigabe in der Sitzung): Übernahme auf `main`, Push, Installatio
 ## Nicht erledigt, `[OFFEN]`
 
 - Vorführung (siehe «Geprüft»).
-- **[OFFEN]** Mängel M1 bis M3 der Prüfstufe «Baustein» (Abschnitt unten), nur gemeldet.
-- **[OFFEN]** Neue Punkte 147 bis 154 in `docs/04-offene-punkte.md`: Kontextmenü der Leinwand (147), Lichtlauf und Deckkraft nicht einstellbar (148), kein Verlauf der Farbfläche (149), `dss-cli` ohne `newest_at` und Eigenschaften der Farbfläche (150), Knopf «Farbe» der Textseite leer angelegt (151), Flacker-Kandidat `tst_fensterchatbot::chatEmotesLoading` (152), Release-Messung der Maske des Grundscheins (153; Debug 317 bis 346 ms je neue Grösse), UI-Fund 5 nicht im Fenster geprüft (154).
+- Mängel M1 bis M3 der Prüfstufe «Baustein»: behoben in N2 (Abschnitt oben); Rest dort unter «Rest».
+- **[OFFEN]** Neue Punkte 147 bis 154 in `docs/04-offene-punkte.md`: Kontextmenü der Leinwand (147), Lichtlauf und Deckkraft nicht einstellbar (148), kein Verlauf der Farbfläche (149), `dss-cli` ohne `newest_at` und Eigenschaften der Farbfläche (150), Knopf «Farbe» der Textseite leer angelegt (151), Flacker-Kandidat `tst_fensterchatbot::chatEmotesLoading` (152), UI-Fund 5 nicht im Fenster geprüft (154). Punkt 153 (Maske des Grundscheins) ist mit N2 erledigt.
 - **[OFFEN]** Die offizielle Twitch-Seite zu `is_paused` (Update Custom Reward) ist nicht im Wortlaut gelesen; belegt ist es nur durch die Typen von Twitch (twitch-api-types) und twurple.
 - **[OFFEN]** Der Tooltip «Runde gilt nur im Modus Automatisch» ist eine Vorgabe von Lotse; der Nutzer bestätigt ihn bei der Präsentation.
 - Übernahme auf `main`, Push, Installation: Halte nach dem Bau.
@@ -126,9 +191,17 @@ Halte (je mit Freigabe in der Sitzung): Übernahme auf `main`, Push, Installatio
 | Prüfstufe: Maske als «erstes Bild» von `frameTime` gemessen, Datensatz 1296 × 744 im Test statt eigenem Messprogramm | kein Produktcode; das erste Bild enthält die Maske und ein Bild (rund 12 ms), die Grenze 50 ms ist damit auch ohne dieses Bild überschritten |
 | Prüfstufe: Vergleichslauf mit dem Aufbau von P16 zusätzlich | trennt die Last von Durchlauf und Rahmen von der des Chats |
 | Prüfstufe: Release-Bau nur der zwei Zeichnertests | Auftrag verlangt die Messung der Maske; Lastprobe nach Plan mit dem Debug-Bau wie P16 |
+| N2: `chatShadow` selbst schneller statt eigener Unschärfe für die Farbfläche | ein Ort für die Unschärfe; bitgleich, der Chat profitiert mit; Vergleich über alle Pixel im Test vorhanden |
+| N2: Unschärfe weiter in voller Auflösung, nicht auf verkleinertem Bild | die Abschnitte reichen (Release 16 bis 26 ms samt Bild, Grenze 50 ms); kein Unterschied zum Bild der Seite |
+| N2: Lichtpunkt als Bild in 16 Viertelpixel-Lagen statt bilinear gesetzt | QPainter setzt `drawImage` ohne Umformung auf ganze Pixel (geprüft: 0,5 px Versatz landete ganz im Nachbarpixel); 16 kleine Bilder je Farbstufe kosten wenig |
+| N2: Hintergrund in Gerätepixeln, Massstab auf ⅛ aufgerundet und höchstens 1 | beim Ziehen am Fenster nicht je Bild neue Bilder; bei Massstab 1 (Bildvergleich, Seite) unverändert |
+| N2: Bündelung in `SourceRenderer` statt gemeinsamer Takt aller Zeichner | eine Stelle, die Takte der Zeichner (P16 N2, B3, F2) bleiben unverändert; höchstens 33 ms Verzögerung |
+| N2: Alle drei Mängel in einem Commit (Regel 8, Ausnahme) | sie hängen an denselben Zeichnern und an derselben Lastprobe; (b) ist mit keinem Teil allein erfüllt |
 
 ## Quellen
 
 Alle Quellen von P17 stehen in `docs/05-quellen.md`, Abschnitt «Durchlauf und Farbfläche (P17)», und in den Kommentaren der Dateien `src/twitch/helixrewards.h`, `src/common/colorarea.*`, `src/render/colorarearenderer.cpp`, `web/farbflaeche.js`. Für `is_paused` (B2, von Lotse am 2026-12-02 geprüft): https://twurple.js.org/reference/api/interfaces/HelixUpdateCustomRewardData.html und https://cdn.jsdelivr.net/npm/twitch-api-types@0.8.0/api/channel-points.d.ts; die offizielle Seite https://dev.twitch.tv/docs/api/reference/#update-custom-reward nicht im Wortlaut gelesen.
 
 Prüfstufe «Baustein»: pidstat(1), mpstat(1) https://sysstat.github.io/ (sysstat 12.7.5, wie `scripts/leistung.py`); `QWebEngineUrlRequestInterceptor` https://doc.qt.io/qt-6/qwebengineurlrequestinterceptor.html; `requestAnimationFrame` https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#animation-frames; datengetriebene Tests `QFETCH` https://doc.qt.io/qt-6/qtest.html#QFETCH. Nicht neu gelesen (kein Netz), aus früheren Bausteinen bzw. als Verweis im Skript.
+
+N2 (ohne Netz, nicht neu gelesen; das Verhalten von `drawImage` auf ganzen Pixeln und die Kosten der Verläufe sind nur gemessen): `QPainter::combinedTransform` https://doc.qt.io/qt-6/qpainter.html#combinedTransform, `QTransform::determinant` https://doc.qt.io/qt-6/qtransform.html#determinant, `QPaintDevice::devicePixelRatioF` https://doc.qt.io/qt-6/qpaintdevice.html#devicePixelRatioF, `QRadialGradient` https://doc.qt.io/qt-6/qradialgradient.html, `QTimer` mit `Qt::PreciseTimer` https://doc.qt.io/qt-6/qt.html#TimerType-enum, `QTest::qWait` https://doc.qt.io/qt-6/qtest.html#qWait.

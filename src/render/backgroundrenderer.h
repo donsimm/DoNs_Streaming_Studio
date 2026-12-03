@@ -33,6 +33,8 @@ class CoreClient;
 // Zwischenspeicher, je Farbstufe (ReglerState::stepHue, im Durchlauf 0,5°); neu nur bei neuer Stufe
 // oder Änderung. Leiste und Regler (Ebene 3) zeichnet paint in jedem Bild direkt darüber, der
 // Regler stufenlos (ReglerState::hue). Takt nur, solange ein Übergang oder der Durchlauf läuft.
+// P17 N2: Zeigt der Maler verkleinert (Leinwand des Editors), liegen die Ebenen 1 und 2 nur in
+// Gerätepixeln im Zwischenspeicher (Massstab auf 1/kLayerScaleSteps aufgerundet, höchstens 1).
 // SourceRenderer ruft paint mit dem Maler in der Ecke des ungedrehten Kastens der Quelle.
 class BackgroundRenderer : public QObject
 {
@@ -91,6 +93,8 @@ public:
     // Lage des Reglerschattens auf 1/kShadowSubpixel px gerundet, damit er je Lage zwischengespeichert
     // werden kann (Abweichung höchstens 1/32 px)
     static constexpr int kShadowSubpixel = 16;
+    // P17 N2: Massstab der Schichten in paint (Gerätepixel) auf 1/kLayerScaleSteps aufgerundet
+    static constexpr int kLayerScaleSteps = 8;
 
 signals:
     // Das Bild hat sich geändert: neue Bilder, neue Stimme oder neuer Modus, während eines
@@ -100,7 +104,7 @@ signals:
 private:
     enum ImageIndex { kImage, kWaves, kGlow, kImageCount };
 
-    // Bilder in Grösse des Kastens (cover), je Quelle einmal je Grösse und Stand der Bilder
+    // Bilder in Grösse des Kastens oder verkleinert (cover), je Quelle einmal je Grösse und Stand der Bilder
     struct Prepared
     {
         QSize size;
@@ -112,7 +116,7 @@ private:
     // Schichten ohne Leiste und Regler, je Farbstufe
     struct Drawn
     {
-        QSize size;
+        QSize size; // Pixel des Bildes (Kasten oder verkleinert)
         quint64 serial = 0;
         dss::BackgroundProperties background;
         double hue = -1;
@@ -125,8 +129,8 @@ private:
     };
 
     Entry &entry(const dss::Source &source) const;
-    const Prepared &prepared(const dss::Source &source) const;
-    QImage renderLayers(const dss::Source &source, double hue) const;
+    const Prepared &prepared(const dss::Source &source, const QSize &size) const;
+    QImage renderLayers(const dss::Source &source, double hue, const QSize &size) const;
     void paintBar(QPainter *painter, const QSize &box, int barHeight, double hue) const;
     const QImage &knobShadow(int barHeight, int side, double radius, double sigma,
                              const QPointF &center) const;

@@ -92,7 +92,6 @@ Stand: 2026-12-02 (P17: neue Punkte 147 bis 154; davor P16: neue Punkte 139 bis 
 150. Aus P17 V2: `dss-cli` kann `chat.newest_at` und die Eigenschaften der Farbfläche (`shape`, `border`, `radius`, `glow`) nicht setzen (`update_source` hat in `src/cli/main.cpp` keinen Schalter dafür); `scripts/vorfuehrung.sh` schreibt sie darum vor dem Start des Kerns direkt in die Overlay-Dateien.
 151. Aus P17 (Übergabe nach N1): Der Knopf «Farbe» auf der Textseite (`src/app/docks.cpp:269`) wird leer angelegt, vermutlich dieselbe Schwäche wie M1 (der Knopf «Textfarbe» im Bereich «Chat» wuchs erst beim ersten Anzeigen, die Zeilen des Rasters sprangen um 1 px). Nicht untersucht.
 152. Aus P17 G2 und Lotse: `tst_fensterchatbot::chatEmotesLoading` scheiterte unter Last zweimal (Grenze 5 s, bei parallelem Lauf, danach grün); weiterer Flacker-Kandidat neben Punkt 138. Ursache nicht geklärt.
-153. Aus P17 F2: Die Maske des Grundscheins der Farbfläche kostet im Debug-Bau 317 bis 346 ms je neue Grösse, Form, Rand oder Radius (Editor). Eine Messung im Release-Bau steht aus; Lotse misst sie in der Prüfstufe «Baustein».
 154. Aus P17 N1: Nicht im Fenster geprüft (UI-Fund 5): Im Durchlauf werden «Runde» und «Farbe» zusammen eingefroren. Zu prüfen im Handtest. Ausserdem: `is_paused` (B2) ist gegen die Typen von Twitch und die Bibliothek twurple belegt (Quellen in `docs/05-quellen.md`); die offizielle Seite https://dev.twitch.tv/docs/api/reference/#update-custom-reward wurde nicht im Wortlaut gelesen.
 
 ## Machbarkeitstests

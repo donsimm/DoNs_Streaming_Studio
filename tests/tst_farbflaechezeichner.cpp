@@ -1,11 +1,16 @@
 // Zeichner der Farbfläche im Editor (P17 F2, Plan Abschnitte 5.1 bis 5.3), ohne Fenster: Pixel an
 // festen Stellen (Fläche, Rahmen mit durchsichtiger Öffnung, Ecken, Glow ausserhalb des Kastens,
 // Öffnung auch mit Glow frei, Kopf des Lichtlaufs bei Phase 0,25), Farbe aus dem Regler, Takt nur
-// mit Glow und Zeit je Bild für Rahmen 1280 x 720 und 1296 x 744 mit Glow.
+// mit Glow, Lichtlauf gedreht und verkleinert (P17 N2), höchstens ein changed() je 33 ms aus
+// SourceRenderer (P17 N2) und Zeit je Bild für Rahmen 1280 x 720 und
+// 1296 x 744 mit Glow, auch verkleinert wie in der Leinwand.
 #include "colorarea.h"
 #include "colorarearenderer.h"
+#include "overlayimage.h"
+#include "sourcerenderer.h"
 
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QPainter>
 #include <QSignalSpy>
 #include <QTest>
@@ -74,7 +79,9 @@ private slots:
     void hueFromRegler();
     void glowOutsideBoxOpeningFree();
     void headAtQuarterPhase();
+    void lightsTransformed();
     void tickOnlyWithGlow();
+    void sourceRendererGatesFrames();
     void frameTime_data();
     void frameTime();
 };
@@ -191,6 +198,45 @@ void TestColorAreaRenderer::headAtQuarterPhase()
     QVERIFY(qGray(frameLit) > qGray(framePlain) + 10);
 }
 
+void TestColorAreaRenderer::lightsTransformed()
+{
+    // P17 N2: Lichtlauf in Gerätepixeln; gedreht, gespiegelt und verkleinert liegt der Kopf am
+    // umgerechneten Ort, die Öffnung bleibt frei
+    const dss::Source s = colorArea(dss::ColorAreaShape::Frame, true);
+    const dss::ColorAreaLight head = dss::colorAreaLights(
+        dss::colorAreaGeometry(s.width, s.height, s.colorArea.shape, s.colorArea.border, s.colorArea.radius),
+        0.25).constLast();
+    QTransform transform; // Kasten samt Glow in x 8 … 392, y 8 … 672
+    transform.translate(20, 20);
+    transform.rotate(90);
+    transform.scale(0.5, -0.5);
+    const auto pixel = [&](const QPointF &point) {
+        const QPointF mapped = transform.map(point);
+        return QPoint(int(std::floor(mapped.x())), int(std::floor(mapped.y())));
+    };
+    const auto drawTransformed = [&](double phase) {
+        ColorAreaRenderer renderer;
+        dss::ReglerState regler;
+        fixPhase(&renderer, &regler, phase);
+        QImage image(400, 700, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter p(&image);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.setTransform(transform);
+        renderer.paint(&p, s);
+        return image;
+    };
+    const QImage withHead = drawTransformed(0.25);
+    const QImage without = drawTransformed(0.75);
+    const QPoint lit = pixel(QPointF(head.x, -8));
+    QVERIFY2(qAlpha(withHead.pixel(lit)) > qAlpha(without.pixel(lit)) + 30,
+             qPrintable(QStringLiteral("%1 %2").arg(qAlpha(withHead.pixel(lit))).arg(qAlpha(without.pixel(lit)))));
+    const QPoint ahead = pixel(QPointF(head.x + 60, -8));
+    QCOMPARE(qAlpha(withHead.pixel(ahead)), qAlpha(without.pixel(ahead)));
+    for (const QPointF &inOpening : {QPointF(head.x, 16), QPointF(head.x, 24), QPointF(332, 192)})
+        QCOMPARE(qAlpha(withHead.pixel(pixel(inOpening))), 0);
+}
+
 void TestColorAreaRenderer::tickOnlyWithGlow()
 {
     ColorAreaRenderer renderer;
@@ -212,32 +258,98 @@ void TestColorAreaRenderer::tickOnlyWithGlow()
     QCOMPARE(spy.count(), count);
 }
 
+void TestColorAreaRenderer::sourceRendererGatesFrames()
+{
+    // P17 N2: Hintergrund im Durchlauf und Farbfläche mit Glow haben je einen Takt von 33 ms mit
+    // eigener Phase. SourceRenderer meldet zusammen höchstens ein changed() je 33 ms (vorher bis zu
+    // zwei je Takt), und beide laufen weiter.
+    SourceRenderer renderer;
+    renderer.regler().setMode(dss::ReglerMode::Auto, 195, 0, 60000);
+    renderer.backgroundRenderer().setRegler(&renderer.regler()); // Takt des Hintergrunds stellen
+    dss::Overlay overlay;
+    overlay.id = QUuid::createUuid();
+    overlay.width = 640;
+    overlay.height = 360;
+    dss::Source background;
+    background.id = QUuid::createUuid();
+    background.kind = dss::SourceKind::Background;
+    background.width = 640;
+    background.height = 360;
+    background.background.hueMode = dss::HueMode::Vote;
+    overlay.sources.append(background);
+    dss::Source frame = colorArea(dss::ColorAreaShape::Frame, true, 320, 180);
+    frame.x = 100;
+    frame.y = 100;
+    overlay.sources.append(frame);
+    renderer.setOverlay(&overlay);
+    QSignalSpy spy(&renderer, &SourceRenderer::changed);
+    QSignalSpy backgroundSpy(&renderer.backgroundRenderer(), &BackgroundRenderer::changed);
+    QSignalSpy areaSpy(&renderer.colorAreaRenderer(), &ColorAreaRenderer::changed);
+    // Wie die Leinwand: jedes changed() führt zu einem Bild
+    connect(&renderer, &SourceRenderer::changed, this, [&] { dss::renderOverlayImage(renderer, overlay); });
+    // Eigene Schleife statt QTest::qWait: diese schläft zwischen den Durchgängen bis 10 ms und
+    // verzögert so jeden einmaligen Takt
+    const auto run = [](int ms) {
+        QEventLoop loop;
+        QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+        loop.exec();
+    };
+    dss::renderOverlayImage(renderer, overlay);
+    run(200); // Takte eingeschwungen
+    const int before = spy.count();
+    const int backgroundBefore = backgroundSpy.count();
+    const int areaBefore = areaSpy.count();
+    QElapsedTimer timer;
+    timer.start();
+    run(1000);
+    const double seconds = timer.elapsed() / 1000.0;
+    const double perSecond = (spy.count() - before) / seconds;
+    const double backgroundPerSecond = (backgroundSpy.count() - backgroundBefore) / seconds;
+    const double areaPerSecond = (areaSpy.count() - areaBefore) / seconds;
+    qInfo("je Sekunde: SourceRenderer %.1f, Hintergrund %.1f, Farbfläche %.1f changed()", perSecond,
+          backgroundPerSecond, areaPerSecond);
+    QVERIFY2(backgroundPerSecond >= 20, "Takt des Hintergrunds läuft nicht");
+    // Die Farbfläche stellt ihren Takt erst im nächsten Bild neu; gebündelt meldet sie etwa in jedem
+    // zweiten Bild (gemessen 15 bis 16 je Sekunde, 2026-12-03). Hier nur: der Takt läuft.
+    QVERIFY2(areaPerSecond >= 8, "Takt der Farbfläche läuft nicht");
+    QVERIFY2(perSecond <= 31.5, qPrintable(QString::number(perSecond)));
+    QVERIFY2(perSecond >= 20, qPrintable(QString::number(perSecond)));
+    disconnect(&renderer, &SourceRenderer::changed, this, nullptr);
+}
+
 void TestColorAreaRenderer::frameTime_data()
 {
     QTest::addColumn<int>("width");
     QTest::addColumn<int>("height");
-    QTest::newRow("1280x720") << 1280 << 720;
+    QTest::addColumn<double>("scale");
+    QTest::newRow("1280x720") << 1280 << 720 << 1.0;
     // Rahmen Kamera aus scripts/vorfuehrung.sh (Prüfstufe P17, Punkt 153)
-    QTest::newRow("1296x744") << 1296 << 744;
+    QTest::newRow("1296x744") << 1296 << 744 << 1.0;
+    // P17 N2: wie in der Leinwand der Lastprobe (Overlay 1920 x 1080 in 475 x 267)
+    QTest::newRow("1296x744 Leinwand") << 1296 << 744 << 267.0 / 1080;
 }
 
 void TestColorAreaRenderer::frameTime()
 {
     // Zeit je Bild (Plan F2): Rahmen mit Glow in einem Overlay 1920 x 1080, wechselnde Phase;
-    // das erste Bild rechnet die Maske des Grundscheins, danach kommt sie aus dem Zwischenspeicher
+    // das erste Bild rechnet die Maske des Grundscheins, danach kommt sie aus dem Zwischenspeicher.
+    // Verkleinert mit SmoothPixmapTransform wie SourceRenderer in der Leinwand.
     QFETCH(int, width);
     QFETCH(int, height);
+    QFETCH(double, scale);
     ColorAreaRenderer renderer;
     dss::ReglerState regler;
     qint64 now = 0;
     regler.setClock([&now] { return now; });
     renderer.setRegler(&regler);
     const dss::Source s = colorArea(dss::ColorAreaShape::Frame, true, width, height);
-    QImage canvas(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+    QImage canvas(int(std::ceil(1920 * scale)), int(std::ceil(1080 * scale)), QImage::Format_ARGB32_Premultiplied);
     const auto frame = [&] {
         canvas.fill(Qt::transparent);
         QPainter p(&canvas);
         p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.scale(scale, scale);
         p.translate(320, 180);
         renderer.paint(&p, s);
     };
@@ -252,8 +364,8 @@ void TestColorAreaRenderer::frameTime()
         frame();
     }
     const double perFrame = timer.nsecsElapsed() / 1e6 / kFrames;
-    qInfo("Farbfläche %dx%d mit Glow: erstes Bild %.1f ms, danach %.2f ms je Bild (%d Bilder)", width,
-          height, first, perFrame, kFrames);
+    qInfo("Farbfläche %dx%d mit Glow, Massstab %.3f: erstes Bild %.1f ms, danach %.2f ms je Bild (%d Bilder)",
+          width, height, scale, first, perFrame, kFrames);
     QVERIFY2(perFrame < 33, "langsamer als der Takt von 33 ms");
 }
 

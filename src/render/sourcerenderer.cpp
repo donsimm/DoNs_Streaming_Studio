@@ -48,11 +48,37 @@ SourceRenderer::SourceRenderer(QObject *parent) : QObject(parent)
     m_background.setRegler(&m_regler); // P17 G3
     // P16 N2: Chat und Hintergrund melden ihr neues Bild über die Leinwand (vorher nur der Chat,
     // verbunden im Fenster; der Hintergrund zeichnete nie neu, Mangel M2)
-    connect(&m_chat, &ChatRenderer::changed, this, &SourceRenderer::changed);
-    connect(&m_background, &BackgroundRenderer::changed, this, &SourceRenderer::changed);
+    // P17 N2: über forwardChanged gebündelt
+    connect(&m_chat, &ChatRenderer::changed, this, &SourceRenderer::forwardChanged);
+    connect(&m_background, &BackgroundRenderer::changed, this, &SourceRenderer::forwardChanged);
     // P17 F2: Farbfläche liest denselben Regler und meldet Glow und neue Farbstufen
     m_colorArea.setRegler(&m_regler);
-    connect(&m_colorArea, &ColorAreaRenderer::changed, this, &SourceRenderer::changed);
+    connect(&m_colorArea, &ColorAreaRenderer::changed, this, &SourceRenderer::forwardChanged);
+    m_frameGate.setTimerType(Qt::PreciseTimer);
+    m_frameGate.setSingleShot(true);
+    connect(&m_frameGate, &QTimer::timeout, this, &SourceRenderer::emitGatedFrame);
+}
+
+// P17 N2: Chat, Hintergrund und Farbfläche haben je einen eigenen Takt von 33 ms mit eigener Phase.
+// Direkt weitergeleitet zeichnete die Leinwand bis zu dreimal je Takt (Lastprobe P17 mit Chat:
+// 56 Bilder/s). Darum höchstens ein changed() je kFrameGateMs: frei sofort, sonst am Ende des
+// Abstands; Meldungen dazwischen fallen in dieses Bild. Keine geht verloren, jeder Zeichner liest
+// seinen Stand beim Zeichnen (Uhr, neueste Nachrichten); verzögert wird höchstens um kFrameGateMs.
+void SourceRenderer::forwardChanged()
+{
+    if (m_frameGate.isActive())
+        return;
+    const qint64 wait = m_sinceGated.isValid() ? kFrameGateMs - m_sinceGated.elapsed() : 0;
+    if (wait > 0)
+        m_frameGate.start(int(wait));
+    else
+        emitGatedFrame();
+}
+
+void SourceRenderer::emitGatedFrame()
+{
+    m_sinceGated.start();
+    emit changed();
 }
 
 SourceRenderer::~SourceRenderer()

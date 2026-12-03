@@ -555,85 +555,115 @@ QImage chatShadow(const QImage &content, double sigma, double alpha)
     if (w <= 0 || h <= 0)
         return out;
 
-    // Alpha und Bereich mit Inhalt, je Zeile und gesamt (P16 N2): Ausserhalb ist die Maske 0, dort
-    // wird nicht gerechnet. Nullen tragen zu keiner Summe bei, das Ergebnis bleibt gleich.
+    // Gauss-Kern, Radius 3 σ, Summe 1; ausserhalb des Bildes ist es durchsichtig
+    const int radius = sigma > 0 ? std::max(1, int(std::ceil(3 * sigma))) : 0;
+
+    // Alpha und Abschnitte mit Inhalt je Zeile (P16 N2, P17 N2): Ausserhalb der Abschnitte ist die
+    // Maske 0, dort wird nicht gerechnet. Abschnitte mit einer Lücke bis 2 · Radius + 1 sind einer,
+    // so überschneiden sich ihre Reichweiten nicht. Nullen tragen zu keiner Summe bei, das Ergebnis
+    // bleibt bitgleich (Test tst_chatzeichner::shadowBlur gegen die Rechnung über alle Pixel). Ein
+    // Rahmen (Grundschein der Farbfläche) hat in den mittleren Zeilen zwei schmale Abschnitte.
+    struct Span
+    {
+        int first;
+        int last;
+    };
     std::vector<float> mask(size_t(w) * h);
-    std::vector<int> rowFirst(size_t(h), w); // erste Spalte mit Inhalt, w = keine
-    std::vector<int> rowLast(size_t(h), -1);
-    int x0 = w, x1 = -1, y0 = h, y1 = -1;
+    std::vector<Span> spans;
+    std::vector<size_t> rowSpans(size_t(h) + 1, 0); // Abschnitte der Zeile y: rowSpans[y] … rowSpans[y + 1]
     for (int y = 0; y < h; ++y) {
         const auto *line = reinterpret_cast<const QRgb *>(src.constScanLine(y));
         float *m = mask.data() + size_t(y) * w;
+        rowSpans[size_t(y)] = spans.size();
         for (int x = 0; x < w; ++x) {
             const int a = qAlpha(line[x]);
             m[x] = float(a);
-            if (a) {
-                rowFirst[size_t(y)] = std::min(rowFirst[size_t(y)], x);
-                rowLast[size_t(y)] = x;
-            }
-        }
-        if (rowLast[size_t(y)] >= 0) {
-            x0 = std::min(x0, rowFirst[size_t(y)]);
-            x1 = std::max(x1, rowLast[size_t(y)]);
-            y0 = std::min(y0, y);
-            y1 = y;
+            if (!a)
+                continue;
+            if (spans.size() > rowSpans[size_t(y)] && x - spans.back().last <= 2 * radius + 1)
+                spans.back().last = x;
+            else
+                spans.push_back({x, x});
         }
     }
-    if (y1 < 0)
+    rowSpans[size_t(h)] = spans.size();
+    if (spans.empty())
         return out; // nichts mit Deckkraft
-    if (sigma > 0) {
-        // Gauss-Kern, Radius 3 σ, Summe 1; ausserhalb des Bildes ist es durchsichtig
-        const int radius = std::max(1, int(std::ceil(3 * sigma)));
-        std::vector<float> kernel(size_t(2 * radius + 1));
-        float sum = 0;
-        for (int i = -radius; i <= radius; ++i) {
-            kernel[size_t(i + radius)] = float(std::exp(-(i * i) / (2 * sigma * sigma)));
-            sum += kernel[size_t(i + radius)];
+
+    // Ergebnis einer Zeile (Werte vor der Deckkraft) in die Zeile des Bildes
+    const auto write = [&](int y, const float *values, int first, int last) {
+        auto *line = reinterpret_cast<QRgb *>(out.scanLine(y));
+        for (int x = first; x <= last; ++x) {
+            const int value = std::clamp(int(std::lround(values[x] * alpha)), 0, 255);
+            line[x] = qRgba(0, 0, 0, value); // Schwarz, vormultipliziert
         }
-        for (float &k : kernel)
-            k /= sum;
-        // Über Zeiger statt operator[]: im Debug-Bau sonst ein Aufruf je Schritt (P16 N2); Reihenfolge
-        // der Summen unverändert, gleiches Ergebnis
-        std::vector<float> tmp(mask.size()); // 0 ausserhalb der gerechneten Stellen
-        const float *k = kernel.data() + radius; // k[i] für i = −radius … radius
-        // Waagrecht: nur Zeilen mit Inhalt, je Zeile nur in Reichweite ihres Inhalts
-        for (int y = y0; y <= y1; ++y) {
-            if (rowLast[size_t(y)] < 0)
-                continue;
-            const float *in = mask.data() + size_t(y) * w;
-            float *out = tmp.data() + size_t(y) * w;
-            const int last = std::min(w - 1, rowLast[size_t(y)] + radius);
-            for (int x = std::max(0, rowFirst[size_t(y)] - radius); x <= last; ++x) {
+    };
+    if (radius == 0) {
+        for (int y = 0; y < h; ++y)
+            for (size_t s = rowSpans[size_t(y)]; s < rowSpans[size_t(y) + 1]; ++s)
+                write(y, mask.data() + size_t(y) * w, spans[s].first, spans[s].last);
+        return out;
+    }
+
+    std::vector<float> kernel(size_t(2 * radius + 1));
+    float sum = 0;
+    for (int i = -radius; i <= radius; ++i) {
+        kernel[size_t(i + radius)] = float(std::exp(-(i * i) / (2 * sigma * sigma)));
+        sum += kernel[size_t(i + radius)];
+    }
+    for (float &k : kernel)
+        k /= sum;
+    // Über Zeiger statt operator[]: im Debug-Bau sonst ein Aufruf je Schritt (P16 N2)
+    std::vector<float> tmp(mask.size()); // 0 ausserhalb der gerechneten Stellen
+    const float *k = kernel.data() + radius; // k[i] für i = −radius … radius
+    // Waagrecht: je Abschnitt nur in seiner Reichweite
+    for (int y = 0; y < h; ++y) {
+        const float *in = mask.data() + size_t(y) * w;
+        float *row = tmp.data() + size_t(y) * w;
+        for (size_t s = rowSpans[size_t(y)]; s < rowSpans[size_t(y) + 1]; ++s) {
+            const int last = std::min(w - 1, spans[s].last + radius);
+            for (int x = std::max(0, spans[s].first - radius); x <= last; ++x) {
                 float v = 0;
                 const int hi = std::min(radius, w - 1 - x);
                 for (int i = std::max(-radius, -x); i <= hi; ++i)
                     v += k[i] * in[x + i];
-                out[x] = v;
-            }
-        }
-        // Senkrecht: im Bereich mit Inhalt plus Radius; ausserhalb bleibt die Maske 0
-        x0 = std::max(0, x0 - radius);
-        x1 = std::min(w - 1, x1 + radius);
-        y0 = std::max(0, y0 - radius);
-        y1 = std::min(h - 1, y1 + radius);
-        for (int y = y0; y <= y1; ++y) {
-            const int lo = std::max(-radius, -y);
-            const int hi = std::min(radius, h - 1 - y);
-            float *out = mask.data() + size_t(y) * w;
-            for (int x = x0; x <= x1; ++x) {
-                const float *in = tmp.data() + x;
-                float v = 0;
-                for (int i = lo; i <= hi; ++i)
-                    v += k[i] * in[size_t(y + i) * w];
-                out[x] = v;
+                row[x] = v;
             }
         }
     }
-    for (int y = y0; y <= y1; ++y) {
-        auto *line = reinterpret_cast<QRgb *>(out.scanLine(y));
-        for (int x = x0; x <= x1; ++x) {
-            const int value = std::clamp(int(std::lround(mask[size_t(y) * w + x] * alpha)), 0, 255);
-            line[x] = qRgba(0, 0, 0, value); // Schwarz, vormultipliziert
+    // Senkrecht, Zeile für Zeile (fortlaufend im Speicher): in der Vereinigung der Reichweiten der
+    // Zeilen y − Radius … y + Radius. Je Pixel dieselbe Reihenfolge der Summen wie vorher (i steigend).
+    std::vector<float> acc(size_t(w), 0.0f);
+    std::vector<Span> reach;
+    for (int y = 0; y < h; ++y) {
+        const int lo = std::max(-radius, -y);
+        const int hi = std::min(radius, h - 1 - y);
+        reach.clear();
+        for (int i = lo; i <= hi; ++i) {
+            for (size_t s = rowSpans[size_t(y + i)]; s < rowSpans[size_t(y + i) + 1]; ++s)
+                reach.push_back({std::max(0, spans[s].first - radius), std::min(w - 1, spans[s].last + radius)});
+        }
+        if (reach.empty())
+            continue;
+        std::sort(reach.begin(), reach.end(), [](const Span &a, const Span &b) { return a.first < b.first; });
+        size_t merged = 0;
+        for (size_t r = 1; r < reach.size(); ++r) {
+            if (reach[r].first <= reach[merged].last + 1)
+                reach[merged].last = std::max(reach[merged].last, reach[r].last);
+            else
+                reach[++merged] = reach[r];
+        }
+        reach.resize(merged + 1);
+        for (const Span &r : reach) {
+            float *a = acc.data();
+            std::fill(a + r.first, a + r.last + 1, 0.0f);
+            for (int i = lo; i <= hi; ++i) {
+                const float *in = tmp.data() + size_t(y + i) * w;
+                const float ki = k[i];
+                for (int x = r.first; x <= r.last; ++x)
+                    a[x] += ki * in[x];
+            }
+            write(y, a, r.first, r.last);
         }
     }
     return out;
