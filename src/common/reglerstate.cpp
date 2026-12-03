@@ -147,28 +147,28 @@ void ReglerState::setFromCore(const ColorVoteInfo &info)
 {
     setVote(info.hue, info.fromHue, info.elapsedMs);
     setMode(info.mode, info.anchorHue.value_or(0), info.anchorElapsedMs, info.cycleMs);
-    if (info.fixedHue)
-        setFixed(*info.fixedHue, info.fixedFromHue.value_or(*info.fixedHue), info.fixedElapsedMs);
+    setFixed(info.fixedHue, info.fixedFromHue, info.fixedElapsedMs);
     setCoreClock(info.clockMs);
 }
 
-std::optional<double> ReglerState::hue(qint64 now) const
+bool ReglerState::usesFixed() const
+{
+    return m_mode == ReglerMode::Fixed || (m_mode == ReglerMode::Points && !m_voteHue);
+}
+
+double ReglerState::hue(qint64 now) const
 {
     if (m_mode == ReglerMode::Auto)
         return reglerHue(m_anchorHue, now - m_anchorStart, m_cycleMs);
-    if (m_mode == ReglerMode::Fixed)
+    if (usesFixed())
         return transitionHue(m_fixedFrom, m_fixedHue, now - m_fixedStart);
-    if (!m_voteHue)
-        return std::nullopt;
     return transitionHue(m_voteFrom, *m_voteHue, now - m_voteStart);
 }
 
-std::optional<double> ReglerState::stepHue(qint64 now) const
+double ReglerState::stepHue(qint64 now) const
 {
-    const std::optional<double> h = hue(now);
-    if (!h || m_mode != ReglerMode::Auto)
-        return h;
-    return reglerStep(*h);
+    const double h = hue(now);
+    return m_mode == ReglerMode::Auto ? reglerStep(h) : h;
 }
 
 double ReglerState::orbitPhase(qint64 now) const
@@ -180,10 +180,10 @@ bool ReglerState::running(qint64 now) const
 {
     if (m_mode == ReglerMode::Auto)
         return m_cycleMs > 0;
-    if (m_mode == ReglerMode::Fixed)
+    if (usesFixed())
         return hueDelta(m_fixedFrom, m_fixedHue) != 0 && now - m_fixedStart < kHueTransitionMs;
-    // Gleicher Start und gleiches Ziel (erstes Ziel im Kern, colorcore.cpp): nichts läuft (P16 N2)
-    return m_voteHue && hueDelta(m_voteFrom, *m_voteHue) != 0 && now - m_voteStart < kHueTransitionMs;
+    // Gleicher Start und gleiches Ziel: nichts läuft (P16 N2)
+    return hueDelta(m_voteFrom, *m_voteHue) != 0 && now - m_voteStart < kHueTransitionMs;
 }
 
 } // namespace dss

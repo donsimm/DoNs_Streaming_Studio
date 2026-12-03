@@ -27,7 +27,7 @@ struct ColorAreaPropertiesPage
     QSpinBox *radius = nullptr;
     QCheckBox *glow = nullptr;
     ReglerRows regler;      // V1: «Farbe» (Kanalpunkte, Automatisch, seit P17b-2 Fest) und «Runde»
-    ReglerHueRow hue;       // P17b-2: fester Farbton des Kerns, frei nur bei Fest
+    ReglerHueRow hue;       // P17b-2: fester Farbton des Kerns, P17b-3: grau nur bei Automatisch
     QLabel *hint = nullptr; // V1: fremde Belohnungen im Durchlauf; Höhe für drei Zeilen immer da
     QLabel *now = nullptr;  // «Jetzt»
 };

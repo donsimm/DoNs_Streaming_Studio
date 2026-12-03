@@ -24,11 +24,11 @@ struct ColorAreaPageView
     QString nowText;
     QString hint;               // leer: kein Hinweis
     bool borderEnabled = false; // «Randbreite» nur beim Rahmen wirksam
-    ReglerChoice choice = ReglerChoice::Points; // nie SourceFixed
+    ReglerChoice choice = ReglerChoice::Points;
     int cycleMinutes = kReglerCycleDefaultMinutes;
     bool cycleEnabled = false;  // «Runde» nur bei Automatisch
-    // P17b-2: «Farbton» zeigt den festen Farbton des Kerns, frei nur bei Fest
-    bool hueEnabled = false;
+    // P17b-2: «Farbton» zeigt den festen Farbton des Kerns; P17b-3: grau nur bei Automatisch
+    bool hueEnabled = true;
     double hue = kColorAreaDefaultHue;
     QString hueToolTip;
 };

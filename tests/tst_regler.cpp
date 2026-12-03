@@ -47,7 +47,7 @@ const QList<double> kStepCases = {0, 0.25, 0.5, 0.74, 1, 195.5, 12.3456, 359.49,
 const QList<double> kOrbitCases = {0, 1500, 5999, 6000, 12345.5, -1500, -6000, 1e12 + 123};
 
 // Ablauf eines Zustands: Schritte zu festen Zeitpunkten der ersetzten Uhr, je Abfrage hue, stepHue
-// (null = keine Stimme), orbitPhase und running. Der C++-Teil und das Programm für die Seite
+// (seit P17b-3 immer eine Zahl), orbitPhase und running. Der C++-Teil und das Programm für die Seite
 // entstehen aus derselben Liste.
 struct Step
 {
@@ -81,6 +81,15 @@ dss::ColorVoteInfo fixedMessage(double fixedHue, double fixedFromHue, qint64 fix
     info.fixedHue = fixedHue;
     info.fixedFromHue = fixedFromHue;
     info.fixedElapsedMs = fixedElapsedMs;
+    return info;
+}
+
+// P17b-3: «Kanalpunkte» ohne Stimme (Schnittstelle 26): es gilt der feste Farbton
+dss::ColorVoteInfo pointsWithoutVote(double fixedHue, double fixedFromHue, qint64 fixedElapsedMs, qint64 clockMs)
+{
+    dss::ColorVoteInfo info = fixedMessage(fixedHue, fixedFromHue, fixedElapsedMs, clockMs);
+    info.mode = dss::ReglerMode::Points;
+    info.hue.reset();
     return info;
 }
 
@@ -121,6 +130,10 @@ QList<Step> scenario()
         {12000, {}, {}},
         {13000, QStringLiteral("setVote(null, 0, 0)"), [](ReglerState &r) { r.setVote(std::nullopt, 0, 0); }},
         {13000, {}, {}},
+        // P17b-3: «Kanalpunkte» ohne Stimme: Übergang zum festen Farbton
+        {13100, QStringLiteral("setFixed(60, 195, 0)"), [](ReglerState &r) { r.setFixed(60, 195, 0); }},
+        {13100, {}, {}},
+        {13600, {}, {}},
         // P17 B1: ganze Nachricht des Kerns (color_vote bzw. «event: hue»), Durchlauf über den Rand
         fromCore(14000, coreMessage(ReglerMode::Auto, 200, 100, 500, 350, 1000, 60000, 5000)),
         {14000, {}, {}},
@@ -149,24 +162,28 @@ QList<Step> scenario()
         {51000, {}, {}},
         {53000, {}, {}},
         {56000, {}, {}},
+        // P17b-3: ganze Nachricht «Kanalpunkte» ohne Stimme, Übergang über den Rand
+        fromCore(57000, pointsWithoutVote(5, 300, 1000, 9000)),
+        {57000, {}, {}},
+        {58000, {}, {}},
+        {61000, {}, {}},
     };
 }
 
-// Ergebnis je Abfrage: [hue|null, stepHue|null, orbitPhase, running]
+// Ergebnis je Abfrage: [hue, stepHue, orbitPhase, running]
 QJsonArray runCpp()
 {
     qint64 now = 0;
     dss::ReglerState r;
     r.setClock([&now] { return now; });
     QJsonArray out;
-    const auto value = [](std::optional<double> v) { return v ? QJsonValue(*v) : QJsonValue(); };
     for (const Step &s : scenario()) {
         now = s.at;
         if (s.apply) {
             s.apply(r);
             continue;
         }
-        out.append(QJsonArray{value(r.hue(now)), value(r.stepHue(now)), r.orbitPhase(now), r.running(now)});
+        out.append(QJsonArray{r.hue(now), r.stepHue(now), r.orbitPhase(now), r.running(now)});
     }
     return out;
 }
@@ -218,16 +235,16 @@ void TestRegler::fromCore()
     r.setClock([&now] { return now; });
     r.setFromCore(coreMessage(dss::ReglerMode::Auto, 200, 100, 500, 350, 1000, 60000, 4500));
     QCOMPARE(r.mode(), dss::ReglerMode::Auto);
-    QVERIFY(near(*r.hue(now), 356));            // Anker 350, 1 s alt, 6° je Sekunde
+    QVERIFY(near(r.hue(now), 356));            // Anker 350, 1 s alt, 6° je Sekunde
     now += 2000;
-    QVERIFY(near(*r.hue(now), 8));              // über den Rand
+    QVERIFY(near(r.hue(now), 8));              // über den Rand
     QVERIFY(near(r.orbitPhase(now), 0.0833333333333333)); // 4500 + 2000 = 6500 → 500 von 6000
     r.setFromCore(coreMessage(dss::ReglerMode::Points, 40, 300, 1000, std::nullopt, 0, 60000, 0));
     QCOMPARE(r.mode(), dss::ReglerMode::Points);
-    QVERIFY(near(*r.hue(now), dss::transitionHue(300, 40, 1000)));
+    QVERIFY(near(r.hue(now), dss::transitionHue(300, 40, 1000)));
     QVERIFY(r.running(now));
     now += dss::kHueTransitionMs;
-    QVERIFY(near(*r.hue(now), 40));
+    QVERIFY(near(r.hue(now), 40));
 }
 
 void TestRegler::cycleHue()
@@ -290,25 +307,39 @@ void TestRegler::pointsMode()
     dss::ReglerState r;
     r.setClock([&now] { return now; });
     QCOMPARE(r.mode(), dss::ReglerMode::Points);
-    QVERIFY(!r.hue(now)); // ohne Stimme leer
-    QVERIFY(!r.stepHue(now));
+    // P17b-3: ohne Stimme der feste Farbton (Standard 195), mit Übergang dorthin
+    QCOMPARE(r.hue(now), dss::kColorAreaDefaultHue);
+    QCOMPARE(r.stepHue(now), dss::kColorAreaDefaultHue);
     QVERIFY(!r.running(now));
+    r.setFixed(60, 195, 1000);
+    QVERIFY(r.running(now));
+    QCOMPARE(r.hue(now), dss::transitionHue(195, 60, 1000));
+    QCOMPARE(r.stepHue(now), r.hue(now));
+    now += 3000;
+    QVERIFY(!r.running(now));
+    QCOMPARE(r.hue(now), 60.0);
 
     // Übergang 350 → 10 über 0/360, beim Empfang 1 s alt; stepHue ohne Stufen
     r.setVote(10.0, 350, 1000);
     QVERIFY(r.running(now));
-    QCOMPARE(*r.hue(now), dss::transitionHue(350, 10, 1000));
-    QCOMPARE(*r.stepHue(now), *r.hue(now));
+    QCOMPARE(r.hue(now), dss::transitionHue(350, 10, 1000));
+    QCOMPARE(r.stepHue(now), r.hue(now));
     now += 1000; // Mitte
-    QVERIFY(near(*r.hue(now), 0) || near(*r.hue(now), 360));
+    QVERIFY(near(r.hue(now), 0) || near(r.hue(now), 360));
     now += 2000; // Ende
     QVERIFY(!r.running(now));
-    QCOMPARE(*r.hue(now), 10.0);
+    QCOMPARE(r.hue(now), 10.0);
 
     // gleicher Start und gleiches Ziel: nichts läuft
     r.setVote(40.0, 40, 0);
     QVERIFY(!r.running(now));
-    QCOMPARE(*r.hue(now), 40.0);
+    QCOMPARE(r.hue(now), 40.0);
+
+    // Mit Stimme zählt der feste Farbton nicht; ohne Stimme (zurückgesetzt) wieder er
+    r.setFixed(250, 250, 0);
+    QCOMPARE(r.hue(now), 40.0);
+    r.setVote(std::nullopt, 0, 0);
+    QCOMPARE(r.hue(now), 250.0);
 }
 
 void TestRegler::autoMode()
@@ -320,30 +351,30 @@ void TestRegler::autoMode()
     r.setMode(dss::ReglerMode::Auto, 359.8, 0, 120000); // 3° je Sekunde
     QCOMPARE(r.mode(), dss::ReglerMode::Auto);
     QVERIFY(r.running(now));
-    QCOMPARE(*r.hue(now), 359.8);
-    QCOMPARE(*r.stepHue(now), 359.5);
+    QCOMPARE(r.hue(now), 359.8);
+    QCOMPARE(r.stepHue(now), 359.5);
     now = 100; // 0,3° weiter: über den Rand
-    QVERIFY(near(*r.hue(now), 0.1));
-    QCOMPARE(*r.stepHue(now), 0.0);
+    QVERIFY(near(r.hue(now), 0.1));
+    QCOMPARE(r.stepHue(now), 0.0);
     now = 200;
-    QVERIFY(near(*r.hue(now), 0.4));
-    QCOMPARE(*r.stepHue(now), 0.0);
+    QVERIFY(near(r.hue(now), 0.4));
+    QCOMPARE(r.stepHue(now), 0.0);
     now = 300;
-    QVERIFY(near(*r.hue(now), 0.7));
-    QCOMPARE(*r.stepHue(now), 0.5);
+    QVERIFY(near(r.hue(now), 0.7));
+    QCOMPARE(r.stepHue(now), 0.5);
 
     // Anker beim Empfang schon 10 s alt
     r.setMode(dss::ReglerMode::Auto, 30, 10000, 60000);
-    QCOMPARE(*r.hue(now), 90.0);
+    QCOMPARE(r.hue(now), 90.0);
 
     // ohne Runde läuft nichts
     r.setMode(dss::ReglerMode::Auto, 30, 0, 0);
     QVERIFY(!r.running(now));
-    QCOMPARE(*r.hue(now), 30.0);
+    QCOMPARE(r.hue(now), 30.0);
 
     // zurück auf Kanalpunkte: wieder die Stimme
     r.setMode(dss::ReglerMode::Points);
-    QCOMPARE(*r.hue(now), 100.0);
+    QCOMPARE(r.hue(now), 100.0);
     QVERIFY(!r.running(now));
 }
 
@@ -358,27 +389,27 @@ void TestRegler::fixedMode()
     r.setMode(dss::ReglerMode::Fixed);
     QCOMPARE(r.mode(), dss::ReglerMode::Fixed);
     // ohne setFixed: Standard 195, still
-    QCOMPARE(*r.hue(now), dss::kColorAreaDefaultHue);
+    QCOMPARE(r.hue(now), dss::kColorAreaDefaultHue);
     QVERIFY(!r.running(now));
     // Übergang 350 → 10.5 über den Rand, beim Empfang 1 s alt; stepHue ohne Stufen
     r.setFixed(10.5, 350, 1000);
     QVERIFY(r.running(now));
-    QCOMPARE(*r.hue(now), dss::transitionHue(350, 10.5, 1000));
-    QCOMPARE(*r.stepHue(now), *r.hue(now));
+    QCOMPARE(r.hue(now), dss::transitionHue(350, 10.5, 1000));
+    QCOMPARE(r.stepHue(now), r.hue(now));
     now += 3000;
     QVERIFY(!r.running(now));
-    QCOMPARE(*r.hue(now), 10.5);
-    QCOMPARE(*r.stepHue(now), 10.5);
+    QCOMPARE(r.hue(now), 10.5);
+    QCOMPARE(r.stepHue(now), 10.5);
     now += 600000; // steht still
-    QCOMPARE(*r.hue(now), 10.5);
+    QCOMPARE(r.hue(now), 10.5);
     QVERIFY(!r.running(now));
     // ganze Nachricht
     r.setFromCore(fixedMessage(359.5, 359.5, 0, 0));
-    QCOMPARE(*r.hue(now), 359.5);
+    QCOMPARE(r.hue(now), 359.5);
     QVERIFY(!r.running(now));
     // zurück auf Kanalpunkte: wieder die Stimme aus der Nachricht
     r.setMode(dss::ReglerMode::Points);
-    QCOMPARE(*r.hue(now), 80.0);
+    QCOMPARE(r.hue(now), 80.0);
 }
 
 void TestRegler::orbitFollowsCoreClock()

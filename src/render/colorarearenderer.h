@@ -45,7 +45,7 @@ public:
     void setRegler(dss::ReglerState *regler);
     const dss::ReglerState &regler() const { return *m_regler; }
 
-    // Farbton der Fläche jetzt: Farbstufe des Reglers, ohne Stimme und Durchlauf kColorAreaDefaultHue
+    // Farbton der Fläche jetzt: Farbstufe des Reglers (ohne Stimme der feste Farbton, P17b-3)
     double currentHue() const;
 
     // Farbe der Fläche (Füllung des Reglers) und des Lichtlaufs (aufgehellt) für einen Farbton

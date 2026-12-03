@@ -56,15 +56,13 @@ QImage testGlow()
     return mask;
 }
 
-dss::Source backgroundSource(int saturation, int glow, int hue = 195, bool bar = false)
+dss::Source backgroundSource(int saturation, int glow, bool bar = false)
 {
     dss::Source s;
     s.id = QUuid::createUuid();
     s.kind = dss::SourceKind::Background;
     s.width = kBoxW;
     s.height = kBoxH;
-    s.background.hueMode = dss::HueMode::Fixed;
-    s.background.hue = hue;
     s.background.saturation = saturation;
     s.background.glow = glow;
     s.background.bar = bar;
@@ -289,7 +287,7 @@ void TestBackgroundRenderer::glowLayerScreen()
 void TestBackgroundRenderer::barAndKnob()
 {
     BackgroundRenderer renderer; // ohne Bilder: Grundfarbe und Leiste
-    dss::Source source = backgroundSource(100, 20, 195, true);
+    dss::Source source = backgroundSource(100, 20, true);
     source.background.barHeight = 12;
     const QImage image = renderer.render(source, 195);
 
@@ -320,7 +318,7 @@ void TestBackgroundRenderer::barAndKnob()
 void TestBackgroundRenderer::barHidden()
 {
     BackgroundRenderer renderer;
-    const QImage image = renderer.render(backgroundSource(100, 20, 195, false), 195);
+    const QImage image = renderer.render(backgroundSource(100, 20, false), 195);
     comparePixel(pixel(image, 69, 66), kBase, 0, "ohne Leiste");
     comparePixel(pixel(image, 2, 71), kBase, 0, "ohne Leiste unten");
 }
@@ -329,7 +327,7 @@ void TestBackgroundRenderer::knobAtEdgeInside()
 {
     // P16 N1: Der Kreis liegt an beiden Enden ganz im Bild, nur einmal
     BackgroundRenderer renderer;
-    const dss::Source source = backgroundSource(100, 20, 0, true);
+    const dss::Source source = backgroundSource(100, 20, true);
     const Rgb red = fromSrgb(dss::barColor(0));
     const QImage atZero = renderer.render(source, 0);
     comparePixel(pixel(atZero, 15, 56), red, 3, "Regler bei 0: Mitte 15");
@@ -354,30 +352,23 @@ void TestBackgroundRenderer::voteTransition()
     BackgroundRenderer renderer;
     qint64 now = 1000;
     renderer.setClock([&now] { return now; });
-    dss::BackgroundProperties vote;
-    vote.hueMode = dss::HueMode::Vote;
-    vote.hue = 195;
-    dss::BackgroundProperties fixed = vote;
-    fixed.hueMode = dss::HueMode::Fixed;
-    fixed.hue = 40;
 
-    QCOMPARE(renderer.currentHue(vote), 195.0); // keine Stimme: Farbton der Quelle
+    QCOMPARE(renderer.currentHue(), 195.0); // keine Stimme: fester Farbton des Reglers (P17b-3)
     QVERIFY(!renderer.transitionRunning());
 
     // Übergang 350 → 10 über 0/360, beim Empfang schon 1 s alt
     renderer.setVote(10.0, 350, 1000);
     QVERIFY(renderer.transitionRunning());
-    QCOMPARE(renderer.currentHue(vote), dss::transitionHue(350, 10, 1000));
-    QCOMPARE(renderer.currentHue(fixed), 40.0); // fest: Abstimmung zählt nicht
+    QCOMPARE(renderer.currentHue(), dss::transitionHue(350, 10, 1000));
     now += 1000; // Mitte
-    QVERIFY(std::abs(renderer.currentHue(vote)) < 1e-9 || std::abs(renderer.currentHue(vote) - 360) < 1e-9);
+    QVERIFY(std::abs(renderer.currentHue()) < 1e-9 || std::abs(renderer.currentHue() - 360) < 1e-9);
     now += 2000; // Ende
     QVERIFY(!renderer.transitionRunning());
-    QCOMPARE(renderer.currentHue(vote), 10.0);
+    QCOMPARE(renderer.currentHue(), 10.0);
 
-    // Stand zurückgesetzt: wieder der Farbton der Quelle
+    // Stand zurückgesetzt: wieder der feste Farbton
     renderer.setVote(std::nullopt, 10, 0);
-    QCOMPARE(renderer.currentHue(vote), 195.0);
+    QCOMPARE(renderer.currentHue(), 195.0);
     QVERIFY(!renderer.transitionRunning());
 }
 
@@ -414,30 +405,27 @@ void TestBackgroundRenderer::sharedRegler()
     BackgroundRenderer renderer;
     renderer.setRegler(&regler);
     QCOMPARE(&renderer.regler(), &regler);
-    dss::BackgroundProperties vote;
-    vote.hueMode = dss::HueMode::Vote;
-    vote.hue = 195;
 
     renderer.setVote(10.0, 350, 1000);
-    QCOMPARE(regler.hue(now), std::optional<double>(dss::transitionHue(350, 10, 1000)));
-    QCOMPARE(renderer.currentHue(vote), *regler.hue(now));
+    QCOMPARE(regler.hue(now), dss::transitionHue(350, 10, 1000));
+    QCOMPARE(renderer.currentHue(), regler.hue(now));
 
     // Stand direkt im ReglerState gesetzt (wie später aus color_vote): der Zeichner folgt
     regler.setVote(120.0, 120, 0);
-    QCOMPARE(renderer.currentHue(vote), 120.0);
+    QCOMPARE(renderer.currentHue(), 120.0);
     QVERIFY(!renderer.transitionRunning());
 
     // Durchlauf: eine Runde in 60 s, Anker 30°; nach 15 s 120° weiter
     regler.setMode(dss::ReglerMode::Auto, 30, 0, 60000);
     QVERIFY(renderer.transitionRunning());
     now += 15000;
-    QCOMPARE(renderer.currentHue(vote), 120.0);
+    QCOMPARE(renderer.currentHue(), 120.0);
     now += 1000; // 6° weiter
-    QVERIFY(std::abs(renderer.currentHue(vote) - 126.0) < 1e-9);
+    QVERIFY(std::abs(renderer.currentHue() - 126.0) < 1e-9);
 
     // Ohne gemeinsamen Stand nutzt der Zeichner wieder seinen eigenen (keine Stimme)
     renderer.setRegler(nullptr);
-    QCOMPARE(renderer.currentHue(vote), 195.0);
+    QCOMPARE(renderer.currentHue(), 195.0);
 }
 
 namespace {
@@ -465,38 +453,31 @@ void TestBackgroundRenderer::autoStepsCached()
     BackgroundRenderer renderer;
     withImages(&renderer);
     renderer.setRegler(&regler);
-    dss::Source source = backgroundSource(150, 40, 195, true);
-    source.background.hueMode = dss::HueMode::Vote;
+    dss::Source source = backgroundSource(150, 40, true);
 
     now = 10; // 100,05°: Stufe 100
-    QCOMPARE(renderer.layerHue(source.background), 100.0);
-    QVERIFY(std::abs(renderer.currentHue(source.background) - 100.05) < 1e-9);
+    QCOMPARE(renderer.layerHue(), 100.0);
+    QVERIFY(std::abs(renderer.currentHue() - 100.05) < 1e-9);
     quint64 layers = renderer.layerRenders();
     const QImage first = paintToCanvas(renderer, source);
     QCOMPARE(renderer.layerRenders(), layers + 1);
-    QCOMPARE(first, renderer.render(source, 100, renderer.currentHue(source.background)));
+    QCOMPARE(first, renderer.render(source, 100, renderer.currentHue()));
 
     now = 90; // 100,45°: gleiche Stufe, die Schichten kommen aus dem Zwischenspeicher
-    QCOMPARE(renderer.layerHue(source.background), 100.0);
+    QCOMPARE(renderer.layerHue(), 100.0);
     layers = renderer.layerRenders();
     const QImage second = paintToCanvas(renderer, source);
     QCOMPARE(renderer.layerRenders(), layers);
     QVERIFY2(second != first, "Regler stufenlos weiter");
-    QCOMPARE(second, renderer.render(source, 100, renderer.currentHue(source.background)));
+    QCOMPARE(second, renderer.render(source, 100, renderer.currentHue()));
     // Nur Leiste und Regler unterscheiden sich: über der Leiste gleiche Pixel
     QCOMPARE(second.copy(0, 0, kBoxW, 20), first.copy(0, 0, kBoxW, 20));
 
     now = 100; // 100,5°: neue Stufe
-    QCOMPARE(renderer.layerHue(source.background), 100.5);
+    QCOMPARE(renderer.layerHue(), 100.5);
     layers = renderer.layerRenders();
     paintToCanvas(renderer, source);
     QCOMPARE(renderer.layerRenders(), layers + 1);
-
-    // Fest bleibt fest, auch im Durchlauf (Plan 6)
-    dss::Source fixed = source;
-    fixed.background.hueMode = dss::HueMode::Fixed;
-    QCOMPARE(renderer.layerHue(fixed.background), 195.0);
-    QCOMPARE(renderer.currentHue(fixed.background), 195.0);
 }
 
 // P17 B3: Über 0/360 springt der Regler vom rechten Ende der Bahn zum linken (gleiche Farbe), die
@@ -509,19 +490,18 @@ void TestBackgroundRenderer::autoWrapsAtEdge()
     regler.setMode(dss::ReglerMode::Auto, 359.5, 0, 72000); // 5° je Sekunde
     BackgroundRenderer renderer; // ohne Bilder: Grundfarbe und Leiste
     renderer.setRegler(&regler);
-    dss::Source source = backgroundSource(100, 20, 195, true);
-    source.background.hueMode = dss::HueMode::Vote;
+    dss::Source source = backgroundSource(100, 20, true);
 
     now = 80; // 359,9°: Mitte bei 15 + 359,9/360 × 98 = 113,0
-    QCOMPARE(renderer.layerHue(source.background), 359.5);
+    QCOMPARE(renderer.layerHue(), 359.5);
     const QImage before = paintToCanvas(renderer, source);
     comparePixel(pixel(before, 113, 56), fromSrgb(dss::barColor(359.9)), 3, "Regler am rechten Ende");
     comparePixel(pixel(before, 126, 56), kWhite, 3, "Ring am rechten Rand");
     comparePixel(pixel(before, 1, 68), stopsAt(dss::barStops(), 0), 3, "links kein Regler");
 
     now = 140; // 360,2° = 0,2°: Mitte bei 15,05
-    QVERIFY(std::abs(renderer.currentHue(source.background) - 0.2) < 1e-9);
-    QCOMPARE(renderer.layerHue(source.background), 0.0);
+    QVERIFY(std::abs(renderer.currentHue() - 0.2) < 1e-9);
+    QCOMPARE(renderer.layerHue(), 0.0);
     const QImage after = paintToCanvas(renderer, source);
     comparePixel(pixel(after, 15, 56), fromSrgb(dss::barColor(0.2)), 3, "Regler am linken Ende");
     comparePixel(pixel(after, 1, 56), kWhite, 3, "Ring am linken Rand");
@@ -557,7 +537,11 @@ void TestBackgroundRenderer::paintUsesCachedImage()
 {
     BackgroundRenderer renderer;
     withImages(&renderer);
-    const dss::Source source = backgroundSource(150, 40, 300, true);
+    dss::ReglerState regler; // P17b-3: Farbton nur vom Regler, hier fest auf 300
+    regler.setMode(dss::ReglerMode::Fixed);
+    regler.setFixed(300, 300, 0);
+    renderer.setRegler(&regler);
+    const dss::Source source = backgroundSource(150, 40, true);
     const QImage expected = renderer.render(source, 300);
 
     QImage canvas(kBoxW, kBoxH, QImage::Format_ARGB32_Premultiplied);
@@ -573,14 +557,13 @@ void TestBackgroundRenderer::paintUsesCachedImage()
     }
     QCOMPARE(canvas, expected);
 
-    // Änderung des Farbtons zeichnet neu
-    dss::Source other = source;
-    other.background.hue = 120;
+    // Änderung des Farbtons am Regler zeichnet neu
+    regler.setFixed(120, 120, 0);
     {
         QPainter p(&canvas);
-        renderer.paint(&p, other);
+        renderer.paint(&p, source);
     }
-    QCOMPARE(canvas, renderer.render(other, 120));
+    QCOMPARE(canvas, renderer.render(source, 120));
 }
 
 // P17 N2: Verkleinert (Leinwand des Editors) zeichnet paint die Schichten nur in Gerätepixeln. Das
@@ -590,7 +573,11 @@ void TestBackgroundRenderer::paintScaledLayers()
 {
     BackgroundRenderer renderer;
     withImages(&renderer);
-    dss::Source source = backgroundSource(150, 40, 300, false);
+    dss::ReglerState regler;
+    regler.setMode(dss::ReglerMode::Fixed);
+    regler.setFixed(300, 300, 0);
+    renderer.setRegler(&regler);
+    dss::Source source = backgroundSource(150, 40, false);
     source.width = 1024;
     source.height = 576;
     const QImage full = renderer.render(source, 300);
@@ -678,7 +665,7 @@ void TestBackgroundRenderer::renderTimeFullHd()
     withImages(&renderer);
     // Standard (50/20, Grund und Glow) und alle drei Schichten (150/40)
     for (const auto &[saturation, glow] : {std::pair(50, 20), std::pair(150, 40)}) {
-        dss::Source source = backgroundSource(saturation, glow, 195, true);
+        dss::Source source = backgroundSource(saturation, glow, true);
         source.width = 1920;
         source.height = 1080;
         renderer.render(source, 0); // Bilder einmal auf die Grösse bringen
@@ -700,8 +687,7 @@ void TestBackgroundRenderer::renderTimeFullHd()
     regler.setMode(dss::ReglerMode::Auto, 195, 0, 5 * 60000);
     renderer.setRegler(&regler);
     for (const int barHeight : {12, 60, 60}) {
-        dss::Source source = backgroundSource(150, 40, 195, true);
-        source.background.hueMode = dss::HueMode::Vote;
+        dss::Source source = backgroundSource(150, 40, true);
         source.background.barHeight = barHeight;
         source.width = 1920;
         source.height = 1080;
@@ -725,8 +711,7 @@ void TestBackgroundRenderer::renderTimeFullHd()
     // 1920 x 1080 in 475 x 267, Leiste 12 px)
     regler.setMode(dss::ReglerMode::Auto, 195, 0, 60000);
     {
-        dss::Source source = backgroundSource(150, 40, 195, true);
-        source.background.hueMode = dss::HueMode::Vote;
+        dss::Source source = backgroundSource(150, 40, true);
         source.width = 1920;
         source.height = 1080;
         QImage canvas(475, 267, QImage::Format_ARGB32_Premultiplied);

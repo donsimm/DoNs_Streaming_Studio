@@ -84,28 +84,6 @@ bool chatPlatformsFromName(const QString &name, ChatPlatforms *platforms)
     return false;
 }
 
-QString hueModeName(HueMode mode)
-{
-    switch (mode) {
-    case HueMode::Vote:
-        return QStringLiteral("vote");
-    case HueMode::Fixed:
-        return QStringLiteral("fixed");
-    }
-    return {};
-}
-
-bool hueModeFromName(const QString &name, HueMode *mode)
-{
-    for (HueMode m : {HueMode::Vote, HueMode::Fixed}) {
-        if (name == hueModeName(m)) {
-            *mode = m;
-            return true;
-        }
-    }
-    return false;
-}
-
 QString chatNewestAtName(ChatNewestAt newestAt)
 {
     switch (newestAt) {
@@ -255,9 +233,6 @@ QString validateChatProperties(const ChatProperties &chat)
 
 QString validateBackgroundProperties(const BackgroundProperties &background)
 {
-    if (const QString e = checkRange(QStringLiteral("Farbton"), background.hue, 0, kHueMax);
-        !e.isEmpty())
-        return e;
     if (const QString e = checkRange(QStringLiteral("Sättigung"), background.saturation, 0,
                                      kSaturationMax, QStringLiteral(" %"));
         !e.isEmpty())
@@ -475,11 +450,9 @@ QString applySourceChanges(Source *source, const SourceChanges &changes)
         return QStringLiteral("Form, Randbreite, Eckenrundung und Glow gibt es nur bei Quellen der "
                               "Art Farbfläche.");
     // P16 B7
-    const bool backgroundOnly = changes.hueMode || changes.hue || changes.saturation || changes.glow
-                                || changes.bar || changes.barHeight;
+    const bool backgroundOnly = changes.saturation || changes.glow || changes.bar || changes.barHeight;
     if (backgroundOnly && source->kind != SourceKind::Background)
-        return QStringLiteral("Farbe, Farbton, Sättigung, Glow und Farbleiste gibt es nur bei "
-                              "Quellen der Art Hintergrund.");
+        return QStringLiteral("Sättigung, Glow und Farbleiste gibt es nur bei Quellen der Art Hintergrund.");
     Source changed = *source;
     if (changes.name)
         changed.name = *changes.name;
@@ -529,10 +502,6 @@ QString applySourceChanges(Source *source, const SourceChanges &changes)
         changed.chat.shadow = *changes.chatShadow;
     if (changes.chatPlatformIcon)
         changed.chat.platformIcon = *changes.chatPlatformIcon;
-    if (changes.hueMode)
-        changed.background.hueMode = *changes.hueMode;
-    if (changes.hue)
-        changed.background.hue = *changes.hue;
     if (changes.saturation)
         changed.background.saturation = *changes.saturation;
     if (changes.glow)

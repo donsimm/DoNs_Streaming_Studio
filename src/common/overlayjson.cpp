@@ -75,9 +75,7 @@ QJsonObject sourceToJson(const Source &source)
     case SourceKind::Background: {
         const BackgroundProperties &b = source.background;
         o.insert(QStringLiteral("background"),
-                 QJsonObject{{QStringLiteral("hue_mode"), hueModeName(b.hueMode)},
-                             {QStringLiteral("hue"), b.hue},
-                             {QStringLiteral("saturation"), b.saturation},
+                 QJsonObject{{QStringLiteral("saturation"), b.saturation},
                              {QStringLiteral("glow"), b.glow},
                              {QStringLiteral("bar"), b.bar},
                              {QStringLiteral("bar_height"), b.barHeight}});
@@ -333,13 +331,21 @@ bool sourceFromJson(const QJsonObject &object, const QString &path, int version,
             p.check(QString(), validateChatProperties(c));
     } else if (source->kind == SourceKind::Background) {
         BackgroundProperties &b = source->background;
-        p.allowOnly({QStringLiteral("hue_mode"), QStringLiteral("hue"), QStringLiteral("saturation"),
-                     QStringLiteral("glow"), QStringLiteral("bar"), QStringLiteral("bar_height")});
-        const QString mode = p.string(QStringLiteral("hue_mode"));
-        if (p.ok() && !hueModeFromName(mode, &b.hueMode))
-            p.fail(QStringLiteral("hue_mode"),
-                   QStringLiteral("unbekannt «%1», erlaubt sind vote, fixed").arg(mode));
-        b.hue = p.integer(QStringLiteral("hue"));
+        QStringList keys{QStringLiteral("saturation"), QStringLiteral("glow"), QStringLiteral("bar"),
+                         QStringLiteral("bar_height")};
+        // hue_mode und hue gibt es bis Version 7 (P17b-3: eine Farbwahl für alles, Entscheid Nutzer
+        // 03.12.2026). Sie sind dort Pflicht wie bisher, werden aber nicht mehr verwendet; ab Version 8
+        // unbekannt.
+        if (version < 8)
+            keys << QStringLiteral("hue_mode") << QStringLiteral("hue");
+        p.allowOnly(keys);
+        if (version < 8) {
+            const QString mode = p.string(QStringLiteral("hue_mode"));
+            if (p.ok() && mode != QLatin1String("vote") && mode != QLatin1String("fixed"))
+                p.fail(QStringLiteral("hue_mode"),
+                       QStringLiteral("unbekannt «%1», erlaubt sind vote, fixed").arg(mode));
+            p.integer(QStringLiteral("hue"));
+        }
         b.saturation = p.integer(QStringLiteral("saturation"));
         b.glow = p.integer(QStringLiteral("glow"));
         b.bar = p.boolean(QStringLiteral("bar"));

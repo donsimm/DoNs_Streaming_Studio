@@ -167,7 +167,7 @@ private slots:
         const QJsonObject json = QJsonDocument::fromJson(readFile(store->overlayFilePath(id))).object();
         QVERIFY(store->overlayFilePath(id).endsWith(
             QStringLiteral("/overlays/") + id.toString(QUuid::WithoutBraces) + QStringLiteral(".json")));
-        QCOMPARE(json.value(QStringLiteral("format_version")).toInt(), 7);
+        QCOMPARE(json.value(QStringLiteral("format_version")).toInt(), 8);
     }
 
     void addressFromNameTwice()

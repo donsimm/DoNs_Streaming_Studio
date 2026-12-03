@@ -28,9 +28,9 @@ QLabel *hintRow(QWidget *page);
 // Text, Tooltip (voller Text, falls die drei Zeilen nicht reichen) und state «warning» des Hinweises.
 void showHint(QLabel *hint, const QString &text);
 
-// Legt «Farbe» in Zeile row und «Runde» in Zeile row + 1 an: «Kanalpunkte», «Automatisch», «Fest»;
-// withSourceFixed: vierter Eintrag «Fest (nur dieser Hintergrund)».
-ReglerRows createReglerRows(QGridLayout *g, int row, bool withSourceFixed, QWidget *page);
+// Legt «Farbe» in Zeile row und «Runde» in Zeile row + 1 an: «Kanalpunkte», «Automatisch», «Fest»
+// (P17b-3: keine Einstellung je Quelle mehr).
+ReglerRows createReglerRows(QGridLayout *g, int row, QWidget *page);
 // Wahl und Runde, ohne Änderungen auszulösen; keep: eine Änderung ist unterwegs, die Felder bleiben.
 void showReglerRows(const ReglerRows &r, dss::ReglerChoice choice, int cycleMinutes, bool keep);
 void enableReglerRows(const ReglerRows &r, bool edit, bool cycle);
@@ -45,19 +45,17 @@ void connectReglerRows(const ReglerRows &r, QObject *context,
 QSlider *sliderRow(QGridLayout *g, int row, const QString &label, int maximum,
                    const QString &longest, QLabel **value, QWidget *page);
 
-// P17b-2: Zeile «Farbton» der Bereiche «Hintergrund» und «Farbfläche». Sie zeigt entweder den
-// Farbton der Quelle (ganze Grad 0 bis kHueMax, meldet jeden Wert beim Ziehen) oder den festen
-// Farbton des Kerns (halbe Grad 0 bis kReglerFixedHueMax, meldet erst beim Loslassen, damit nicht
-// jeder Schritt kern.ini schreibt).
+// P17b-2: Zeile «Farbton» der Bereiche «Hintergrund» und «Farbfläche». P17b-3: Sie zeigt immer den
+// festen Farbton des Kerns (halbe Grad 0 bis kReglerFixedHueMax) und meldet erst beim Loslassen,
+// damit nicht jeder Schritt kern.ini schreibt.
 struct ReglerHueRow
 {
     QSlider *slider = nullptr;
     QLabel *value = nullptr;
 };
 ReglerHueRow createReglerHueRow(QGridLayout *g, int row, QWidget *page);
-// Stellt Bereich, Wert und Text ohne Änderungen auszulösen; keep: eine Änderung ist unterwegs oder
-// der Regler wird gezogen, der Wert bleibt (der Bereich wechselt trotzdem mit fromCore).
-void showReglerHue(const ReglerHueRow &r, bool fromCore, double hue, bool keep);
-// Ein neuer Wert ruft sourceHue (ganze Grad) bzw. coreHue (halbe Grad), je nach letztem showReglerHue.
-void connectReglerHue(const ReglerHueRow &r, QObject *context, const std::function<void(int)> &sourceHue,
-                      const std::function<void(double)> &coreHue);
+// Stellt Wert und Text ohne Änderungen auszulösen; keep: eine Änderung ist unterwegs oder der Regler
+// wird gezogen, der Wert bleibt.
+void showReglerHue(const ReglerHueRow &r, double hue, bool keep);
+// Ein neuer Wert ruft coreHue (halbe Grad).
+void connectReglerHue(const ReglerHueRow &r, QObject *context, const std::function<void(double)> &coreHue);

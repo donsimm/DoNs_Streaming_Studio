@@ -39,7 +39,7 @@ private slots:
         QVERIFY(!v.borderEnabled);
     }
 
-    // V1: «Farbe» (ohne «Fest (nur dieser Hintergrund)»), «Runde», «Jetzt» im Durchlauf, Hinweis zu fremden Belohnungen
+    // V1: «Farbe», «Runde», «Jetzt» im Durchlauf, Hinweis zu fremden Belohnungen
     void reglerRows()
     {
         ColorAreaProperties area;
@@ -73,7 +73,7 @@ private slots:
         QVERIFY(v.hint.isEmpty());
     }
 
-    // P17b-2: «Fest» für alle Quellen, «Farbton» des Kerns nur bei Fest frei
+    // P17b-2: «Fest» für alle Quellen; «Farbton» des Kerns, P17b-3: grau nur bei Automatisch
     void reglerFixed()
     {
         ColorAreaProperties area;
@@ -96,9 +96,12 @@ private slots:
         for (ReglerMode mode : {ReglerMode::Points, ReglerMode::Auto}) {
             settings.settings.colorMode = mode;
             v = colorAreaPageView(area, vote, true, settings);
-            QVERIFY(!v.hueEnabled);
+            // P17b-3: frei auch bei Kanalpunkte (Farbe, solange niemand gewählt hat), grau bei Automatisch
+            QCOMPARE(v.hueEnabled, mode == ReglerMode::Points);
             QCOMPARE(v.hue, 10.5);
-            QCOMPARE(v.hueToolTip, QStringLiteral("Farbton gilt nur im Modus Fest"));
+            QCOMPARE(v.hueToolTip, mode == ReglerMode::Points
+                                       ? QStringLiteral("Kanalpunkte: Farbe, solange niemand gewählt hat")
+                                       : QStringLiteral("Im Modus Automatisch läuft der Farbton von selbst"));
         }
     }
 };

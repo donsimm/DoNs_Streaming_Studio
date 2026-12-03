@@ -289,15 +289,12 @@
   }
 
   // P17 G3/B4: Farbton nur aus window.dssRegler (Plan 3.4), wie BackgroundRenderer::layerHue und
-  // ::currentHue: Schichten aus stepHue, Regler aus hue (beide zum selben Zeitpunkt); bei «Fest» und
-  // ohne Stimme der Farbton der Quelle, auch im Durchlauf
-  function currentHues(bg) {
+  // ::currentHue: Schichten aus stepHue, Regler aus hue (beide zum selben Zeitpunkt); P17b-3: eine
+  // Farbwahl für alle Quellen, kein Farbton je Quelle mehr
+  function currentHues() {
     const regler = window.dssRegler;
-    if (bg.hue_mode !== 'vote')
-      return { layer: bg.hue, knob: bg.hue };
     const now = regler.now();
-    const knob = regler.hue(now);
-    return knob === null ? { layer: bg.hue, knob: bg.hue } : { layer: regler.stepHue(now), knob };
+    return { layer: regler.stepHue(now), knob: regler.hue(now) };
   }
 
   const running = () => window.dssRegler.running(window.dssRegler.now());
@@ -351,7 +348,7 @@
     if (!st)
       return;
     const s = st.source, bg = s.background;
-    const hues = currentHues(bg);
+    const hues = currentHues();
     const refs = st.refs;
     const files = refs.every((r) => r !== null) ? refs.map(image) : null;
     const complete = !files || files.every((f) => f.done);

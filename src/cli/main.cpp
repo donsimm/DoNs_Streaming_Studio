@@ -2110,8 +2110,8 @@ int runColorVote(const Arguments &args)
     if (info.mode == dss::ReglerMode::Auto && info.anchorHue)
         out() << ", Farbton jetzt "
               << QString::number(dss::reglerHue(*info.anchorHue, info.anchorElapsedMs, info.cycleMs), 'f', 1) << " Grad";
-    if (info.mode == dss::ReglerMode::Fixed && info.fixedHue) // P17b-1
-        out() << ", Farbton " << QString::number(*info.fixedHue, 'f', 1) << " Grad";
+    if (info.mode == dss::ReglerMode::Fixed) // P17b-1
+        out() << ", Farbton " << QString::number(info.fixedHue, 'f', 1) << " Grad";
     out() << '\n';
     for (dss::VoteColor color : dss::kVoteColors) {
         const QString key = dss::voteColorKey(color);

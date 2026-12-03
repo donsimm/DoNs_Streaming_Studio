@@ -999,7 +999,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(list->currentRow(), 3, 3000);
         QTRY_COMPARE_WITH_TIMEOUT(child<QStackedWidget>("propertyPages")->currentIndex(), 5, 3000);
 
-        auto *mode = child<QComboBox>("backgroundHueMode");
+        auto *mode = child<QComboBox>("backgroundColor");
         auto *hue = child<QSlider>("backgroundHue");
         auto *saturation = child<QSlider>("backgroundSaturation");
         auto *glow = child<QSlider>("backgroundGlow");
@@ -1008,21 +1008,22 @@ private slots:
         auto *now = child<QLabel>("backgroundNow");
         auto *cycle = child<QSpinBox>("backgroundCycle");
         QTRY_VERIFY_WITH_TIMEOUT(hue->isEnabled() && barHeight->isEnabled(), 3000);
-        // Standardwerte (Plan P16, Abschnitt 2); P17 V1: «Farbe», seit P17b-2 mit vier Einträgen,
-        // «Runde» grau
-        QCOMPARE(mode->count(), 4);
+        // Standardwerte (Plan P16, Abschnitt 2); P17 V1: «Farbe» (P17b-3: drei Einträge wie bei der
+        // Farbfläche, keine Einstellung je Quelle), «Runde» grau; «Farbton» ist der feste Farbton
+        // des Kerns in halben Grad
+        QCOMPARE(mode->count(), 3);
         QCOMPARE(mode->itemText(0), QStringLiteral("Kanalpunkte"));
         QCOMPARE(mode->itemText(1), QStringLiteral("Automatisch"));
         QCOMPARE(mode->itemText(2), QStringLiteral("Fest"));
-        QCOMPARE(mode->itemText(3), QStringLiteral("Fest (nur dieser Hintergrund)"));
-        QCOMPARE(mode->toolTip(), reglerChoiceToolTip(true));
+        QCOMPARE(mode->toolTip(), reglerChoiceToolTip());
         QCOMPARE(mode->currentData().toInt(), int(ReglerChoice::Points));
         QCOMPARE(cycle->value(), 5);
         QCOMPARE(cycle->minimum(), 1);
         QCOMPARE(cycle->maximum(), 10);
         QCOMPARE(cycle->suffix(), QStringLiteral(" min"));
         QVERIFY(!cycle->isEnabled());
-        QCOMPARE(hue->value(), 195);
+        QCOMPARE(hue->maximum(), 719);
+        QCOMPARE(hue->value(), 390); // 195°
         QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("195 °"));
         QCOMPARE(saturation->value(), 50);
         QCOMPARE(child<QLabel>("backgroundSaturationValue")->text(), QStringLiteral("50 %"));
@@ -1030,7 +1031,7 @@ private slots:
         QVERIFY(bar->isChecked());
         QCOMPARE(barHeight->value(), 12);
         QCOMPARE(barHeight->suffix(), QStringLiteral(" px"));
-        QCOMPARE(hue->toolTip(), QStringLiteral("Farbton, solange niemand gewählt hat"));
+        QCOMPARE(hue->toolTip(), QStringLiteral("Kanalpunkte: Farbe, solange niemand gewählt hat"));
         QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
         auto *hint = child<QStackedWidget>("propertyPages")->widget(5)->findChild<QLabel *>(QStringLiteral("hintLabel"));
         QVERIFY(hint);
@@ -1054,7 +1055,6 @@ private slots:
         choose(mode, mode->findData(int(ReglerChoice::Auto)));
         QTRY_COMPARE_WITH_TIMEOUT(reglerMode(), ReglerMode::Auto, 3000);
         QTRY_VERIFY_WITH_TIMEOUT(cycle->isEnabled() && !hue->isEnabled(), 3000);
-        QCOMPARE(sourceAtRow(3).background.hueMode, HueMode::Vote);
         QCOMPARE(hue->toolTip(), QStringLiteral("Im Modus Automatisch läuft der Farbton von selbst"));
         QTRY_VERIFY_WITH_TIMEOUT(now->text().startsWith(QStringLiteral("Automatisch, ")), 3000);
         cycle->setValue(3);
@@ -1065,21 +1065,30 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(reglerMode(), ReglerMode::Points, 3000);
         QTRY_VERIFY_WITH_TIMEOUT(!cycle->isEnabled() && hue->isEnabled(), 3000);
         QCOMPARE(cycle->value(), 5);
-        // Ohne Stimme nimmt der Kern den gezeigten Farbton als Ziel (Plan P17 3.1); zurücksetzen,
-        // damit die übrigen Prüfungen «noch keine Stimme» vorfinden
-        QTRY_VERIFY_WITH_TIMEOUT(!now->text().startsWith(QStringLiteral("Automatisch")), 3000);
-        QVERIFY(m_client->sendColorVoteRequest(msg::kColorVoteReset) > 0);
+        // P17b-3: niemand hat gewählt, der Regler geht zur Startfarbe (kein Ziel)
         QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
 
-        // P17b-2: «Fest» stellt den Regler für alle auf colorMode Fixed (update_settings), «Farbton»
-        // zeigt und ändert den festen Farbton des Kerns in halben Grad (Teiländerung colorFixedHue)
+        // P17b-3: «Farbton» bei Kanalpunkte ändert den festen Farbton des Kerns (Startfarbe), der
+        // Modus bleibt
         const auto reglerFixedHue = [this] {
             const std::optional<SettingsInfo> s = m_client->settings();
             return s ? s->settings.colorFixedHue : -1.0;
         };
+        hue->setFocus();
+        QTest::keyClick(hue, Qt::Key_Left); // eine halbe Stufe
+        QTRY_COMPARE_WITH_TIMEOUT(reglerFixedHue(), 194.5, 3000);
+        QCOMPARE(reglerMode(), ReglerMode::Points);
+        QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("194,5 °"));
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->colorVote() && m_client->colorVote()->fixedHue == 194.5, 3000);
+
+        // P17b-2: «Fest» stellt den Regler für alle auf colorMode Fixed (update_settings), «Farbton»
+        // zeigt und ändert den festen Farbton des Kerns in halben Grad (Teiländerung colorFixedHue)
+        SettingsUpdate start;
+        start.colorFixedHue = 195;
+        QVERIFY(m_client->sendSettingsUpdate(start) > 0);
+        QTRY_COMPARE_WITH_TIMEOUT(reglerFixedHue(), 195.0, 3000);
         choose(mode, mode->findData(int(ReglerChoice::Fixed)));
         QTRY_COMPARE_WITH_TIMEOUT(reglerMode(), ReglerMode::Fixed, 3000);
-        QCOMPARE(sourceAtRow(3).background.hueMode, HueMode::Vote);
         QTRY_VERIFY_WITH_TIMEOUT(hue->isEnabled() && !cycle->isEnabled(), 3000);
         QCOMPARE(hue->maximum(), 719);
         QCOMPARE(hue->value(), 390); // 195°
@@ -1091,33 +1100,24 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(reglerFixedHue(), 359.5, 3000);
         QCOMPARE(reglerMode(), ReglerMode::Fixed);
         QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("359,5 °"));
-        QCOMPARE(sourceAtRow(3).background.hue, 195); // Farbton der Quelle bleibt
         QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("Fest, Rot, 0 °"), 3000);
         QTest::keyClick(hue, Qt::Key_Left); // eine halbe Stufe
         QTRY_COMPARE_WITH_TIMEOUT(reglerFixedHue(), 359.0, 3000);
-        // Zurück auf den Standard und auf Kanalpunkte: «Farbton» wieder der Quelle in ganzen Grad
+        // Zurück auf den Standard und auf Kanalpunkte: «Farbton» bleibt der feste Farbton des Kerns
         SettingsUpdate standard;
         standard.colorFixedHue = 195;
         QVERIFY(m_client->sendSettingsUpdate(standard) > 0);
         QTRY_COMPARE_WITH_TIMEOUT(reglerFixedHue(), 195.0, 3000);
         choose(mode, mode->findData(int(ReglerChoice::Points)));
         QTRY_COMPARE_WITH_TIMEOUT(reglerMode(), ReglerMode::Points, 3000);
-        QTRY_COMPARE_WITH_TIMEOUT(hue->maximum(), 359, 3000);
-        QCOMPARE(hue->value(), 195);
+        QTRY_COMPARE_WITH_TIMEOUT(hue->value(), 390, 3000);
+        QCOMPARE(hue->maximum(), 719);
         QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("195 °"));
+        QCOMPARE(hue->toolTip(), QStringLiteral("Kanalpunkte: Farbe, solange niemand gewählt hat"));
         QVERIFY(m_client->sendColorVoteRequest(msg::kColorVoteReset) > 0);
         QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
 
         // Änderungen gehen an den Kern
-        choose(mode, mode->findData(int(ReglerChoice::SourceFixed)));
-        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.hueMode, HueMode::Fixed, 3000);
-        QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("fest"), 3000);
-        QCOMPARE(hue->toolTip(),
-                 QStringLiteral("Fest (nur dieser Hintergrund): nur diese Quelle, der Regler läuft für die anderen weiter"));
-        hue->setFocus();
-        QTest::keyClick(hue, Qt::Key_End);
-        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.hue, 359, 3000);
-        QCOMPARE(child<QLabel>("backgroundHueValue")->text(), QStringLiteral("359 °"));
         saturation->setFocus();
         QTest::keyClick(saturation, Qt::Key_PageUp); // eine Seite: 10 %
         QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.saturation, 60, 3000);
@@ -1132,11 +1132,6 @@ private slots:
         QVERIFY(hue->isEnabled());
         bar->click();
         QTRY_VERIFY_WITH_TIMEOUT(sourceAtRow(3).background.bar && barHeight->isEnabled(), 3000);
-        // P17 V1: Von «Fest (nur dieser Hintergrund)» zurück auf «Kanalpunkte» nur über die Quelle
-        // (Regler schon so)
-        QCOMPARE(mode->currentData().toInt(), int(ReglerChoice::SourceFixed));
-        choose(mode, mode->findData(int(ReglerChoice::Points)));
-        QTRY_COMPARE_WITH_TIMEOUT(sourceAtRow(3).background.hueMode, HueMode::Vote, 3000);
         QCOMPARE(reglerMode(), ReglerMode::Points);
 
         // Wieder entfernen, damit die übrigen Prüfungen die drei Quellen vorfinden
@@ -1181,8 +1176,8 @@ private slots:
         QCOMPARE(glow->text(), QStringLiteral("Glow (läuft um den Rahmen)"));
         QVERIFY(!glow->isChecked());
         QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
-        // V1: «Farbe» ohne «Fest (nur dieser Hintergrund)», «Runde» grau bei Kanalpunkte, Hinweis
-        // leer und drei Zeilen hoch; P17b-2: «Fest» und «Farbton» (grau ausser bei Fest)
+        // V1: «Farbe», «Runde» grau bei Kanalpunkte, Hinweis leer und drei Zeilen hoch; P17b-2:
+        // «Fest» und «Farbton» (P17b-3: grau nur bei Automatisch)
         auto *color = child<QComboBox>("colorAreaColor");
         auto *cycle = child<QSpinBox>("colorAreaCycle");
         auto *hue = child<QSlider>("colorAreaHue");
@@ -1191,15 +1186,15 @@ private slots:
         QCOMPARE(color->itemText(0), QStringLiteral("Kanalpunkte"));
         QCOMPARE(color->itemText(1), QStringLiteral("Automatisch"));
         QCOMPARE(color->itemText(2), QStringLiteral("Fest"));
-        QCOMPARE(color->toolTip(), reglerChoiceToolTip(false));
+        QCOMPARE(color->toolTip(), reglerChoiceToolTip());
         QCOMPARE(color->currentData().toInt(), int(ReglerChoice::Points));
         QCOMPARE(cycle->value(), 5);
         QCOMPARE(cycle->suffix(), QStringLiteral(" min"));
         QVERIFY(color->isEnabled() && !cycle->isEnabled());
-        QVERIFY(!hue->isEnabled());
+        QVERIFY(hue->isEnabled());
         QCOMPARE(hue->maximum(), 719);
         QCOMPARE(hueValue->text(), QStringLiteral("195 °"));
-        QCOMPARE(hue->toolTip(), QStringLiteral("Farbton gilt nur im Modus Fest"));
+        QCOMPARE(hue->toolTip(), QStringLiteral("Kanalpunkte: Farbe, solange niemand gewählt hat"));
         auto *hint = child<QStackedWidget>("propertyPages")->widget(6)->findChild<QLabel *>(QStringLiteral("hintLabel"));
         QVERIFY(hint);
         QVERIFY(hint->text().isEmpty());
@@ -1245,7 +1240,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(hueValue->text(), QStringLiteral("195 °"), 3000);
         choose(color, color->findData(int(ReglerChoice::Points)));
         QTRY_COMPARE_WITH_TIMEOUT(reglerMode(), ReglerMode::Points, 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(!hue->isEnabled(), 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(hue->toolTip(), QStringLiteral("Kanalpunkte: Farbe, solange niemand gewählt hat"), 3000);
+        QVERIFY(hue->isEnabled());
         QVERIFY(m_client->sendColorVoteRequest(msg::kColorVoteReset) > 0);
         QTRY_COMPARE_WITH_TIMEOUT(now->text(), QStringLiteral("noch keine Stimme"), 3000);
 

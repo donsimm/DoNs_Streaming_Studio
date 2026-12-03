@@ -45,13 +45,14 @@
       for (const fn of listeners) fn();
   };
 
+  // Der feste Farbton gilt: 'fixed', oder 'points' ohne Stimme (P17b-3)
+  const usesFixed = () => state.mode === 'fixed' || (state.mode === 'points' && state.voteHue === null);
+
   function hue(now) {
     if (state.mode === 'auto')
       return reglerHue(state.anchorHue, now - state.anchorStart, state.cycleMs);
-    if (state.mode === 'fixed')
+    if (usesFixed())
       return transitionHue(state.fixedFrom, state.fixedHue, now - state.fixedStart);
-    if (state.voteHue === null)
-      return null;
     return transitionHue(state.voteFrom, state.voteHue, now - state.voteStart);
   }
 
@@ -74,8 +75,8 @@
       state.cycleMs = cycleMs;
       notify();
     },
-    // P17b-1: fester Farbton: Übergang von fromHue nach h, beim Aufruf elapsedMs alt; wirkt nur bei
-    // 'fixed'
+    // P17b-1: fester Farbton: Übergang von fromHue nach h, beim Aufruf elapsedMs alt; wirkt bei
+    // 'fixed' und (P17b-3) bei 'points' ohne Stimme
     setFixed(h, fromHue, elapsedMs) {
       state.fixedHue = h;
       state.fixedFrom = fromHue;
@@ -89,15 +90,14 @@
       notify();
     },
     // P17 B1: alle Felder aus «event: hue» (Schnittstelle 24) auf einmal, wie
-    // ReglerState::setFromCore; anchor_* sind ausser bei 'auto' null, fixed_* (Schnittstelle 25)
-    // ausser bei 'fixed'. Die Zeichner hören einmal davon (P17 B4), nicht je Feld.
+    // ReglerState::setFromCore; anchor_* sind ausser bei 'auto' null, fixed_* (Schnittstelle 26) immer
+    // da. Die Zeichner hören einmal davon (P17 B4), nicht je Feld.
     setFromCore(v) {
       batching = true;
       try {
         this.setVote(v.hue, v.from_hue, v.elapsed_ms);
         this.setMode(v.mode, v.anchor_hue ?? 0, v.anchor_elapsed_ms ?? 0, v.cycle_ms);
-        if (v.fixed_hue !== null && v.fixed_hue !== undefined)
-          this.setFixed(v.fixed_hue, v.fixed_from_hue ?? v.fixed_hue, v.fixed_elapsed_ms ?? 0);
+        this.setFixed(v.fixed_hue, v.fixed_from_hue, v.fixed_elapsed_ms);
         this.setCoreClock(v.clock_ms);
       } finally {
         batching = false;
@@ -111,17 +111,16 @@
     hue,
     stepHue(now) {
       const h = hue(now);
-      return h === null || state.mode !== 'auto' ? h : reglerStep(h);
+      return state.mode !== 'auto' ? h : reglerStep(h);
     },
     orbitPhase: (now) => reglerOrbitPhase(state.coreClock + (now - state.coreClockReceived)),
     running(now) {
       if (state.mode === 'auto')
         return state.cycleMs > 0;
-      if (state.mode === 'fixed')
+      if (usesFixed())
         return hueDelta(state.fixedFrom, state.fixedHue) !== 0 && now - state.fixedStart < kHueTransitionMs;
       // Gleicher Start und gleiches Ziel: nichts läuft (wie reglerstate.cpp, P16 N2)
-      return state.voteHue !== null && hueDelta(state.voteFrom, state.voteHue) !== 0
-        && now - state.voteStart < kHueTransitionMs;
+      return hueDelta(state.voteFrom, state.voteHue) !== 0 && now - state.voteStart < kHueTransitionMs;
     },
     formulas: { reglerHue, reglerStep, reglerOrbitPhase },
   };

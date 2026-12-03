@@ -1124,11 +1124,12 @@ private:
             o->regions.append({region, QStringLiteral("Chat"), box});
         }
 
-        // P16 B4 (Plan 5.2): Hintergrund mit drei Quellen, fester Farbton, Mitte eines Übergangs
-        // (Abstimmung kVoteFrom → kVoteHue, Uhr fest in hintergrund()) und Regler am Rand (Farbton
-        // 357, Regler ganz im Bild am rechten Ende der Bahn, P16 N1; Sättigung 200 mit Schicht
-        // «Kräftig»; Leiste 24 px, Kreis 60 px hoch: Zeilen 479 bis 539). Die Bilder liegen im
-        // Ordner der Einstellungen des Kerns (XDG_CONFIG_HOME), wie userBackgroundDir().
+        // P16 B4 (Plan 5.2): Hintergrund mit drei Quellen in der Mitte eines Übergangs (Abstimmung
+        // kVoteFrom → kVoteHue, Uhr fest in hintergrund(); P17b-3: alle Quellen folgen dem Regler,
+        // 335°): Sättigung 150, 100 und 200 mit Schicht «Kräftig»; unten Leiste 24 px, Kreis 60 px
+        // hoch (Zeilen 479 bis 539), Bahn des Reglers von x 30 bis 930, bei 335° Mitte x 867,5. Den
+        // Regler am Rand der Bahn prüft hintergrundDurchlauf(). Die Bilder liegen im Ordner der
+        // Einstellungen des Kerns (XDG_CONFIG_HOME), wie userBackgroundDir().
         m_backgroundDir = m_config.filePath(QStringLiteral("dons-streaming-studio/hintergrund"));
         QVERIFY(writeBackgroundImages(m_backgroundDir));
         {
@@ -1137,8 +1138,7 @@ private:
             bg.name = QStringLiteral("Hintergrund");
             bg.width = 960;
             bg.height = 540;
-            const auto add = [&](const QString &name, const QRect &r, HueMode mode, int hue, int saturation, int glow,
-                                 int barHeight) {
+            const auto add = [&](const QString &name, const QRect &r, int saturation, int glow, int barHeight) {
                 Source s;
                 s.id = QUuid::createUuid();
                 s.kind = SourceKind::Background;
@@ -1147,16 +1147,14 @@ private:
                 s.y = r.y();
                 s.width = r.width();
                 s.height = r.height();
-                s.background.hueMode = mode;
-                s.background.hue = hue;
                 s.background.saturation = saturation;
                 s.background.glow = glow;
                 s.background.barHeight = barHeight;
                 bg.sources.append(s);
             };
-            add(QStringLiteral("fester Farbton"), QRect(0, 0, 480, 270), HueMode::Fixed, 300, 150, 60, 12);
-            add(QStringLiteral("Mitte eines Übergangs"), QRect(480, 0, 480, 270), HueMode::Vote, 195, 100, 40, 12);
-            add(QStringLiteral("Regler am Rand"), QRect(0, 270, 960, 270), HueMode::Fixed, 357, 200, 100, 24);
+            add(QStringLiteral("Übergang mit Glow"), QRect(0, 0, 480, 270), 150, 60, 12);
+            add(QStringLiteral("Mitte eines Übergangs"), QRect(480, 0, 480, 270), 100, 40, 12);
+            add(QStringLiteral("Übergang kräftig"), QRect(0, 270, 960, 270), 200, 100, 24);
             QVERIFY2(store.addOverlay(bg, &error), qPrintable(error));
             m_overlays.append(TestOverlay{});
             o = &m_overlays.last();
@@ -1166,23 +1164,24 @@ private:
             o->background = true;
             for (const Source &s : std::as_const(bg.sources))
                 o->regions.append({s.name, QStringLiteral("Hintergrund"), QRect(s.x, s.y, s.width, s.height)});
-            o->regions.append({QStringLiteral("Leiste und Regler am Rand"), QStringLiteral("Hintergrund"),
+            o->regions.append({QStringLiteral("Leiste und Regler"), QStringLiteral("Hintergrund"),
                                QRect(0, 474, 960, 66)});
             // P16 N1: Leiste und Regler getrennt (der Regler mit Schatten ganz im Bild)
-            o->regions.append({QStringLiteral("Leiste ohne Regler"), QStringLiteral("Hintergrund"), QRect(0, 516, 860, 24)});
-            o->regions.append({QStringLiteral("Regler mit Schatten"), QStringLiteral("Hintergrund"), QRect(870, 460, 90, 80)});        }
+            o->regions.append({QStringLiteral("Leiste ohne Regler"), QStringLiteral("Hintergrund"), QRect(0, 516, 797, 24)});
+            o->regions.append({QStringLiteral("Regler mit Schatten"), QStringLiteral("Hintergrund"), QRect(822, 460, 90, 80)});
+        }
 
         // P17 B4 (Plan 6, 9): Hintergrund im Durchlauf, dieselben Bilder des Nutzers. Zeiten und Grenzen
-        // in hintergrundDurchlauf(). Oben links «Fest» (bleibt fest), oben rechts und unten «Kanalpunkte»
-        // (folgen dem Durchlauf); unten Leiste 24 px, Kreis 60 px hoch (Zeilen 479 bis 539), Bahn des
-        // Reglers von x 30 bis 930: bei 359,75° Mitte x 929,4, bei 240° x 630.
+        // in hintergrundDurchlauf(). Alle drei Quellen folgen dem Regler (P17b-3); unten Leiste 24 px,
+        // Kreis 60 px hoch (Zeilen 479 bis 539), Bahn des Reglers von x 30 bis 930: bei 359,75° Mitte
+        // x 929,4, bei 240° x 630.
         {
             Overlay bg;
             bg.id = QUuid::createUuid();
             bg.name = QStringLiteral("Hintergrund Durchlauf");
             bg.width = 960;
             bg.height = 540;
-            const auto add = [&](const QString &name, const QRect &r, HueMode mode, int saturation, int glow, int barHeight) {
+            const auto add = [&](const QString &name, const QRect &r, int saturation, int glow, int barHeight) {
                 Source s;
                 s.id = QUuid::createUuid();
                 s.kind = SourceKind::Background;
@@ -1191,16 +1190,14 @@ private:
                 s.y = r.y();
                 s.width = r.width();
                 s.height = r.height();
-                s.background.hueMode = mode;
-                s.background.hue = mode == HueMode::Fixed ? 300 : 195;
                 s.background.saturation = saturation;
                 s.background.glow = glow;
                 s.background.barHeight = barHeight;
                 bg.sources.append(s);
             };
-            add(QStringLiteral("fest im Durchlauf"), QRect(0, 0, 480, 270), HueMode::Fixed, 150, 60, 12);
-            add(QStringLiteral("Durchlauf klein"), QRect(480, 0, 480, 270), HueMode::Vote, 100, 40, 12);
-            add(QStringLiteral("Durchlauf"), QRect(0, 270, 960, 270), HueMode::Vote, 200, 100, 24);
+            add(QStringLiteral("Durchlauf mit Glow"), QRect(0, 0, 480, 270), 150, 60, 12);
+            add(QStringLiteral("Durchlauf klein"), QRect(480, 0, 480, 270), 100, 40, 12);
+            add(QStringLiteral("Durchlauf"), QRect(0, 270, 960, 270), 200, 100, 24);
             QVERIFY2(store.addOverlay(bg, &error), qPrintable(error));
             m_overlays.append(TestOverlay{});
             o = &m_overlays.last();
@@ -2198,8 +2195,7 @@ private slots:
     // P17 B4 (Plan 6, 3.4): Hintergrund im Durchlauf («Automatisch»), Seite gegen Editor bei fester
     // Uhr zu zwei Zeiten: 359,75° (Regler am Rand, kurz vor dem Umlauf; Schichten auf Stufe 359,5) und
     // 240° (Farbton genau auf einer Grenze der Stufen). Farbton und Stufe beider Seiten sind gleich; die
-    // Seite zeichnet die Schichten nur bei neuer Stufe neu (dssBackground.layerRenders). «Fest» bleibt
-    // fest. Den Durchlauf setzt der Test direkt in dssRegler und ReglerState (wie hintergrund() die
+    // Seite zeichnet die Schichten nur bei neuer Stufe neu (dssBackground.layerRenders). Den Durchlauf setzt der Test direkt in dssRegler und ReglerState (wie hintergrund() die
     // Abstimmung), damit die Zeit fest ist.
     void hintergrundDurchlauf()
     {
@@ -2252,7 +2248,7 @@ private slots:
             return renderOverlayImage(renderer, overlay);
         };
         const auto editorHues = [&] {
-            return QStringLiteral("auto %1 %2").arg(*renderer.regler().hue(now), 0, 'g', 17).arg(*renderer.regler().stepHue(now), 0, 'g', 17);
+            return QStringLiteral("auto %1 %2").arg(renderer.regler().hue(now), 0, 'g', 17).arg(renderer.regler().stepHue(now), 0, 'g', 17);
         };
 
         QStringList exceeded;
@@ -2285,7 +2281,7 @@ private slots:
                                                  + exceeded.join(QLatin1Char('\n'))));
 
         // Schichten nur bei neuer Stufe: 359,75° → 359,85° bleibt auf Stufe 359,5 (nur der Regler),
-        // 359,75° → 0,25° nach dem Umlauf ist eine neue Stufe (zwei Quellen «Kanalpunkte»)
+        // 359,75° → 0,25° nach dem Umlauf ist eine neue Stufe (alle drei Quellen, P17b-3)
         pageAt(kCycleEdgeMs);
         QVERIFY(pageReady());
         const int before = js(QStringLiteral("window.dssBackground.layerRenders()")).toInt();
@@ -2294,7 +2290,7 @@ private slots:
         QCOMPARE(js(QStringLiteral("window.dssBackground.layerRenders()")).toInt(), before);
         pageAt(kCycleEdgeMs + 500);
         QVERIFY(pageReady());
-        QCOMPARE(js(QStringLiteral("window.dssBackground.layerRenders()")).toInt(), before + 2);
+        QCOMPARE(js(QStringLiteral("window.dssBackground.layerRenders()")).toInt(), before + 3);
 
         // Absichtlicher Fehler: Editor 0,5 s weiter (0,25°, Regler nach dem Umlauf am linken Ende) muss
         // im Bereich «Regler über dem Rand» mindestens das Doppelte der Grenze erreichen
@@ -2311,9 +2307,8 @@ private slots:
     }
 
     // P17b-2: Regler im Modus «Fest» (Modus des Kerns, für alle Quellen) auf 299°, Seite gegen Editor
-    // nach dem Übergang (5 s nach dem Wechsel, Übergang 4 s), Overlay «Hintergrund Durchlauf»: die zwei
-    // Quellen «Kanalpunkte» zeigen 299°, «fest im Durchlauf» («Fest (nur dieser Hintergrund)») bleibt
-    // auf 300°. Den Modus setzt der Test wie hintergrundDurchlauf() direkt in dssRegler und ReglerState,
+    // nach dem Übergang (5 s nach dem Wechsel, Übergang 4 s), Overlay «Hintergrund Durchlauf»: alle
+    // drei Quellen zeigen 299° (P17b-3: keine Einstellung je Quelle). Den Modus setzt der Test wie hintergrundDurchlauf() direkt in dssRegler und ReglerState,
     // damit die Zeit fest ist. Dazu ein absichtlicher Fehler (Editor auf 249°) mit mindestens dem Doppelten.
     void hintergrundFest()
     {
@@ -2362,8 +2357,8 @@ private slots:
         background.setClock([] { return qint64(0); });
         renderer.regler().setMode(ReglerMode::Fixed);
         renderer.regler().setFixed(kFixedHue, 0, kFixedAfterMs);
-        QCOMPARE(renderer.regler().hue(0), std::optional<double>(kFixedHue));
-        QCOMPARE(renderer.regler().stepHue(0), std::optional<double>(kFixedHue));
+        QCOMPARE(renderer.regler().hue(0), kFixedHue);
+        QCOMPARE(renderer.regler().stepHue(0), kFixedHue);
         const QImage editor = renderOverlayImage(renderer, overlay);
         QCOMPARE(editor.size(), o.size);
 
@@ -2376,7 +2371,7 @@ private slots:
         QVERIFY2(exceeded.isEmpty(), qPrintable(QStringLiteral("Seite–Editor über der Grenze (Bilder in %1):\n").arg(kOut)
                                                  + exceeded.join(QLatin1Char('\n'))));
 
-        // Absichtlicher Fehler: Editor auf 249° statt 299°, im Bereich «Durchlauf» (Quelle «Kanalpunkte»)
+        // Absichtlicher Fehler: Editor auf 249° statt 299°, im Bereich «Durchlauf»
         renderer.regler().setFixed(kFixedHue - 50, 0, kFixedAfterMs);
         const QImage wrong = renderOverlayImage(renderer, overlay);
         const auto region = std::find_if(o.regions.cbegin(), o.regions.cend(),

@@ -11,8 +11,8 @@
 //   Zeitpunkt zählen und erledigen; counted verhindert doppeltes Zählen.
 // B9: Probelauf (Plan 5.5): Einlösungen mit der Marke demo zählen wie echte, auch mit den festen
 // Kennungen aus demoRewardId, werden aber nie auf Twitch erledigt (kein PATCH).
-// - Erstes Ziel ohne früheres: kein Übergang (from_hue = hue), weil der Farbton der Quelle je Quelle
-//   verschieden sein kann; jedes weitere Ziel beginnt beim gerade gezeigten Farbton.
+// - Jedes Ziel beginnt beim gerade gezeigten Farbton, das erste beim festen Farbton (P17b-3: eine
+//   Farbwahl für alle Quellen, kein Farbton je Quelle mehr).
 // P17 B1: Durchlauf des Reglers (Plan P17 3.1 bis 3.3): [farbwahl] modus und runde_min, Anker bei
 // jedem Wechsel ohne Sprung, Einlösungen zählen im Durchlauf weiter, wirken aber nicht; color_vote und
 // «event: hue» mit mode, cycle_ms, anchor_hue, anchor_elapsed_ms und clock_ms. Der Durchlauf selbst
@@ -103,31 +103,37 @@ qint64 fixedElapsedMs(const ColorCoreState &c)
                                        : dss::kHueTransitionMs;
 }
 
-// Gerade gezeigter Farbton am Regler: im Durchlauf aus dem Anker, bei «Fest» aus dem Übergang zum
-// festen Farbton, sonst aus dem Übergang der Abstimmung (mitten im Übergang dort, wo er gerade ist);
-// leer ohne Stimme
-std::optional<double> shownHue(const ColorCoreState &c)
+// Gezeigter fester Farbton (mitten im Übergang dort, wo er gerade ist)
+double shownFixedHue(const ColorCoreState &c)
+{
+    return dss::transitionHue(c.fixedFrom, c.fixedHue, fixedElapsedMs(c));
+}
+
+// Gerade gezeigter Farbton am Regler: im Durchlauf aus dem Anker, bei «Fest» und (P17b-3) bei
+// «Kanalpunkte» ohne Stimme aus dem Übergang zum festen Farbton, sonst aus dem Übergang der
+// Abstimmung (mitten im Übergang dort, wo er gerade ist). Gleich wie ReglerState::hue.
+double shownHue(const ColorCoreState &c)
 {
     if (c.mode == dss::ReglerMode::Auto)
         return dss::reglerHue(c.anchorHue, c.anchor.elapsed(), c.cycleMs);
-    if (c.mode == dss::ReglerMode::Fixed)
-        return dss::transitionHue(c.fixedFrom, c.fixedHue, fixedElapsedMs(c));
     const std::optional<double> hue = c.vote.data().hue;
-    if (!hue)
-        return std::nullopt;
+    if (c.mode == dss::ReglerMode::Fixed || !hue)
+        return shownFixedHue(c);
     return c.transition.isValid() ? dss::transitionHue(c.fromHue, *hue, c.transition.elapsed()) : *hue;
 }
 
 // P17 B1: Modus und Runde übernehmen (Plan P17 3.1); true, wenn sich etwas geändert hat.
-// - Start im Modus «Automatisch»: Durchlauf ab dem gespeicherten Ziel, sonst ab 195 Grad.
+// - Start im Modus «Automatisch»: Durchlauf ab dem gespeicherten Ziel, sonst ab dem festen Farbton.
 // - «Kanalpunkte» → «Automatisch» und neue Runde: neuer Anker beim gezeigten Farbton, ohne Sprung.
 // - «Automatisch» → «Kanalpunkte»: Übergang vom gezeigten Farbton zum Ziel der Abstimmung mit Gewicht;
 //   ohne Gewicht wird der gezeigte Farbton das Ziel (der Regler bleibt stehen).
 // P17b-1: Modus «Fest» (fixedHue aus [farbwahl] farbton):
-// - Start im Modus «Fest»: gleich beim festen Farbton, ohne Übergang.
-// - Wechsel nach «Fest» und neuer Farbton im Modus «Fest»: Übergang 4 s vom gezeigten Farbton zum
-//   festen (ohne gezeigten Farbton, also ohne Stimme, gleich dort).
+// - Start: gleich beim festen Farbton, ohne Übergang.
+// - Wechsel nach «Fest» und neuer fester Farbton, wo er gilt: Übergang 4 s vom gezeigten Farbton zum
+//   festen.
 // - «Fest» → «Automatisch» und «Fest» → «Kanalpunkte» wie aus «Automatisch».
+// P17b-3: Der feste Farbton gilt auch bei «Kanalpunkte», solange niemand gewählt hat (kein Ziel in
+// farbwahl.json). Wechsel nach «Kanalpunkte» ohne Ziel und ohne Gewicht: Übergang zum festen Farbton.
 bool applyRegler(ColorCoreState &c, dss::ReglerMode mode, qint64 cycleMs, double fixedHue)
 {
     if (!c.modeApplied) {
@@ -137,7 +143,7 @@ bool applyRegler(ColorCoreState &c, dss::ReglerMode mode, qint64 cycleMs, double
         c.fixedHue = fixedHue;
         c.fixedFrom = fixedHue;
         if (mode == dss::ReglerMode::Auto) {
-            c.anchorHue = c.vote.data().hue.value_or(dss::kColorAreaDefaultHue);
+            c.anchorHue = c.vote.data().hue.value_or(fixedHue);
             c.anchor.start();
             qInfo("Farbwahl: Durchlauf ab %.1f Grad, Runde %lld s", c.anchorHue, static_cast<long long>(cycleMs / 1000));
         } else if (mode == dss::ReglerMode::Fixed) {
@@ -145,26 +151,40 @@ bool applyRegler(ColorCoreState &c, dss::ReglerMode mode, qint64 cycleMs, double
         }
         return false;
     }
-    const bool fixedChanged = mode == dss::ReglerMode::Fixed && fixedHue != c.fixedHue;
-    if (mode == c.mode && cycleMs == c.cycleMs && !fixedChanged) {
-        c.fixedHue = fixedHue; // ausserhalb von «Fest» ohne Wirkung
+    if (mode == c.mode && cycleMs == c.cycleMs && fixedHue == c.fixedHue)
         return false;
-    }
-    const std::optional<double> shown = shownHue(c);
-    if (mode == dss::ReglerMode::Auto) {
-        c.anchorHue = shown.value_or(dss::kColorAreaDefaultHue);
-        c.anchor.start();
-        qInfo("Farbwahl: Durchlauf ab %.1f Grad, Runde %lld s", c.anchorHue, static_cast<long long>(cycleMs / 1000));
-    } else if (mode == dss::ReglerMode::Fixed) {
-        c.fixedFrom = shown.value_or(fixedHue);
+    const double shown = shownHue(c);
+    const bool voted = c.vote.data().hue.has_value();
+    const auto toFixed = [&c, fixedHue](double from) {
+        c.fixedFrom = from;
         c.fixedTransition.start();
-        qInfo("Farbwahl: fest, von %.1f nach %.1f Grad", c.fixedFrom, fixedHue);
+        qInfo("Farbwahl: fest, von %.1f nach %.1f Grad", from, fixedHue);
+    };
+    if (mode == dss::ReglerMode::Auto) {
+        if (c.mode != mode || cycleMs != c.cycleMs) {
+            c.anchorHue = shown;
+            c.anchor.start();
+            qInfo("Farbwahl: Durchlauf ab %.1f Grad, Runde %lld s", c.anchorHue, static_cast<long long>(cycleMs / 1000));
+        }
+        c.fixedFrom = fixedHue; // im Durchlauf ohne Wirkung, kein Übergang
+        c.fixedTransition.invalidate();
+    } else if (mode == dss::ReglerMode::Fixed) {
+        toFixed(shown);
     } else if (c.mode != dss::ReglerMode::Points) {
         const std::optional<double> target = c.vote.targetHue(QDateTime::currentDateTimeUtc());
-        c.vote.setHue(target.value_or(*shown));
-        c.fromHue = *shown;
-        c.transition.start();
-        qInfo("Farbwahl: Kanalpunkte, von %.1f nach %.1f Grad", *shown, *c.vote.data().hue);
+        if (target || voted) {
+            c.vote.setHue(target.value_or(shown));
+            c.fromHue = shown;
+            c.transition.start();
+            qInfo("Farbwahl: Kanalpunkte, von %.1f nach %.1f Grad", shown, *c.vote.data().hue);
+        } else {
+            toFixed(shown);
+        }
+    } else if (!voted) {
+        toFixed(shownFixedHue(c)); // Kanalpunkte ohne Stimme: neue Startfarbe
+    } else {
+        c.fixedFrom = fixedHue; // Kanalpunkte mit Stimme: ohne Wirkung
+        c.fixedTransition.invalidate();
     }
     c.mode = mode;
     c.cycleMs = cycleMs;
@@ -251,7 +271,6 @@ QJsonObject CoreService::hueData() const
     const auto hue = c.vote.data().hue;
     // P17 B1: Felder des Durchlaufs wie in color_vote (anchor_* nur bei auto, sonst null)
     const bool autoMode = c.mode == dss::ReglerMode::Auto;
-    const bool fixedMode = c.mode == dss::ReglerMode::Fixed;
     return {{QStringLiteral("hue"), hue ? QJsonValue(*hue) : QJsonValue(QJsonValue::Null)},
             {QStringLiteral("from_hue"), c.fromHue},
             {QStringLiteral("transition_ms"), double(dss::kHueTransitionMs)},
@@ -262,11 +281,10 @@ QJsonObject CoreService::hueData() const
             {QStringLiteral("anchor_elapsed_ms"),
              autoMode ? QJsonValue(double(c.anchor.elapsed())) : QJsonValue(QJsonValue::Null)},
             {QStringLiteral("clock_ms"), double(c.clock.elapsed())},
-            // P17b-1: Übergang zum festen Farbton (nur bei fixed, sonst null)
-            {QStringLiteral("fixed_hue"), fixedMode ? QJsonValue(c.fixedHue) : QJsonValue(QJsonValue::Null)},
-            {QStringLiteral("fixed_from_hue"), fixedMode ? QJsonValue(c.fixedFrom) : QJsonValue(QJsonValue::Null)},
-            {QStringLiteral("fixed_elapsed_ms"),
-             fixedMode ? QJsonValue(double(fixedElapsedMs(c))) : QJsonValue(QJsonValue::Null)}};
+            // P17b-1: Übergang zum festen Farbton; P17b-3: in jedem Modus
+            {QStringLiteral("fixed_hue"), c.fixedHue},
+            {QStringLiteral("fixed_from_hue"), c.fixedFrom},
+            {QStringLiteral("fixed_elapsed_ms"), double(fixedElapsedMs(c))}};
 }
 
 QJsonObject CoreService::colorVoteMessage() const
@@ -309,11 +327,10 @@ QJsonObject CoreService::colorVoteMessage() const
     if (c.mode == dss::ReglerMode::Auto) {
         info.anchorHue = c.anchorHue;
         info.anchorElapsedMs = qint64(hue.value(QStringLiteral("anchor_elapsed_ms")).toDouble());
-    } else if (c.mode == dss::ReglerMode::Fixed) { // P17b-1
-        info.fixedHue = c.fixedHue;
-        info.fixedFromHue = c.fixedFrom;
-        info.fixedElapsedMs = qint64(hue.value(QStringLiteral("fixed_elapsed_ms")).toDouble());
     }
+    info.fixedHue = c.fixedHue; // P17b-1, P17b-3: in jedem Modus
+    info.fixedFromHue = c.fixedFrom;
+    info.fixedElapsedMs = qint64(hue.value(QStringLiteral("fixed_elapsed_ms")).toDouble());
     info.clockMs = qint64(hue.value(QStringLiteral("clock_ms")).toDouble());
     return dss::colorVoteMessage(info);
 }
@@ -322,13 +339,14 @@ void CoreService::recalcColorVote(bool force)
 {
     ColorCoreState &c = *m_color;
     const std::optional<double> before = c.vote.data().hue;
-    // Gerade gezeigter Farbton (mitten im Übergang: dort beginnt der neue)
-    const double shown = !before ? 0
+    // Gerade gezeigter Farbton der Abstimmung (mitten im Übergang: dort beginnt der neue); P17b-3:
+    // das erste Ziel beginnt beim gezeigten festen Farbton
+    const double shown = !before ? shownFixedHue(c)
                          : c.transition.isValid() ? dss::transitionHue(c.fromHue, *before, c.transition.elapsed())
                                                   : *before;
     const bool newTarget = c.vote.update(QDateTime::currentDateTimeUtc());
     if (newTarget) {
-        c.fromHue = before ? shown : *c.vote.data().hue;
+        c.fromHue = shown;
         c.transition.start();
         qInfo("Farbwahl: neues Ziel %.1f Grad", *c.vote.data().hue);
     }
@@ -407,6 +425,11 @@ void CoreService::handleColorVoteRequest(QLocalSocket *socket, const QJsonObject
             send(socket, dss::changeResultMessage({requestId, false, QUuid(), QString::fromLatin1(dss::err::kRejected),
                                                    QStringLiteral("farbwahl.json ist ungültig: %1").arg(m_color->fileError)}));
             return;
+        }
+        // P17b-3: bei «Kanalpunkte» danach Übergang vom gezeigten zum festen Farbton
+        if (m_color->mode == dss::ReglerMode::Points) {
+            m_color->fixedFrom = shownHue(*m_color);
+            m_color->fixedTransition.start();
         }
         m_color->vote.reset();
         qInfo("Farbwahl: Stand zurückgesetzt");

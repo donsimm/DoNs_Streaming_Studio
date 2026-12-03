@@ -35,7 +35,6 @@ inline constexpr int kChatFontSizeMax = 200;
 inline constexpr int kChatMaxMessagesMax = 50; // 0 = so viele, wie in den Kasten passen
 inline constexpr int kChatFadeAfterMax = 3600; // Sekunden, 0 = nie ausblenden
 // Art "background" (P16, Plan Abschnitt 2)
-inline constexpr int kHueMax = 359;
 inline constexpr int kSaturationMax = 200; // Prozent
 inline constexpr int kGlowMax = 100;       // Prozent
 inline constexpr int kBarHeightMin = 4;
@@ -51,21 +50,18 @@ inline constexpr int kColorAreaDefaultHeight = 384;
 enum class SourceKind { Text, Image, Video, Chat, Background, ColorArea };
 enum class TextAlign { Left, Center, Right };
 enum class ChatPlatforms { Twitch, YouTube, Both };
-enum class HueMode { Vote, Fixed };
 enum class ChatNewestAt { Bottom, Top };
 enum class ColorAreaShape { Frame, Fill };
 
 // Namen wie in der Datei: "text", "image", "video", "chat", "background", "color_area" bzw.
-// "left", "center", "right" bzw. "twitch", "youtube", "both" bzw. "vote", "fixed" bzw. "bottom",
-// "top" bzw. "frame", "fill"
+// "left", "center", "right" bzw. "twitch", "youtube", "both" bzw. "bottom", "top" bzw. "frame",
+// "fill"
 QString sourceKindName(SourceKind kind);
 bool sourceKindFromName(const QString &name, SourceKind *kind);
 QString textAlignName(TextAlign align);
 bool textAlignFromName(const QString &name, TextAlign *align);
 QString chatPlatformsName(ChatPlatforms platforms);
 bool chatPlatformsFromName(const QString &name, ChatPlatforms *platforms);
-QString hueModeName(HueMode mode);
-bool hueModeFromName(const QString &name, HueMode *mode);
 QString chatNewestAtName(ChatNewestAt newestAt);
 bool chatNewestAtFromName(const QString &name, ChatNewestAt *newestAt);
 QString colorAreaShapeName(ColorAreaShape shape);
@@ -107,10 +103,10 @@ struct ChatProperties
 };
 
 // Eigenschaften der Art "background" (P16, Plan Abschnitt 2). Die Bilder stehen nicht im Format.
+// P17b-3 (Format 8): kein Farbton je Quelle mehr, die Farbe kommt immer vom Regler (Entscheid
+// Nutzer, 03.12.2026).
 struct BackgroundProperties
 {
-    HueMode hueMode = HueMode::Vote;
-    int hue = 195;        // Farbton 0 bis 359; bei Vote der Farbton, solange es keine Stimme gibt
     int saturation = 50;  // Prozent, 0 bis 200 (0 = Originalbild)
     int glow = 20;        // Prozent, 0 bis 100
     bool bar = true;      // Farbleiste mit Regler zeigen
@@ -244,8 +240,7 @@ struct SourceChanges
     std::optional<bool> chatShadow;
     std::optional<bool> chatPlatformIcon;
     // P16 B7: nur Hintergrund (Plan P16, Abschnitt 2), Grenzen wie in BackgroundProperties
-    std::optional<HueMode> hueMode;
-    std::optional<int> hue;
+    // (P17b-3: ohne hue_mode und hue)
     std::optional<int> saturation;
     std::optional<int> glow;
     std::optional<bool> bar;

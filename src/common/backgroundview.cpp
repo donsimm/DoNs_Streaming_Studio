@@ -27,12 +27,8 @@ QString nearestVoteColorName(double hue)
     return voteColorName(best);
 }
 
-QString backgroundNowText(const BackgroundProperties &background,
-                          const std::optional<ColorVoteInfo> &vote, bool connected,
-                          qint64 voteAgeMs)
+QString backgroundNowText(const std::optional<ColorVoteInfo> &vote, bool connected, qint64 voteAgeMs)
 {
-    if (background.hueMode == HueMode::Fixed)
-        return QStringLiteral("fest");
     if (!connected || !vote)
         return QStringLiteral("–");
     if (vote->mode == ReglerMode::Auto) {
@@ -42,7 +38,7 @@ QString backgroundNowText(const BackgroundProperties &background,
         return QStringLiteral("Automatisch, %1 °").arg(int(std::lround(hue)) % 360);
     }
     if (vote->mode == ReglerMode::Fixed) { // P17b-1: Ziel des festen Farbtons
-        const double hue = vote->fixedHue.value_or(kColorAreaDefaultHue);
+        const double hue = vote->fixedHue;
         return QStringLiteral("Fest, %1, %2 °").arg(nearestVoteColorName(hue)).arg(int(std::lround(hue)) % 360);
     }
     if (!vote->hue)
@@ -92,7 +88,7 @@ double shownReglerFixedHue(const std::optional<SettingsInfo> &settings,
 {
     if (settings)
         return settings->settings.colorFixedHue;
-    return vote && vote->fixedHue ? *vote->fixedHue : kColorAreaDefaultHue;
+    return vote ? vote->fixedHue : kColorAreaDefaultHue;
 }
 
 QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connected)
@@ -105,13 +101,10 @@ QString reglerRewardsHint(const std::optional<ColorVoteInfo> &vote, bool connect
     return foreign ? QStringLiteral("Belohnungen nicht pausiert: von einem anderen Programm angelegt") : QString();
 }
 
-QString reglerChoiceToolTip(bool withSourceFixed)
+QString reglerChoiceToolTip()
 {
-    QString text = QStringLiteral("Kanalpunkte, Automatisch und Fest gelten für alle Hintergründe und Farbflächen\n")
+    return QStringLiteral("Kanalpunkte, Automatisch und Fest gelten für alle Hintergründe und Farbflächen\n")
         + reglerFixedHueToolTip();
-    if (withSourceFixed)
-        text += QLatin1Char('\n') + reglerSourceFixedHueToolTip();
-    return text;
 }
 
 QString reglerFixedHueToolTip()
@@ -119,9 +112,34 @@ QString reglerFixedHueToolTip()
     return QStringLiteral("Fest: alle Quellen in diesem Farbton, Belohnungen auf Twitch pausiert");
 }
 
-QString reglerSourceFixedHueToolTip()
+QString reglerPointsHueToolTip()
 {
-    return QStringLiteral("Fest (nur dieser Hintergrund): nur diese Quelle, der Regler läuft für die anderen weiter");
+    return QStringLiteral("Kanalpunkte: Farbe, solange niemand gewählt hat");
+}
+
+QString reglerAutoHueToolTip()
+{
+    return QStringLiteral("Im Modus Automatisch läuft der Farbton von selbst");
+}
+
+ReglerChoice shownReglerChoice(const std::optional<SettingsInfo> &settings, const std::optional<ColorVoteInfo> &vote)
+{
+    switch (shownReglerMode(settings, vote)) {
+    case ReglerMode::Auto: return ReglerChoice::Auto;
+    case ReglerMode::Fixed: return ReglerChoice::Fixed;
+    case ReglerMode::Points: break;
+    }
+    return ReglerChoice::Points;
+}
+
+QString reglerHueToolTip(ReglerChoice choice)
+{
+    switch (choice) {
+    case ReglerChoice::Auto: return reglerAutoHueToolTip();
+    case ReglerChoice::Fixed: return reglerFixedHueToolTip();
+    case ReglerChoice::Points: break;
+    }
+    return reglerPointsHueToolTip();
 }
 
 QString reglerCycleToolTip()
@@ -136,37 +154,20 @@ BackgroundPageView backgroundPageView(const BackgroundProperties &background,
                                       const std::optional<SettingsInfo> &settings, qint64 voteAgeMs)
 {
     BackgroundPageView v;
-    v.nowText = backgroundNowText(background, vote, connected, voteAgeMs);
+    v.nowText = backgroundNowText(vote, connected, voteAgeMs);
     // Hinweis zu den Belohnungen zuerst (eine Zeile, sonst schneidet die feste Höhe von drei Zeilen
     // ihn nach vielen Bilder-Zeilen ab), darunter die Bilder
     QStringList hints;
-    if (connected) {
-        if (background.hueMode == HueMode::Vote)
-            hints << reglerRewardsHint(vote, connected);
-        hints << backgroundFilesHint(files, dir);
-    }
+    if (connected)
+        hints << reglerRewardsHint(vote, connected) << backgroundFilesHint(files, dir);
     hints.removeAll(QString());
     v.hint = hints.join(QLatin1Char('\n'));
-    if (background.hueMode == HueMode::Fixed) {
-        v.choice = ReglerChoice::SourceFixed;
-    } else {
-        switch (shownReglerMode(settings, vote)) {
-        case ReglerMode::Auto: v.choice = ReglerChoice::Auto; break;
-        case ReglerMode::Fixed: v.choice = ReglerChoice::Fixed; break;
-        case ReglerMode::Points: v.choice = ReglerChoice::Points; break;
-        }
-    }
+    v.choice = shownReglerChoice(settings, vote);
     v.cycleMinutes = shownReglerCycle(settings);
     v.cycleEnabled = v.choice == ReglerChoice::Auto;
     v.hueEnabled = v.choice != ReglerChoice::Auto;
-    v.hueFromCore = v.choice == ReglerChoice::Fixed;
-    v.hue = v.hueFromCore ? shownReglerFixedHue(settings, vote) : background.hue;
-    switch (v.choice) {
-    case ReglerChoice::Auto: v.hueToolTip = QStringLiteral("Im Modus Automatisch läuft der Farbton von selbst"); break;
-    case ReglerChoice::Points: v.hueToolTip = QStringLiteral("Farbton, solange niemand gewählt hat"); break;
-    case ReglerChoice::Fixed: v.hueToolTip = reglerFixedHueToolTip(); break;
-    case ReglerChoice::SourceFixed: v.hueToolTip = reglerSourceFixedHueToolTip(); break;
-    }
+    v.hue = shownReglerFixedHue(settings, vote);
+    v.hueToolTip = reglerHueToolTip(v.choice);
     v.barHeightEnabled = background.bar;
     return v;
 }
@@ -296,9 +297,9 @@ QString colorRewardsCreateQuestion(const ColorVoteInfo &vote, int cost)
 QString colorVoteResetQuestion()
 {
     // Nicht «die Farbe bleibt stehen» (Checkliste): ColorVote::reset löscht auch das Ziel, danach gilt
-    // der Farbton der Quelle.
-    return QStringLiteral("Abstimmung zurücksetzen? Alle Punkte verfallen, der Hintergrund zeigt wieder "
-                          "seinen eigenen Farbton.");
+    // bei Kanalpunkte der feste Farbton (P17b-3, Zeile «Farbton»).
+    return QStringLiteral("Abstimmung zurücksetzen? Alle Punkte verfallen, Hintergründe und Farbflächen zeigen "
+                          "wieder die Startfarbe.");
 }
 
 } // namespace dss

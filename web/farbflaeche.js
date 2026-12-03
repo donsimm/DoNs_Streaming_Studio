@@ -6,7 +6,7 @@
 //   1. Grundschein (nur mit Glow): Strich der Breite b auf der Randlinie mit spitzen Ecken,
 //      Unschärfe σ 8 (filter blur), Deckkraft 60 %, Öffnung entfernt; Maske nur bei neuer Grösse,
 //      Form, Rand oder Radius, je Farbstufe eingefärbt (source-in).
-//   2. Fläche oder Rahmen (gerade-ungerade-Füllung) in barColor(stepHue), ohne Stimme 195°.
+//   2. Fläche oder Rahmen (gerade-ungerade-Füllung) in barColor(stepHue) (P17b-3: ohne Stimme der feste Farbton).
 //   3. Lichtlauf (nur mit Glow): Lichtpunkte aus colorAreaLights mit radialem Verlauf in der
 //      aufgehellten Farbe (OKLCH L 0,90, C 0,10) in einer eigenen Ebene, Öffnung entfernt.
 // Farbton und Phase kommen aus window.dssRegler (regler.js). Mit Glow wird je Bild des Browsers
@@ -120,8 +120,7 @@
     return lights;
   }
 
-  // Zeichnen (F3); Werte wie ColorAreaRenderer und kColorAreaDefaultHue (colorarea.h)
-  const kColorAreaDefaultHue = 195;
+  // Zeichnen (F3); Werte wie ColorAreaRenderer
   const kLightLightness = 0.90;
   const kLightChroma = 0.10;
   const canvases = new Set();
@@ -137,8 +136,7 @@
 
   function currentHue() {
     const regler = window.dssRegler;
-    const hue = regler.stepHue(regler.now());
-    return hue === null ? kColorAreaDefaultHue : hue;
+    return regler.stepHue(regler.now());
   }
 
   // Kasten als Pfad (um d verschoben); leer zeichnet nichts

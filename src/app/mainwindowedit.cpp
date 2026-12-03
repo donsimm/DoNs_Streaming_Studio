@@ -228,7 +228,7 @@ void MainWindow::connectEditing()
         update.colorCycleMinutes = minutes;
         sendReglerSettings(update);
     };
-    // P17b-2: «Farbton» im Modus Fest als Teiländerung des Kerns
+    // P17b-2: «Farbton» als Teiländerung des Kerns (P17b-3: in jedem Modus ausser Automatisch)
     const auto fixedHue = [this](double hue) {
         dss::SettingsUpdate update;
         update.colorFixedHue = hue;
@@ -260,8 +260,8 @@ void MainWindow::connectEditing()
         const std::optional<dss::Overlay> overlay = selectedOverlay();
         const dss::Source *source = overlay ? dss::findSource(*overlay, m_selectedSource) : nullptr;
         if (source && source->kind == dss::SourceKind::Background)
-            m_propertiesDock.background.now->setText(dss::backgroundNowText(
-                source->background, m_client->colorVote(), m_client->isConnected(), colorVoteAgeMs()));
+            m_propertiesDock.background.now->setText(
+                dss::backgroundNowText(m_client->colorVote(), m_client->isConnected(), colorVoteAgeMs()));
         else if (source && source->kind == dss::SourceKind::ColorArea)
             m_propertiesDock.colorArea.now->setText(
                 dss::colorAreaNowText(m_client->colorVote(), m_client->isConnected(), colorVoteAgeMs()));
@@ -796,22 +796,8 @@ void MainWindow::updateSelectedSource(const dss::SourceChanges &changes, const Q
 
 void MainWindow::chooseRegler(dss::ReglerChoice choice)
 {
-    const std::optional<dss::Overlay> overlay = selectedOverlay();
-    const dss::Source *source = overlay ? dss::findSource(*overlay, m_selectedSource) : nullptr;
-    if (!source)
-        return;
-    // «Fest (nur dieser Hintergrund)» gilt nur für diesen Hintergrund; Kanalpunkte, Automatisch und
-    // Fest holen ihn zurück an den Regler (nur wenn nötig) und stellen den Regler für alle Quellen
-    // (Checkliste P17, V1; Fest seit P17b-2 mit dem festen Farbton des Kerns).
-    const bool sourceFixed = source->kind == dss::SourceKind::Background
-        && source->background.hueMode == dss::HueMode::Fixed;
-    if (choice == dss::ReglerChoice::SourceFixed || sourceFixed) {
-        dss::SourceChanges c;
-        c.hueMode = choice == dss::ReglerChoice::SourceFixed ? dss::HueMode::Fixed : dss::HueMode::Vote;
-        updateSelectedSource(c, QStringLiteral("hueMode"));
-    }
-    if (choice == dss::ReglerChoice::SourceFixed)
-        return;
+    // Kanalpunkte, Automatisch und Fest stellen den Regler für alle Quellen (Checkliste P17, V1; Fest
+    // seit P17b-2; P17b-3: keine Einstellung je Quelle mehr).
     dss::ReglerMode mode = dss::ReglerMode::Points;
     if (choice == dss::ReglerChoice::Auto)
         mode = dss::ReglerMode::Auto;

@@ -96,7 +96,7 @@ Beispiel: «Überblick Start» oben, darunter der Ordner «Szenen» mit einem Ov
 
 | Feld | Typ | Bereich | Bedeutung |
 |---|---|---|---|
-| `format_version` | ganze Zahl | `1` bis `7` | Version des Formats. Geschrieben wird immer `7`. Eine höhere Zahl wird abgewiesen, nicht geraten. Versionen 1 (P04 bis P08), 2 (P09), 3 (P09b bis P10-vor), 4 (P10 bis P12b b4), 5 (P12b bis P15) und 6 (P16) werden weiter gelesen, siehe «Versionen». |
+| `format_version` | ganze Zahl | `1` bis `8` | Version des Formats. Geschrieben wird immer `8`. Eine höhere Zahl wird abgewiesen, nicht geraten. Versionen 1 (P04 bis P08), 2 (P09), 3 (P09b bis P10-vor), 4 (P10 bis P12b b4), 5 (P12b bis P15), 6 (P16) und 7 (P17 bis P17b-2) werden weiter gelesen, siehe «Versionen». |
 | `id` | Text | UUID, Kleinbuchstaben, ohne Klammern | Kennung, ändert sich nie. Bestimmt den Dateinamen. |
 | `name` | Text | nicht leer (nicht nur Leerzeichen) | frei wählbarer Name |
 | `address` | Text | `a-z`, `0-9`, einzelne `-` dazwischen | Adresse für die Browserquelle, siehe «Adresse» |
@@ -181,14 +181,12 @@ Der Kasten der Quelle bestimmt, wie viel Platz die Nachrichten haben; `max_messa
 
 | Feld | Typ | Bereich | Bedeutung |
 |---|---|---|---|
-| `hue_mode` | Text | `vote`, `fixed` | Farbe aus der Kanalpunkte-Abstimmung (`vote`) oder fest (`fixed`); beim Hinzufügen `vote` |
-| `hue` | ganze Zahl | 0 bis 359 | fester Farbton in Grad; bei `vote` der Farbton, solange es keine Stimme gibt; beim Hinzufügen `195` (Türkis) |
 | `saturation` | ganze Zahl | 0 bis 200 | Stärke der Einfärbung in Prozent (`0` = Originalbild); beim Hinzufügen `50` |
 | `glow` | ganze Zahl | 0 bis 100 | Stärke des Glows in Prozent; beim Hinzufügen `20` |
 | `bar` | true/false | | Farbleiste mit Regler unten über die ganze Breite zeigen; beim Hinzufügen `true` |
 | `bar_height` | ganze Zahl | 4 bis 100 | Höhe der Leiste in Pixeln; beim Hinzufügen `12` |
 
-Die Bilder des Hintergrunds stehen nicht im Format; Stand und Verlauf der Abstimmung sind Laufdaten. Die Standardwerte von `saturation` und `glow` stammen aus der Vorlage des Lotse-Tools (`--bild-bunt .5`, `--bild-glow .2`).
+Die Farbe steht nicht in der Quelle: Seit Version 8 (P17b-3, Entscheid des Nutzers 2026-12-03) gibt es nur eine Farbwahl für alle Hintergründe und Farbflächen, eingestellt im Kern (`kern.ini`, Abschnitt `[farbwahl]`, `docs/08-kern-schnittstelle.md`). Bis Version 7 standen hier `hue_mode` (`vote`, `fixed`) und `hue` (0 bis 359); sie werden beim Lesen geprüft und verworfen. Die Bilder des Hintergrunds stehen nicht im Format; Stand und Verlauf der Abstimmung sind Laufdaten. Die Standardwerte von `saturation` und `glow` stammen aus der Vorlage des Lotse-Tools (`--bild-bunt .5`, `--bild-glow .2`).
 
 ### Art `color_area` (P17, seit Version 7)
 
@@ -367,8 +365,9 @@ Seit P15. Die Dateien des Kamera-Dienstes liegen **auf dem Streaming-PC**, nicht
 | 5 | P12b | neue Pflichtfelder `video.volume` und `video.muted` (Ton der Videos, E-20). Neue Version aus demselben Grund wie 4: Im Einsatz gibt es Dateien in Version 4; `scripts/installieren.sh` wandelt sie beim nächsten Installieren um (`dss-core --umwandeln`, mit Sicherung). Testdaten `tests/daten/formate/` (Fall «format-fuenf») |
 | 6 | P16 | neue Arten `chat` und `background`. Neue Version, weil ein Programm mit Version 5 eine Datei mit einer unbekannten Art als ungültig verwerfen würde; mit Version 6 meldet es «neueres Format» (`dss-core --format-pruefen`, Exit-Code 5). Für `text`, `image`, `video` ändert sich nichts; `dss-core --umwandeln` hebt bei Version 5 nur die Nummer. Testdaten `tests/daten/formate/` (Fall «format-sechs») |
 | 7 | P17 | neues Pflichtfeld `chat.newest_at` und neue Art `color_area`. Neue Version, weil ein Programm mit Version 6 eine Datei mit unbekannter Art oder unbekanntem Feld als ungültig verwerfen würde; mit Version 7 meldet es «neueres Format» (`dss-core --format-pruefen`, Exit-Code 5). Für `text`, `image`, `video`, `background` ändert sich nichts; `dss-core --umwandeln` setzt bei Version 6 `newest_at` auf `bottom` (wie bisher) und hebt die Nummer. Testdaten `tests/daten/formate/` (Fall «format-sieben») |
+| 8 | P17b-3 | `background.hue_mode` und `background.hue` entfallen (eine Farbwahl für alles, Entscheid des Nutzers 2026-12-03). Neue Version, weil ein Programm mit Version 7 die Datei ohne diese Pflichtfelder als ungültig verwerfen würde; mit Version 8 meldet es «neueres Format» (`dss-core --format-pruefen`, Exit-Code 5). `dss-core --umwandeln` entfernt bei Version 6 und 7 die beiden Felder (auch `hue_mode` `fixed`, ohne Fehler) und hebt die Nummer; für die übrigen Arten ändert sich nichts. Testdaten `tests/daten/formate/` (Fall «format-sechs» mit `hue_mode` `fixed`) |
 
-Eine Datei mit Version 1 wird gelesen wie bisher, `hold_at_end` ist dann `false`; in Version 1 ist `hold_at_end` ein unbekanntes Feld, ab Version 2 Pflicht. In Version 1 und 2 sind `flip_horizontal` und `flip_vertical` unbekannte Felder, die Quellen sind dann nicht gespiegelt; ab Version 3 sind sie Pflicht. In Version 1 bis 3 ist `output` ein unbekanntes Feld, die Ausgabe ist dann ein; ab Version 4 ist es Pflicht. In Version 1 bis 4 sind `volume` und `muted` unbekannte Felder, Videos haben dann 100 % und sind nicht stumm; ab Version 5 sind sie Pflicht. In Version 1 bis 5 sind die Arten `chat` und `background` unbekannt (die Datei ist ungültig). In Version 6 ist `chat.newest_at` ein unbekanntes Feld, neue Nachrichten erscheinen dann unten (`bottom`); ab Version 7 ist es Pflicht. In Version 1 bis 6 ist die Art `color_area` unbekannt (die Datei ist ungültig). Beim nächsten Speichern wird die Datei als Version 7 geschrieben. Seit P10a wandelt `scripts/installieren.sh` beim Installieren alle Dateien in älterem Format um (`dss-core --umwandeln`, nach einer Sicherung des ganzen Datenordners); eine Datei in neuerem Format, als die neue Version lesen kann, bricht die Installation ab (`dss-core --format-pruefen`, Exit-Code 5).
+Eine Datei mit Version 1 wird gelesen wie bisher, `hold_at_end` ist dann `false`; in Version 1 ist `hold_at_end` ein unbekanntes Feld, ab Version 2 Pflicht. In Version 1 und 2 sind `flip_horizontal` und `flip_vertical` unbekannte Felder, die Quellen sind dann nicht gespiegelt; ab Version 3 sind sie Pflicht. In Version 1 bis 3 ist `output` ein unbekanntes Feld, die Ausgabe ist dann ein; ab Version 4 ist es Pflicht. In Version 1 bis 4 sind `volume` und `muted` unbekannte Felder, Videos haben dann 100 % und sind nicht stumm; ab Version 5 sind sie Pflicht. In Version 1 bis 5 sind die Arten `chat` und `background` unbekannt (die Datei ist ungültig). In Version 6 ist `chat.newest_at` ein unbekanntes Feld, neue Nachrichten erscheinen dann unten (`bottom`); ab Version 7 ist es Pflicht. In Version 1 bis 6 ist die Art `color_area` unbekannt (die Datei ist ungültig). In Version 6 und 7 sind `background.hue_mode` (`vote` oder `fixed`) und `background.hue` (ganze Zahl) Pflicht, werden geprüft und verworfen; ab Version 8 sind sie unbekannte Felder. Beim nächsten Speichern wird die Datei als Version 8 geschrieben. Seit P10a wandelt `scripts/installieren.sh` beim Installieren alle Dateien in älterem Format um (`dss-core --umwandeln`, nach einer Sicherung des ganzen Datenordners); eine Datei in neuerem Format, als die neue Version lesen kann, bricht die Installation ab (`dss-core --format-pruefen`, Exit-Code 5).
 
 ## Regeln beim Lesen
 
@@ -402,7 +401,7 @@ Overlay «Überblick Start» mit je einer Quelle `background` (hinten), `image`,
 <!-- beispiel-anfang -->
 ```json
 {
-    "format_version": 7,
+    "format_version": 8,
     "id": "db7f47a9-dee3-4de5-b056-40b5b3507607",
     "name": "Überblick Start",
     "address": "ueberblick-start",
@@ -423,8 +422,6 @@ Overlay «Überblick Start» mit je einer Quelle `background` (hinten), `image`,
             "flip_vertical": false,
             "visible": true,
             "background": {
-                "hue_mode": "vote",
-                "hue": 195,
                 "saturation": 50,
                 "glow": 20,
                 "bar": true,

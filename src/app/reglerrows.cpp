@@ -31,7 +31,7 @@ void showHint(QLabel *hint, const QString &text)
     setStyleState(hint, text.isEmpty() ? QString() : QStringLiteral("warning"));
 }
 
-ReglerRows createReglerRows(QGridLayout *g, int row, bool withSourceFixed, QWidget *page)
+ReglerRows createReglerRows(QGridLayout *g, int row, QWidget *page)
 {
     ReglerRows r;
     r.choice = new QComboBox(page);
@@ -39,9 +39,7 @@ ReglerRows createReglerRows(QGridLayout *g, int row, bool withSourceFixed, QWidg
     r.choice->addItem(QStringLiteral("Kanalpunkte"), int(dss::ReglerChoice::Points));
     r.choice->addItem(QStringLiteral("Automatisch"), int(dss::ReglerChoice::Auto));
     r.choice->addItem(QStringLiteral("Fest"), int(dss::ReglerChoice::Fixed));
-    if (withSourceFixed)
-        r.choice->addItem(QStringLiteral("Fest (nur dieser Hintergrund)"), int(dss::ReglerChoice::SourceFixed));
-    r.choice->setToolTip(dss::reglerChoiceToolTip(withSourceFixed));
+    r.choice->setToolTip(dss::reglerChoiceToolTip());
     g->addWidget(new QLabel(QStringLiteral("Farbe"), page), row, 0);
     g->addWidget(r.choice, row, 1);
 
@@ -105,14 +103,10 @@ QSlider *sliderRow(QGridLayout *g, int row, const QString &label, int maximum,
 
 namespace {
 
-// Eigenschaft am Regler: true, solange er den festen Farbton des Kerns in halben Grad zeigt
-constexpr char kFromCore[] = "reglerFromCore";
 constexpr int kHalfSteps = int(1 / dss::kReglerStepDegrees);
 
-QString hueText(const QSlider *slider, int value)
+QString hueText(int value)
 {
-    if (!slider->property(kFromCore).toBool())
-        return QStringLiteral("%1 °").arg(value);
     // Halbe Grad mit Komma (Schweizer Schreibweise der Oberfläche), ganze ohne
     return value % kHalfSteps ? QStringLiteral("%1,5 °").arg(value / kHalfSteps)
                               : QStringLiteral("%1 °").arg(value / kHalfSteps);
@@ -123,40 +117,29 @@ QString hueText(const QSlider *slider, int value)
 ReglerHueRow createReglerHueRow(QGridLayout *g, int row, QWidget *page)
 {
     ReglerHueRow r;
-    // Breite für den längsten Text beider Bereiche («359,5 °»)
-    r.slider = sliderRow(g, row, QStringLiteral("Farbton"), dss::kHueMax,
+    // Breite für den längsten Text («359,5 °»)
+    r.slider = sliderRow(g, row, QStringLiteral("Farbton"), int(dss::kReglerFixedHueMax * kHalfSteps),
                          QStringLiteral("%1,5 °").arg(int(dss::kReglerFixedHueMax)), &r.value, page);
-    r.value->setText(hueText(r.slider, r.slider->value()));
+    r.slider->setPageStep(10 * kHalfSteps);
+    r.slider->setTracking(false);
+    r.value->setText(hueText(r.slider->value()));
     return r;
 }
 
-void showReglerHue(const ReglerHueRow &r, bool fromCore, double hue, bool keep)
+void showReglerHue(const ReglerHueRow &r, double hue, bool keep)
 {
     const QSignalBlocker block(r.slider);
-    if (r.slider->property(kFromCore).toBool() != fromCore) {
-        r.slider->setProperty(kFromCore, fromCore);
-        r.slider->setRange(0, fromCore ? int(dss::kReglerFixedHueMax * kHalfSteps) : dss::kHueMax);
-        r.slider->setPageStep(fromCore ? 10 * kHalfSteps : 10);
-        r.slider->setTracking(!fromCore);
-        keep = false; // anderer Bereich: alter Wert passt nicht mehr
-    }
     if (!keep && !r.slider->isSliderDown())
-        r.slider->setValue(int(std::lround(fromCore ? hue * kHalfSteps : hue)));
-    r.value->setText(hueText(r.slider, r.slider->sliderPosition()));
+        r.slider->setValue(int(std::lround(hue * kHalfSteps)));
+    r.value->setText(hueText(r.slider->sliderPosition()));
 }
 
-void connectReglerHue(const ReglerHueRow &r, QObject *context, const std::function<void(int)> &sourceHue,
-                      const std::function<void(double)> &coreHue)
+void connectReglerHue(const ReglerHueRow &r, QObject *context, const std::function<void(double)> &coreHue)
 {
-    // Der Text folgt auch beim Ziehen ohne Meldung (fester Farbton meldet erst beim Loslassen).
-    QObject::connect(r.slider, &QSlider::sliderMoved, context, [r](int value) {
-        r.value->setText(hueText(r.slider, value));
-    });
-    QObject::connect(r.slider, &QSlider::valueChanged, context, [r, sourceHue, coreHue](int value) {
-        r.value->setText(hueText(r.slider, value));
-        if (r.slider->property(kFromCore).toBool())
-            coreHue(double(value) / kHalfSteps);
-        else
-            sourceHue(value);
+    // Der Text folgt auch beim Ziehen ohne Meldung (der Regler meldet erst beim Loslassen).
+    QObject::connect(r.slider, &QSlider::sliderMoved, context, [r](int value) { r.value->setText(hueText(value)); });
+    QObject::connect(r.slider, &QSlider::valueChanged, context, [r, coreHue](int value) {
+        r.value->setText(hueText(value));
+        coreHue(double(value) / kHalfSteps);
     });
 }

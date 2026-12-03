@@ -22,8 +22,8 @@ class QWidget;
 struct BackgroundPropertiesPage
 {
     QWidget *page = nullptr;
-    ReglerRows regler; // P17 V1: «Farbe» (Kanalpunkte, Automatisch, Fest, Fest (nur dieser Hintergrund)) und «Runde»
-    ReglerHueRow hue;  // P17b-2: Farbton der Quelle oder bei Fest des Kerns
+    ReglerRows regler; // P17 V1: «Farbe» (Kanalpunkte, Automatisch, Fest) und «Runde»
+    ReglerHueRow hue;  // P17b-2, P17b-3: fester Farbton des Kerns
     QSlider *saturation = nullptr;
     QLabel *saturationValue = nullptr;
     QSlider *glow = nullptr;
@@ -48,7 +48,7 @@ void showBackgroundView(const BackgroundPropertiesPage &p, const dss::Background
 // Freigaben: alles mit edit, «Höhe der Leiste», «Runde» und «Farbton» nach view.
 void enableBackgroundPage(const BackgroundPropertiesPage &p, bool edit, const dss::BackgroundPageView &view);
 // Jede Eingabe ruft update mit der Änderung und ihrem Schlüssel (höchstens eine je Feld
-// unterwegs, CoreClient::sendChange); «Farbe» ruft choose, «Runde» cycle, «Farbton» bei Fest fixedHue.
+// unterwegs, CoreClient::sendChange); «Farbe» ruft choose, «Runde» cycle, «Farbton» fixedHue.
 void connectBackgroundPage(const BackgroundPropertiesPage &p, QObject *context,
                            const std::function<void(const dss::SourceChanges &, const QString &)> &update,
                            const std::function<void(dss::ReglerChoice)> &choose,

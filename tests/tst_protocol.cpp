@@ -138,7 +138,7 @@ private slots:
         QString error;
         QVERIFY2(parseHello(o, &back, &error), qPrintable(error));
         QCOMPARE(back, h);
-        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 25); // seit P17b-1 (Modus «Fest» des Reglers)
+        QCOMPARE(o.value(QStringLiteral("protocol_version")).toInt(), 26); // seit P17b-3 (eine Farbwahl für alles)
         QVERIFY(!o.contains(QStringLiteral("data_dir")));
 
         // P09: Datenordner des Kerns für die Dateien der Quellen (nur vom Kern)
@@ -283,7 +283,7 @@ private slots:
         background.name = QStringLiteral("Hintergrund");
         background.width = 1920;
         background.height = 1080;
-        background.background = {HueMode::Fixed, 20, 120, 75, false, 30};
+        background.background = {120, 75, false, 30};
         Source chat;
         chat.id = QUuid::fromString(QStringLiteral("6f2d9c41-2b8e-4f0a-8d3c-5a7e1b9c0d22"));
         chat.kind = SourceKind::Chat;
@@ -949,10 +949,11 @@ private slots:
         }
         info.cycleMs = 300000;
         info.clockMs = 123456;
-        // «Kanalpunkte»: fixed_* null
+        // «Kanalpunkte»: P17b-3 (Version 26) fixed_* auch hier, Standard 195
         QJsonObject o = colorVoteMessage(info);
-        for (const char *key : {"fixed_hue", "fixed_from_hue", "fixed_elapsed_ms"})
-            QVERIFY2(o.value(QLatin1String(key)).isNull() && o.contains(QLatin1String(key)), key);
+        QCOMPARE(o.value(QStringLiteral("fixed_hue")).toDouble(), 195.0);
+        QCOMPARE(o.value(QStringLiteral("fixed_from_hue")).toDouble(), 195.0);
+        QCOMPARE(o.value(QStringLiteral("fixed_elapsed_ms")).toDouble(), 0.0);
         // «Fest»: hin und zurück
         info.mode = ReglerMode::Fixed;
         info.fixedHue = 359.5;
@@ -969,23 +970,25 @@ private slots:
         QString error;
         QVERIFY2(parseColorVoteMessage(o, &back, &error), qPrintable(error));
         QCOMPARE(back, info);
-        // streng: fixed_* fehlen oder ausserhalb bei fixed, fixed_* bei points oder auto, Anker bei fixed
+        // streng: fixed_* fehlen, null oder ausserhalb (in jedem Modus, P17b-3), Anker bei fixed
         const auto rejected = [&](const QJsonObject &m) { return !parseColorVoteMessage(m, &back, &error); };
-        for (const char *key : {"fixed_hue", "fixed_from_hue", "fixed_elapsed_ms"}) {
-            QJsonObject wrong = o;
-            wrong.insert(QLatin1String(key), QJsonValue::Null);
-            QVERIFY2(rejected(wrong), key);
-            wrong.remove(QLatin1String(key));
-            QVERIFY2(rejected(wrong), key);
+        for (const char *mode : {"fixed", "points"}) {
+            QJsonObject base = o;
+            base.insert(QStringLiteral("mode"), QLatin1String(mode));
+            QVERIFY2(!rejected(base), mode);
+            for (const char *key : {"fixed_hue", "fixed_from_hue", "fixed_elapsed_ms"}) {
+                QJsonObject wrong = base;
+                wrong.insert(QLatin1String(key), QJsonValue::Null);
+                QVERIFY2(rejected(wrong), key);
+                wrong.remove(QLatin1String(key));
+                QVERIFY2(rejected(wrong), key);
+            }
         }
         QJsonObject wrong = o;
         wrong.insert(QStringLiteral("fixed_hue"), 360);
         QVERIFY(rejected(wrong));
         wrong = o;
         wrong.insert(QStringLiteral("fixed_from_hue"), -1);
-        QVERIFY(rejected(wrong));
-        wrong = o;
-        wrong.insert(QStringLiteral("mode"), QStringLiteral("points"));
         QVERIFY(rejected(wrong));
         wrong = o;
         wrong.insert(QStringLiteral("anchor_hue"), 10);

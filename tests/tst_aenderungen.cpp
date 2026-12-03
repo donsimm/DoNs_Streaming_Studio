@@ -668,17 +668,13 @@ private slots:
     void backgroundChanges()
     {
         SourceChanges c;
-        c.hueMode = HueMode::Fixed;
-        c.hue = 359;
         c.saturation = 200;
         c.glow = 0;
         c.bar = false;
         c.barHeight = 4;
         const QJsonObject o = sourceChangesToJson(c);
         QCOMPARE(o, (QJsonObject{{QStringLiteral("background"),
-                                  QJsonObject{{QStringLiteral("hue_mode"), QStringLiteral("fixed")},
-                                              {QStringLiteral("hue"), 359},
-                                              {QStringLiteral("saturation"), 200},
+                                  QJsonObject{{QStringLiteral("saturation"), 200},
                                               {QStringLiteral("glow"), 0},
                                               {QStringLiteral("bar"), false},
                                               {QStringLiteral("bar_height"), 4}}}}));
@@ -691,16 +687,18 @@ private slots:
         QVERIFY(!one.isEmpty());
         QCOMPARE(sourceChangesToJson(one),
                  (QJsonObject{{QStringLiteral("background"), QJsonObject{{QStringLiteral("glow"), 30}}}}));
-        // Streng: unbekanntes Feld, falscher Modus, kein Objekt, Bruch
+        // Streng: unbekanntes Feld (P17b-3, Schnittstelle 26: auch hue_mode und hue), kein Objekt, Bruch
         for (const auto &[json, expected] :
              {std::pair{QJsonObject{{QStringLiteral("background"), QJsonObject{{QStringLiteral("farbe"), 1}}}},
                         QStringLiteral("changes.background.farbe")},
               std::pair{QJsonObject{{QStringLiteral("background"),
-                                     QJsonObject{{QStringLiteral("hue_mode"), QStringLiteral("fest")}}}},
-                        QStringLiteral("hue_mode")},
+                                     QJsonObject{{QStringLiteral("hue_mode"), QStringLiteral("vote")}}}},
+                        QStringLiteral("changes.background.hue_mode")},
               std::pair{QJsonObject{{QStringLiteral("background"), true}}, QStringLiteral("changes.background")},
-              std::pair{QJsonObject{{QStringLiteral("background"), QJsonObject{{QStringLiteral("hue"), 1.5}}}},
-                        QStringLiteral("hue")},
+              std::pair{QJsonObject{{QStringLiteral("background"), QJsonObject{{QStringLiteral("hue"), 10}}}},
+                        QStringLiteral("changes.background.hue")},
+              std::pair{QJsonObject{{QStringLiteral("background"), QJsonObject{{QStringLiteral("glow"), 1.5}}}},
+                        QStringLiteral("glow")},
               std::pair{QJsonObject{{QStringLiteral("background"), QJsonObject{{QStringLiteral("bar"), 1}}}},
                         QStringLiteral("bar")}}) {
             QVERIFY(!sourceChangesFromJson(json, &back, &error));
@@ -715,15 +713,12 @@ private slots:
         b.width = 1920;
         b.height = 1080;
         QCOMPARE(applySourceChanges(&b, c), QString());
-        QCOMPARE(b.background.hueMode, HueMode::Fixed);
-        QCOMPARE(b.background.hue, 359);
         QCOMPARE(b.background.saturation, 200);
         QCOMPARE(b.background.glow, 0);
         QCOMPARE(b.background.bar, false);
         QCOMPARE(b.background.barHeight, 4);
         const Source before = b;
-        for (const auto &[field, value] : {std::pair{&SourceChanges::hue, 360},
-                                           std::pair{&SourceChanges::saturation, 201},
+        for (const auto &[field, value] : {std::pair{&SourceChanges::saturation, 201},
                                            std::pair{&SourceChanges::glow, 101},
                                            std::pair{&SourceChanges::barHeight, 3},
                                            std::pair{&SourceChanges::barHeight, 101}}) {
@@ -733,11 +728,10 @@ private slots:
             QCOMPARE(b, before);
         }
         Source t = textSource();
-        SourceChanges hue;
-        hue.hue = 10;
-        QCOMPARE(applySourceChanges(&t, hue),
-                 QStringLiteral("Farbe, Farbton, Sättigung, Glow und Farbleiste gibt es nur bei Quellen der "
-                                "Art Hintergrund."));
+        SourceChanges glow;
+        glow.glow = 10;
+        QCOMPARE(applySourceChanges(&t, glow),
+                 QStringLiteral("Sättigung, Glow und Farbleiste gibt es nur bei Quellen der Art Hintergrund."));
     }
 
     void moveSourceInModel()

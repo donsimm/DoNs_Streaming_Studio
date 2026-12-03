@@ -75,8 +75,11 @@ namespace dss {
 // 25 seit P17b-1: Modus «Fest» des Reglers (color_mode und mode nehmen "fixed"; settings und
 //   update_settings mit color_fixed_hue; color_vote und «event: hue» mit fixed_hue, fixed_from_hue,
 //   fixed_elapsed_ms)
+// 26 seit P17b-3: eine Farbwahl für alles; fixed_hue, fixed_from_hue und fixed_elapsed_ms in
+//   color_vote und «event: hue» in jedem Modus (bei points ohne Stimme gilt der feste Farbton);
+//   changes.background ohne hue_mode und hue
 // (Begründung: docs/08-kern-schnittstelle.md, «Version»).
-inline constexpr int kProtocolVersion = 25;
+inline constexpr int kProtocolVersion = 26;
 // Längste erlaubte Zeile (ohne Zeilenende). Längere Zeilen beenden die Verbindung.
 inline constexpr qsizetype kMaxMessageBytes = 16 * 1024 * 1024;
 
@@ -855,10 +858,11 @@ struct ColorVoteInfo
     qint64 anchorElapsedMs = 0;
     qint64 clockMs = 0;
     bool rewardsPaused = false;
-    // P17b-1 (Version 25): bei Fixed der feste Farbton und der Übergang dorthin (von fixedFromHue,
-    // beim Senden fixedElapsedMs alt); sonst leer und 0, in JSON null
-    std::optional<double> fixedHue;
-    std::optional<double> fixedFromHue;
+    // P17b-1 (Version 25), P17b-3 (Version 26, in jedem Modus): der feste Farbton ([farbwahl]
+    // farbton) und der Übergang dorthin (von fixedFromHue, beim Senden fixedElapsedMs alt). Gilt bei
+    // Fixed und bei Points ohne Stimme.
+    double fixedHue = kColorAreaDefaultHue;
+    double fixedFromHue = kColorAreaDefaultHue;
     qint64 fixedElapsedMs = 0;
     bool operator==(const ColorVoteInfo &) const = default;
 };

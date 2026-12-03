@@ -28,9 +28,8 @@ BackgroundPropertiesPage createBackgroundPage(QStackedWidget *pages)
     r.page = section(QStringLiteral("Hintergrund"), pages, &g);
     QWidget *page = r.page;
 
-    // P17 V1: «Farbe» mit «Kanalpunkte», «Automatisch», «Fest», seit P17b-2 dazu «Fest (nur dieser
-    // Hintergrund)», und «Runde» (reglerrows.h)
-    r.regler = createReglerRows(g, 0, true, page);
+    // P17 V1: «Farbe» mit «Kanalpunkte», «Automatisch», «Fest» und «Runde» (reglerrows.h)
+    r.regler = createReglerRows(g, 0, page);
 
     r.hue = createReglerHueRow(g, 2, page);
     r.saturation = sliderRow(g, 3, QStringLiteral("Sättigung"), dss::kSaturationMax,
@@ -64,7 +63,7 @@ BackgroundPropertiesPage createBackgroundPage(QStackedWidget *pages)
 
     // Feste Namen für den Test des Fensters (tst_fensterbearbeiten); hint behält «hintLabel».
     for (const auto &[w, name] : std::initializer_list<std::pair<QWidget *, const char *>>{
-             {r.regler.choice, "backgroundHueMode"}, {r.regler.cycle, "backgroundCycle"},
+             {r.regler.choice, "backgroundColor"}, {r.regler.cycle, "backgroundCycle"},
              {r.hue.slider, "backgroundHue"},
              {r.hue.value, "backgroundHueValue"}, {r.saturation, "backgroundSaturation"},
              {r.saturationValue, "backgroundSaturationValue"}, {r.glow, "backgroundGlow"},
@@ -78,8 +77,7 @@ BackgroundPropertiesPage createBackgroundPage(QStackedWidget *pages)
 void showBackgroundSource(const BackgroundPropertiesPage &p, const dss::BackgroundProperties &b,
                           const std::function<bool(const QString &)> &pending)
 {
-    // «Farbe», «Runde» und «Farbton» setzt showBackgroundView (Modus des Reglers aus den
-    // Einstellungen, bei Fest Farbton des Kerns).
+    // «Farbe», «Runde» und «Farbton» setzt showBackgroundView (Modus und fester Farbton des Kerns).
     for (const auto &[slider, value, key, number] :
          {std::tuple{p.saturation, p.saturationValue, QStringLiteral("saturation"), b.saturation},
           std::tuple{p.glow, p.glowValue, QStringLiteral("glow"), b.glow}}) {
@@ -100,7 +98,7 @@ void showBackgroundView(const BackgroundPropertiesPage &p, const dss::Background
                         bool keepRegler, bool keepHue)
 {
     showReglerRows(p.regler, view.choice, view.cycleMinutes, keepRegler);
-    showReglerHue(p.hue, view.hueFromCore, view.hue, keepHue);
+    showReglerHue(p.hue, view.hue, keepHue);
     p.now->setText(view.nowText);
     showHint(p.hint, view.hint);
     p.hue.slider->setToolTip(view.hueToolTip);
@@ -124,13 +122,7 @@ void connectBackgroundPage(const BackgroundPropertiesPage &p, QObject *context,
                            const std::function<void(double)> &fixedHue)
 {
     connectReglerRows(p.regler, context, choose, cycle);
-    // Der Regler meldet beim Ziehen jeden Wert; der Schlüssel hält höchstens eine Änderung
-    // unterwegs, der letzte Wert kommt an (wie «Lautstärke»). Bei Fest geht er an den Kern.
-    connectReglerHue(p.hue, context, [update](int value) {
-        dss::SourceChanges c;
-        c.hue = value;
-        update(c, QStringLiteral("hue"));
-    }, fixedHue);
+    connectReglerHue(p.hue, context, fixedHue); // P17b-3: immer an den Kern
     QObject::connect(p.saturation, &QSlider::valueChanged, context, [p, update](int value) {
         p.saturationValue->setText(percentText(value));
         dss::SourceChanges c;

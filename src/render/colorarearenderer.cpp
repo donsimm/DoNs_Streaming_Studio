@@ -74,7 +74,7 @@ void ColorAreaRenderer::setRegler(dss::ReglerState *regler)
 
 double ColorAreaRenderer::currentHue() const
 {
-    return m_regler->stepHue(m_regler->now()).value_or(dss::kColorAreaDefaultHue);
+    return m_regler->stepHue(m_regler->now());
 }
 
 QColor ColorAreaRenderer::areaColor(double hue)

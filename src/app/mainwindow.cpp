@@ -1682,9 +1682,8 @@ void MainWindow::refreshProperties()
         const dss::BackgroundPageView view = dss::backgroundPageView(
             source->background, m_client->colorVote(), m_client->backgroundFiles(),
             m_client->isConnected(), dss::userBackgroundDir(), m_client->settings(), colorVoteAgeMs());
-        // P17b-2: «Farbton» bei Fest wartet auf update_settings, sonst auf update_source
-        showBackgroundView(d.background, view, reglerPending || pending(QStringLiteral("hueMode")),
-                           view.hueFromCore ? reglerPending : pending(QStringLiteral("hue")));
+        // P17b-2: «Farbton» wartet auf update_settings wie «Farbe» und «Runde»
+        showBackgroundView(d.background, view, reglerPending, reglerPending);
     }
     if (source && source->kind == dss::SourceKind::ColorArea) { // P17 F4
         showColorAreaSource(d.colorArea, source->colorArea, pending);
@@ -1698,8 +1697,7 @@ void MainWindow::refreshProperties()
     // Fest (P17b-2) zeigt es den Zielfarbton, der Takt ruht.
     const std::optional<dss::ColorVoteInfo> vote = m_client->colorVote();
     const bool followsRegler = source
-        && ((source->kind == dss::SourceKind::Background && source->background.hueMode == dss::HueMode::Vote)
-            || source->kind == dss::SourceKind::ColorArea);
+        && (source->kind == dss::SourceKind::Background || source->kind == dss::SourceKind::ColorArea);
     if (!m_reglerNowTimer) {
         // noch nicht angelegt (vor connectEditing)
     } else if (followsRegler && vote && vote->mode == dss::ReglerMode::Auto && m_client->isConnected()) {

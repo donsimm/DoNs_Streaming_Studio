@@ -59,7 +59,7 @@ public:
     const dss::ReglerState &regler() const { return *m_regler; }
 
     // Stand der Abstimmung (color_vote, Plan 3.3) in den ReglerState: hue leer = keine Stimme, dann
-    // gilt der Farbton der Quelle. Der Übergang läuft von fromHue nach hue und ist beim Aufruf
+    // gilt der feste Farbton (P17b-3). Der Übergang läuft von fromHue nach hue und ist beim Aufruf
     // elapsedMs alt.
     void setVote(std::optional<double> hue, double fromHue, qint64 elapsedMs);
 
@@ -69,11 +69,11 @@ public:
     // länger leben als der Zeichner oder vorher die Verbindungen lösen (Qt löst sie beim Zerstören).
     void followCore(const dss::CoreClient *client, const QString &dir);
 
-    // Farbton am Regler jetzt (stufenlos): bei «vote» mit Stimme aus dem Übergang, im Durchlauf aus
-    // dem Durchlauf, sonst der Farbton der Quelle.
-    double currentHue(const dss::BackgroundProperties &background) const;
+    // Farbton am Regler jetzt (stufenlos, ReglerState::hue); P17b-3: für alle Quellen gleich, kein
+    // Farbton je Quelle mehr.
+    double currentHue() const;
     // P17 B3: Farbton der Schichten (Wellen, Glow) jetzt: wie currentHue, im Durchlauf in Stufen.
-    double layerHue(const dss::BackgroundProperties &background) const;
+    double layerHue() const;
     // Ein Übergang oder der Durchlauf läuft (dann der Takt kTransitionFrameMs)
     bool transitionRunning() const;
 

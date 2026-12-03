@@ -95,7 +95,8 @@ void TestEditorBackground::followsCore()
     QTRY_VERIFY_WITH_TIMEOUT(background.hasImages(), kWait);
     QVERIFY(changed.count() >= 1);
 
-    // Bild einer Hintergrund-Quelle mit Farbwahl: zuerst der Farbton der Quelle (keine Stimme)
+    // Bild einer Hintergrund-Quelle mit Farbwahl: zuerst der feste Farbton des Kerns (keine Stimme,
+    // P17b-3: Standard 195)
     dss::Overlay overlay;
     overlay.id = QUuid::createUuid();
     overlay.width = 320;
@@ -105,11 +106,10 @@ void TestEditorBackground::followsCore()
     s.kind = dss::SourceKind::Background;
     s.width = overlay.width;
     s.height = overlay.height;
-    s.background.hueMode = dss::HueMode::Vote;
-    s.background.hue = 0;
     overlay.sources.append(s);
-    QVERIFY(!client.colorVote() || !client.colorVote()->hue);
-    QCOMPARE(background.currentHue(s.background), 0.0);
+    QTRY_VERIFY_WITH_TIMEOUT(client.colorVote().has_value(), kWait);
+    QVERIFY(!client.colorVote()->hue);
+    QCOMPARE(background.currentHue(), 195.0);
     const QImage before = dss::renderOverlayImage(renderer, overlay);
 
     const auto probe = [&socketPath](const QString &color, int points) {
@@ -118,15 +118,16 @@ void TestEditorBackground::followsCore()
         return cli.exitCode == 0 ? QString() : cli.err + cli.out;
     };
 
-    // Probelauf Blau: erstes Ziel ohne Übergang (colorcore.cpp), der Editor zeigt es sofort
+    // Probelauf Blau: erstes Ziel, P17b-3 mit Übergang vom festen Farbton (colorcore.cpp)
     changed.clear();
     QString error = probe(QStringLiteral("blau"), 300);
     QVERIFY2(error.isEmpty(), qPrintable(error));
     QTRY_VERIFY_WITH_TIMEOUT(client.colorVote() && client.colorVote()->hue, kWait);
     const double blue = *client.colorVote()->hue;
-    QTRY_VERIFY_WITH_TIMEOUT(std::abs(dss::hueDelta(background.currentHue(s.background), blue)) < 1e-6, kWait);
+    QCOMPARE(client.colorVote()->fromHue, 195.0);
+    QTRY_VERIFY_WITH_TIMEOUT(std::abs(dss::hueDelta(background.currentHue(), blue)) < 1e-6, 2 * dss::kHueTransitionMs);
     QVERIFY(changed.count() >= 1);
-    QVERIFY(!background.transitionRunning());
+    QTRY_VERIFY_WITH_TIMEOUT(!background.transitionRunning(), kWait);
     const QImage blueImage = dss::renderOverlayImage(renderer, overlay);
     QVERIFY(blueImage != before);
 
@@ -141,15 +142,15 @@ void TestEditorBackground::followsCore()
     const int atStart = changed.count();
     QTest::qWait(1000);
     const int frames = changed.count() - atStart;
-    const double during = background.currentHue(s.background);
+    const double during = background.currentHue();
     qInfo("Übergang %.1f → %.1f: nach 1 s Farbton %.1f, %d Meldungen changed() in 1 s", blue, target, during, frames);
     QVERIFY2(frames >= 20, qPrintable(QString::number(frames)));
     QVERIFY2(std::abs(dss::hueDelta(blue, during)) > 0.5 && std::abs(dss::hueDelta(during, target)) > 0.5,
              qPrintable(QString::number(during)));
     // Am Ende: Zielfarbton, kein Takt mehr; das Bild ist ein anderes als vorher
     QTRY_VERIFY_WITH_TIMEOUT(!background.transitionRunning(), 2 * dss::kHueTransitionMs);
-    QVERIFY2(std::abs(dss::hueDelta(background.currentHue(s.background), target)) < 1e-6,
-             qPrintable(QString::number(background.currentHue(s.background))));
+    QVERIFY2(std::abs(dss::hueDelta(background.currentHue(), target)) < 1e-6,
+             qPrintable(QString::number(background.currentHue())));
     QVERIFY(dss::renderOverlayImage(renderer, overlay) != blueImage);
     QTest::qWait(200);
     changed.clear();

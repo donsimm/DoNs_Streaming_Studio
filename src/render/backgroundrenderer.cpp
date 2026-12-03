@@ -242,18 +242,14 @@ void BackgroundRenderer::followCore(const dss::CoreClient *client, const QString
     vote();
 }
 
-double BackgroundRenderer::currentHue(const dss::BackgroundProperties &background) const
+double BackgroundRenderer::currentHue() const
 {
-    if (background.hueMode != dss::HueMode::Vote)
-        return background.hue;
-    return m_regler->hue(m_regler->now()).value_or(background.hue);
+    return m_regler->hue(m_regler->now());
 }
 
-double BackgroundRenderer::layerHue(const dss::BackgroundProperties &background) const
+double BackgroundRenderer::layerHue() const
 {
-    if (background.hueMode != dss::HueMode::Vote)
-        return background.hue;
-    return m_regler->stepHue(m_regler->now()).value_or(background.hue);
+    return m_regler->stepHue(m_regler->now());
 }
 
 bool BackgroundRenderer::transitionRunning() const
@@ -413,7 +409,7 @@ QImage BackgroundRenderer::render(const dss::Source &source, double layerHue, do
 
 void BackgroundRenderer::paint(QPainter *painter, const dss::Source &source) const
 {
-    const double hue = layerHue(source.background);
+    const double hue = layerHue();
     const QSize size = boxSize(source);
     // P17 N2: Schichten höchstens in Gerätepixeln. Die Leinwand des Editors zeigt das Overlay
     // verkleinert (Lastprobe: 1920 x 1080 in 475 x 267); im Durchlauf mit Runde 1 min kommt alle
@@ -438,5 +434,5 @@ void BackgroundRenderer::paint(QPainter *painter, const dss::Source &source) con
     }
     painter->drawImage(QRectF(0, 0, source.width, source.height), d.image);
     if (source.background.bar)
-        paintBar(painter, size, source.background.barHeight, currentHue(source.background));
+        paintBar(painter, size, source.background.barHeight, currentHue());
 }

@@ -275,7 +275,6 @@ void TestColorAreaRenderer::sourceRendererGatesFrames()
     background.kind = dss::SourceKind::Background;
     background.width = 640;
     background.height = 360;
-    background.background.hueMode = dss::HueMode::Vote;
     overlay.sources.append(background);
     dss::Source frame = colorArea(dss::ColorAreaShape::Frame, true, 320, 180);
     frame.x = 100;

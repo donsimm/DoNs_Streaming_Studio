@@ -691,10 +691,6 @@ QJsonObject sourceChangesToJson(const SourceChanges &c)
         o.insert(QStringLiteral("chat"), ch);
     // P16 B7: changes.background, Namen wie in der Overlay-Datei
     QJsonObject b;
-    if (c.hueMode)
-        b.insert(QStringLiteral("hue_mode"), hueModeName(*c.hueMode));
-    if (c.hue)
-        b.insert(QStringLiteral("hue"), *c.hue);
     if (c.saturation)
         b.insert(QStringLiteral("saturation"), *c.saturation);
     if (c.glow)
@@ -882,26 +878,15 @@ bool sourceChangesFromJson(const QJsonObject &o, SourceChanges *changes, QString
             return false;
         }
         const QJsonObject b = o.value(QStringLiteral("background")).toObject();
-        std::optional<QString> hueMode;
-        if (!onlyKnownKeys(b, {QStringLiteral("hue_mode"), QStringLiteral("hue"),
-                               QStringLiteral("saturation"), QStringLiteral("glow"),
+        // P17b-3 (Version 26): ohne hue_mode und hue
+        if (!onlyKnownKeys(b, {QStringLiteral("saturation"), QStringLiteral("glow"),
                                QStringLiteral("bar"), QStringLiteral("bar_height")},
                            QStringLiteral("changes.background."), error)
-            || !optionalStringChange(b, QStringLiteral("hue_mode"), &hueMode, error)
-            || !optionalIntChange(b, QStringLiteral("hue"), &c.hue, error)
             || !optionalIntChange(b, QStringLiteral("saturation"), &c.saturation, error)
             || !optionalIntChange(b, QStringLiteral("glow"), &c.glow, error)
             || !optionalBoolChange(b, QStringLiteral("bar"), &c.bar, error)
             || !optionalIntChange(b, QStringLiteral("bar_height"), &c.barHeight, error))
             return false;
-        if (hueMode) {
-            HueMode m = HueMode::Vote;
-            if (!hueModeFromName(*hueMode, &m)) {
-                *error = QStringLiteral("Feld changes.background.hue_mode muss vote oder fixed sein");
-                return false;
-            }
-            c.hueMode = m;
-        }
     }
     // P17 G2
     if (o.contains(QStringLiteral("color_area"))) {
@@ -2873,13 +2858,10 @@ QJsonObject colorVoteMessage(const ColorVoteInfo &info)
                                                            : QJsonValue(QJsonValue::Null));
     o.insert(QStringLiteral("clock_ms"), double(info.clockMs));
     o.insert(QStringLiteral("rewards_paused"), info.rewardsPaused);
-    // P17b-1
-    const bool fixedMode = info.mode == ReglerMode::Fixed && info.fixedHue;
-    o.insert(QStringLiteral("fixed_hue"), fixedMode ? QJsonValue(*info.fixedHue) : QJsonValue(QJsonValue::Null));
-    o.insert(QStringLiteral("fixed_from_hue"), fixedMode ? QJsonValue(info.fixedFromHue.value_or(*info.fixedHue))
-                                                         : QJsonValue(QJsonValue::Null));
-    o.insert(QStringLiteral("fixed_elapsed_ms"), fixedMode ? QJsonValue(double(info.fixedElapsedMs))
-                                                           : QJsonValue(QJsonValue::Null));
+    // P17b-1, P17b-3: in jedem Modus
+    o.insert(QStringLiteral("fixed_hue"), info.fixedHue);
+    o.insert(QStringLiteral("fixed_from_hue"), info.fixedFromHue);
+    o.insert(QStringLiteral("fixed_elapsed_ms"), double(info.fixedElapsedMs));
     return o;
 }
 
@@ -2952,23 +2934,19 @@ bool parseColorVoteMessage(const QJsonObject &message, ColorVoteInfo *info, QStr
         *error = QStringLiteral("anchor_hue und anchor_elapsed_ms müssen ausser bei auto null sein");
         return false;
     }
-    // P17b-1: bei fixed fixed_hue, fixed_from_hue (0 bis unter 360) und fixed_elapsed_ms Pflicht,
-    // sonst null
-    if (!optionalNumber(message, QStringLiteral("fixed_hue"), &i.fixedHue, error)
-        || !optionalNumber(message, QStringLiteral("fixed_from_hue"), &i.fixedFromHue, error))
-        return false;
-    const QJsonValue fixedElapsed = message.value(QStringLiteral("fixed_elapsed_ms"));
-    if (i.mode == ReglerMode::Fixed) {
-        if (!i.fixedHue || *i.fixedHue >= 360 || !i.fixedFromHue || *i.fixedFromHue >= 360) {
-            *error = QStringLiteral("fixed_hue oder fixed_from_hue fehlt oder nicht im Bereich 0 bis unter 360");
-            return false;
-        }
-        if (!requireInt(message, QStringLiteral("fixed_elapsed_ms"), 0, maxMs, &i.fixedElapsedMs, error))
-            return false;
-    } else if (i.fixedHue || i.fixedFromHue || !fixedElapsed.isNull()) {
-        *error = QStringLiteral("fixed_hue, fixed_from_hue und fixed_elapsed_ms müssen ausser bei fixed null sein");
+    // P17b-1, P17b-3: fixed_hue, fixed_from_hue (0 bis unter 360) und fixed_elapsed_ms in jedem Modus
+    // Pflicht
+    const QJsonValue fixedHue = message.value(QStringLiteral("fixed_hue"));
+    const QJsonValue fixedFrom = message.value(QStringLiteral("fixed_from_hue"));
+    const auto inCircle = [](const QJsonValue &v) { return v.isDouble() && v.toDouble() >= 0 && v.toDouble() < 360; };
+    if (!inCircle(fixedHue) || !inCircle(fixedFrom)) {
+        *error = QStringLiteral("fixed_hue oder fixed_from_hue fehlt oder nicht im Bereich 0 bis unter 360");
         return false;
     }
+    i.fixedHue = fixedHue.toDouble();
+    i.fixedFromHue = fixedFrom.toDouble();
+    if (!requireInt(message, QStringLiteral("fixed_elapsed_ms"), 0, maxMs, &i.fixedElapsedMs, error))
+        return false;
     *info = i;
     return true;
 }

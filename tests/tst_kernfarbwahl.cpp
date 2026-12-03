@@ -281,7 +281,10 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(window.points("red"), 250, kWait);
             QVERIFY(window.vote()->hue.has_value());
             QCOMPARE(*window.vote()->hue, 25.0);
+            // P17b-3: das erste Ziel läuft vom festen Farbton (195) dorthin
+            QCOMPARE(window.vote()->fromHue, 195.0);
             QTRY_COMPARE_WITH_TIMEOUT(server.fulfilled, QStringList{QStringLiteral("einloesung-rot-1")}, kWait);
+            QTest::qWait(int(dss::kHueTransitionMs) + 100);
 
             // Dieselbe Einlösung noch einmal (neue Nachricht): zählt nicht
             server.sendNotification(server.latestSession(),
@@ -683,9 +686,11 @@ private slots:
             QVERIFY(!window.vote()->anchorHue.has_value());
             QVERIFY(!window.vote()->rewardsPaused);
 
-            // Rot: erstes Ziel 25 Grad; Grün mit mehr Punkten: Übergang 25 → 145
+            // Rot: erstes Ziel 25 Grad (Übergang vom festen Farbton abwarten, P17b-3); Grün mit mehr
+            // Punkten: Übergang 25 → 145
             redeem(window, 1, VoteColor::Red, 250);
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->hue.value_or(-1), 25.0, kWait);
+            QTest::qWait(int(dss::kHueTransitionMs) + 100);
             const qint64 posted = clock.elapsed();
             redeem(window, 2, VoteColor::Green, 500);
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->hue.value_or(-1), 145.0, kWait);
@@ -751,7 +756,8 @@ private slots:
                      qPrintable(QStringLiteral("%1 nicht in %2 bis %3").arg(back.fromHue).arg(backLo).arg(backHi)));
             QVERIFY(back.elapsedMs < dss::kHueTransitionMs);
 
-            // Durchlauf, Stand leeren, zurück: ohne Gewicht bleibt der Regler stehen (Ziel = gezeigter Farbton)
+            // Durchlauf, Stand leeren, zurück: P17b-3: niemand hat gewählt, also Übergang vom gezeigten
+            // zum festen Farbton (195), ohne Ziel
             update(window, 6, ReglerMode::Auto, std::nullopt);
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Auto, kWait);
             window.send(colorVoteRequestMessage(msg::kColorVoteReset, 7));
@@ -759,13 +765,17 @@ private slots:
             QCOMPARE(window.vote()->mode, ReglerMode::Auto);
             update(window, 8, ReglerMode::Points, std::nullopt);
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Points, kWait);
-            QVERIFY(window.vote()->hue.has_value());
-            QCOMPARE(window.vote()->fromHue, *window.vote()->hue);
+            QVERIFY(!window.vote()->hue.has_value());
+            QCOMPARE(window.vote()->fixedHue, 195.0);
+            QVERIFY(window.vote()->fixedElapsedMs < dss::kHueTransitionMs);
+            QVERIFY2(core.log().contains(QStringLiteral("nach 195.0 Grad")), qPrintable(core.log()));
 
-            // Wieder «Automatisch», dann Neustart
+            // Übergang abwarten, wieder «Automatisch» (Anker beim festen Farbton), dann Neustart
+            QTest::qWait(int(dss::kHueTransitionMs) + 100);
             update(window, 9, ReglerMode::Auto, std::nullopt);
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Auto, kWait);
             savedAnchor = *window.vote()->anchorHue;
+            QVERIFY2(qAbs(savedAnchor - 195) < 1e-9, qPrintable(QString::number(savedAnchor, 'g', 17)));
 
             // Falsche Aufrufe
             cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("automatisch"), QStringLiteral("--runde"),
@@ -780,16 +790,16 @@ private slots:
             QVERIFY2(core.stop(), qPrintable(core.log()));
         }
 
-        // kern.ini hat Modus und Runde; farbwahl.json das letzte Ziel
+        // kern.ini hat Modus und Runde; farbwahl.json kein Ziel (zurückgesetzt, niemand hat gewählt)
         const QByteArray ini = readFile(configHome + QStringLiteral("/dons-streaming-studio-entwicklung/kern.ini"));
         QVERIFY2(ini.contains("modus=automatisch\nrunde_min=2\n"), ini.constData());
         ColorVoteData saved;
         QString error;
         QVERIFY2(parseColorVote(readFile(voteFile), &saved, &error), qPrintable(error));
-        QVERIFY(saved.hue.has_value());
-        QVERIFY2(qAbs(*saved.hue - savedAnchor) < 0.01, qPrintable(QString::number(*saved.hue)));
+        QVERIFY(!saved.hue.has_value());
+        saved.hue = savedAnchor;
 
-        // Neustart im Modus «Automatisch»: Durchlauf beginnt beim gespeicherten Ziel
+        // Neustart im Modus «Automatisch»: Durchlauf beginnt ohne gespeichertes Ziel beim festen Farbton
         {
             Core core(data.path(), socketPath, configHome, args);
             Window window;
@@ -851,18 +861,31 @@ private slots:
             QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
             QTRY_VERIFY_WITH_TIMEOUT(window.vote().has_value(), kWait);
             QCOMPARE(window.vote()->mode, ReglerMode::Points);
-            QVERIFY(!window.vote()->fixedHue.has_value());
+            // P17b-3: der feste Farbton gilt bei «Kanalpunkte» ohne Stimme (Standard 195); ein neuer
+            // läuft in 4 s dorthin
+            QCOMPARE(window.vote()->fixedHue, 195.0);
+            QCOMPARE(window.vote()->fixedElapsedMs, dss::kHueTransitionMs);
+            update(window, 10, std::nullopt, 60);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->fixedHue, 60.0, kWait);
+            QCOMPARE(window.vote()->fixedFromHue, 195.0);
+            QVERIFY(window.vote()->fixedElapsedMs < dss::kHueTransitionMs);
+            QVERIFY2(core.log().contains(QStringLiteral("Farbwahl: fest, von 195.0 nach 60.0 Grad")), qPrintable(core.log()));
 
-            // Rot: erstes Ziel 25 Grad, dann «Fest» auf 100: Übergang 25 → 100
+            // Rot: erstes Ziel 25 Grad, Übergang vom gezeigten festen Farbton (60 bis 195) dorthin
             redeem(window, 1, VoteColor::Red, 250);
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->hue.value_or(-1), 25.0, kWait);
+            QVERIFY2(between(window.vote()->fromHue, 60, 195), qPrintable(QString::number(window.vote()->fromHue)));
+            QVERIFY(window.vote()->elapsedMs < dss::kHueTransitionMs);
+            QTest::qWait(int(dss::kHueTransitionMs) + 100);
+
+            // «Fest» auf 100: Übergang 25 → 100
             update(window, 2, ReglerMode::Fixed, 100);
             QTRY_VERIFY_WITH_TIMEOUT(window.result(2).has_value(), kWait);
             QVERIFY2(window.result(2)->ok, qPrintable(window.result(2)->message));
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Fixed, kWait);
             ColorVoteInfo fixed = *window.vote();
-            QCOMPARE(fixed.fixedHue.value_or(-1), 100.0);
-            QCOMPARE(fixed.fixedFromHue.value_or(-1), 25.0);
+            QCOMPARE(fixed.fixedHue, 100.0);
+            QCOMPARE(fixed.fixedFromHue, 25.0);
             QVERIFY(fixed.fixedElapsedMs < dss::kHueTransitionMs);
             QVERIFY(!fixed.anchorHue.has_value());
             QVERIFY2(core.log().contains(QStringLiteral("Farbwahl: fest, von 25.0 nach 100.0 Grad")), qPrintable(core.log()));
@@ -872,7 +895,7 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(window.points("green"), 500, kWait);
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->hue.value_or(-1), 145.0, kWait);
             QCOMPARE(window.vote()->mode, ReglerMode::Fixed);
-            QCOMPARE(window.vote()->fixedHue.value_or(-1), 100.0);
+            QCOMPARE(window.vote()->fixedHue, 100.0);
 
             // Neuer Farbton über dss-cli: Übergang vom gezeigten Farbton (25 bis 100) nach 200
             testhelp::CliResult cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("fest"),
@@ -880,9 +903,9 @@ private slots:
                                                             QStringLiteral("--verbindung"), socketPath});
             QVERIFY2(cli.exitCode == 0, qPrintable(cli.err));
             QVERIFY2(cli.out.contains(QStringLiteral("Modus: fest, Runde: 5 min, Farbton: 200.0 Grad")), qPrintable(cli.out));
-            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->fixedHue.value_or(-1), 200.0, kWait);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->fixedHue, 200.0, kWait);
             fixed = *window.vote();
-            QVERIFY2(between(*fixed.fixedFromHue, 25, 100), qPrintable(QString::number(*fixed.fixedFromHue)));
+            QVERIFY2(between(fixed.fixedFromHue, 25, 100), qPrintable(QString::number(fixed.fixedFromHue)));
             QVERIFY(fixed.fixedElapsedMs < dss::kHueTransitionMs);
             cli = testhelp::runCliOnly({QStringLiteral("farbwahl"), QStringLiteral("--verbindung"), socketPath});
             QCOMPARE(cli.exitCode, 0);
@@ -893,20 +916,20 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Points, kWait);
             const ColorVoteInfo back = *window.vote();
             QCOMPARE(back.hue.value_or(-1), 145.0);
-            QVERIFY(!back.fixedHue.has_value());
-            QVERIFY2(between(back.fromHue, *fixed.fixedFromHue, 200), qPrintable(QString::number(back.fromHue)));
+            QCOMPARE(back.fixedHue, 200.0); // P17b-3: bleibt mitgeschickt, wirkt mit Stimme nicht
+            QVERIFY2(between(back.fromHue, fixed.fixedFromHue, 200), qPrintable(QString::number(back.fromHue)));
             QVERIFY(back.elapsedMs < dss::kHueTransitionMs);
 
             // Wieder «Fest» (Farbton bleibt 200), Übergang abwarten, dann «Automatisch»: Anker bei 200
             update(window, 5, ReglerMode::Fixed, std::nullopt);
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Fixed, kWait);
-            QCOMPARE(window.vote()->fixedHue.value_or(-1), 200.0);
+            QCOMPARE(window.vote()->fixedHue, 200.0);
             QTest::qWait(int(dss::kHueTransitionMs) + 100);
             update(window, 6, ReglerMode::Auto, std::nullopt);
             QTRY_COMPARE_WITH_TIMEOUT(window.vote()->mode, ReglerMode::Auto, kWait);
             QVERIFY2(qAbs(window.vote()->anchorHue.value_or(-1) - 200) < 1e-9,
                      qPrintable(QString::number(window.vote()->anchorHue.value_or(-1), 'g', 17)));
-            QVERIFY(!window.vote()->fixedHue.has_value());
+            QCOMPARE(window.vote()->fixedHue, 200.0);
 
             // Falsche Aufrufe
             for (const QStringList &wrong :
@@ -924,7 +947,7 @@ private slots:
             cli = testhelp::runCliOnly({QStringLiteral("farbwahl-modus"), QStringLiteral("fest"), QStringLiteral("--farbton"),
                                         QStringLiteral("287,5"), QStringLiteral("--verbindung"), socketPath});
             QVERIFY2(cli.exitCode == 0, qPrintable(cli.err));
-            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->fixedHue.value_or(-1), 287.5, kWait);
+            QTRY_COMPARE_WITH_TIMEOUT(window.vote()->fixedHue, 287.5, kWait);
             window.close();
             QVERIFY2(core.stop(), qPrintable(core.log()));
         }
@@ -938,8 +961,8 @@ private slots:
             QVERIFY(QTest::qWaitFor([&] { return window.open(socketPath); }, kWait));
             QTRY_VERIFY_WITH_TIMEOUT(window.vote().has_value(), kWait);
             QCOMPARE(window.vote()->mode, ReglerMode::Fixed);
-            QCOMPARE(window.vote()->fixedHue.value_or(-1), 287.5);
-            QCOMPARE(window.vote()->fixedFromHue.value_or(-1), 287.5);
+            QCOMPARE(window.vote()->fixedHue, 287.5);
+            QCOMPARE(window.vote()->fixedFromHue, 287.5);
             QCOMPARE(window.vote()->fixedElapsedMs, dss::kHueTransitionMs);
             QVERIFY2(core.log().contains(QStringLiteral("Farbwahl: fest auf 287.5 Grad")), qPrintable(core.log()));
             window.close();
