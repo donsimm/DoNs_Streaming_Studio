@@ -5,6 +5,7 @@
 #include "overlay.h"
 #include "panels.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
@@ -43,6 +44,38 @@ void nameWidgets(std::initializer_list<std::pair<QObject *, const char *>> widge
     for (const auto &[w, name] : widgets)
         w->setObjectName(QString::fromLatin1(name));
 }
+
+// Mausrad im Dock «Eigenschaften» (Wunsch des Nutzers, 2026-12-03): Über Auswahllisten,
+// Zahlenfeldern und Schiebereglern scrollt das Rad nur den Bereich und ändert nie einen Wert,
+// auch nicht mit Fokus. Filter an der Anwendung: Er gilt auch für Felder, die später in den
+// Bereich kommen; Qt reicht das Rad-Ereignis beim Weitergeben an die Eltern erneut durch die
+// Filter der Anwendung, so trifft er auch das innere Textfeld eines Zahlenfelds.
+class WheelScrollsOnly : public QObject
+{
+public:
+    explicit WheelScrollsOnly(QScrollArea *scroll)
+        : QObject(scroll), m_scroll(scroll)
+    {
+    }
+
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() != QEvent::Wheel || !watched->isWidgetType())
+            return false;
+        auto *w = static_cast<QWidget *>(watched);
+        if (!qobject_cast<QAbstractSpinBox *>(w) && !qobject_cast<QComboBox *>(w)
+            && !qobject_cast<QAbstractSlider *>(w))
+            return false;
+        QWidget *form = m_scroll->widget();
+        if (!form || !form->isAncestorOf(w))
+            return false;
+        QCoreApplication::sendEvent(m_scroll->viewport(), event);
+        return true;
+    }
+
+private:
+    QScrollArea *m_scroll;
+};
 
 } // namespace
 
@@ -340,6 +373,7 @@ PropertiesDock createPropertiesDock(QWidget *parent)
     column->addWidget(bar);
     r.dock = dock(QStringLiteral("Eigenschaften"), QStringLiteral("propertiesDock"), content, parent);
     r.scroll = scroll;
+    qApp->installEventFilter(new WheelScrollsOnly(scroll));
     nameWidgets({{r.name, "propertyName"}, {r.x, "propertyX"}, {r.y, "propertyY"},
                  {r.width, "propertyWidth"}, {r.height, "propertyHeight"},
                  {r.rotation, "propertyRotation"}, {r.kindPages, "propertyPages"},

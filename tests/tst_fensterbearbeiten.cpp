@@ -762,6 +762,59 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!volume->isVisible(), 3000);
     }
 
+    // Wunsch des Nutzers (2026-12-03): Das Mausrad über Auswahlliste, Zahlenfeld und
+    // Schieberegler im Dock «Eigenschaften» scrollt nur den Bereich und ändert keinen Wert, auch
+    // mit Fokus. In anderen Docks wirkt es wie bisher auf das Feld.
+    void wheelScrollsOnly()
+    {
+        if (!DSS_APP_EDITING)
+            QSKIP("Schalter DSS_APP_EDITING ist aus");
+        const auto wheel = [](QWidget *w, int dy) {
+            const QPointF pos = QRectF(w->rect()).center();
+            QWheelEvent e(pos, w->mapToGlobal(pos), QPoint(), QPoint(0, dy), Qt::NoButton,
+                          Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(w, &e);
+        };
+        QScrollBar *bar = child<QScrollArea>("propertiesScroll")->verticalScrollBar();
+        // Rad nach oben (+120) oder unten (-120) über w: Wert gleich, Bereich gescrollt
+        const auto check = [&](QWidget *w, int dy, const std::function<QVariant()> &value) {
+            QVERIFY2(w->isVisible() && w->isEnabled(), qPrintable(w->objectName()));
+            w->setFocus();
+            QVERIFY(bar->maximum() >= 2);
+            const int middle = bar->maximum() / 2;
+            bar->setValue(middle);
+            const QVariant before = value();
+            wheel(w, dy);
+            QCOMPARE(value(), before);
+            QVERIFY2(dy > 0 ? bar->value() < middle : bar->value() > middle,
+                     qPrintable(QStringLiteral("%1: Bildlauf %2 -> %3")
+                                    .arg(w->objectName()).arg(middle).arg(bar->value())));
+        };
+        selectOverlayNamed(QStringLiteral("Test Szene"));
+        selectSourceRow(0); // Text
+        auto *align = child<QComboBox>("textAlign");
+        QTRY_VERIFY_WITH_TIMEOUT(align->isVisible() && align->isEnabled(), 3000);
+        auto *size = child<QSpinBox>("textSize");
+        auto *rotation = child<QDoubleSpinBox>("propertyRotation");
+        // Richtung so, dass das Rad den Wert ändern könnte (nicht am Rand der Liste oder des Felds)
+        check(align, align->currentIndex() > 0 ? 120 : -120, [&] { return QVariant(align->currentIndex()); });
+        check(size, size->value() > size->minimum() ? -120 : 120, [&] { return QVariant(size->value()); });
+        check(rotation, -120, [&] { return QVariant(rotation->value()); });
+        selectSourceRow(1); // Video
+        auto *volume = child<QSlider>("videoVolume");
+        QTRY_VERIFY_WITH_TIMEOUT(volume->isVisible() && volume->isEnabled(), 3000);
+        check(volume, volume->value() > volume->minimum() ? -120 : 120, [&] { return QVariant(volume->value()); });
+        QCOMPARE(sourceAtRow(1).volume, 100);
+
+        // Ausserhalb des Docks wirkt das Rad wie bisher (eigenes Zahlenfeld im Fenster, ohne
+        // Folgen für den Kern)
+        QSpinBox outside(m_window.get());
+        outside.setRange(0, 10);
+        outside.show();
+        wheel(&outside, 120);
+        QCOMPARE(outside.value(), 1);
+    }
+
     // P12b b5 (Entscheid 6 vom 2026-11-12): Zeile «Ton Videos» im Dock «Steuerung». Gewählt wird
     // nur «Kein Ausgang» oder ein Ausgang, den es nicht gibt: Der Kern legt keinen Strom an, auf
     // keinem Gerät ist etwas zu hören.

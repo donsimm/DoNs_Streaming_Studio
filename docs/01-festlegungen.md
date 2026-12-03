@@ -262,6 +262,7 @@ Entschieden (2026-11-02, vom Nutzer bestätigt), umgesetzt mit P08:
 - Rückgängig und Wiederholen: neue Funktion E-22, SOLL, nach den MUSS-Punkten.
 - Be Vietnam Pro liegt als Datei im Repo und ist Standardschrift neuer Textquellen.
 - Schriftauswahl: alle installierten Schriften des Studio-PCs, Be Vietnam Pro und eigene Dateien. Die gewählte Schriftdatei wird wie ein Bild in den Datenordner kopiert. Grund: Die Browserquelle zeichnet auf dem Streaming-PC, wo die Schriften des Studio-PCs fehlen.
+- **Mausrad im Dock «Eigenschaften»** (Wunsch des Nutzers 2026-12-03, Grund: beim Scrollen über «Form» wurde «Rahmen» zu «Fläche»): Über Auswahllisten, Zahlenfeldern und Schiebereglern scrollt das Rad nur den Bereich und ändert nie einen Wert, auch nicht, wenn das Feld den Fokus hat (Vorgabe von Lotse: einfacher und sicher). Werte ändern Klick, Tasten und Ziehen. Eine Regel für das ganze Dock, auch für spätere Felder; andere Docks unverändert.
 
 ## Zeichnen im Editor
 
